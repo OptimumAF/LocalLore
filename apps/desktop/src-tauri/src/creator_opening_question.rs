@@ -1375,6 +1375,10 @@ pub(super) fn observed_detail(
         return None;
     }
     let witnessed = observation.to_lowercase();
+    // A practical objection can cite the applicable rule without
+    // parroting the material. The action itself remains witnessed.
+    let addressed_rule = shared_requirement(scene, &tokens(&lower).collect::<Vec<_>>(), false)
+        .is_some_and(|rule| witnessed.contains(&rule.to_lowercase()));
     let evidence = tokens(&lower).collect::<Vec<_>>();
     let salient = |w: &str| {
         w.len() >= 3
@@ -1384,7 +1388,7 @@ pub(super) fn observed_detail(
                 "and" | "with" | "from" | "your" | "our" | "this" | "that" | "them"
             )
     };
-    if !tokens(&witnessed).any(|w| salient(w) && evidence.contains(&w)) {
+    if !addressed_rule && !tokens(&witnessed).any(|w| salient(w) && evidence.contains(&w)) {
         return None;
     }
     // A valid object from another job would still be a false answer.
@@ -1473,7 +1477,7 @@ pub(super) fn observed_detail(
         let terms = tokens(&reply).collect::<Vec<_>>();
         if terms.is_empty() || line.contains(['?', '!', ';', ':'])
             || !terms.iter().any(|w| salient(w) && evidence.contains(w)
-                && prepared.map_or_else(|| tokens(&witnessed).any(|t| t == *w), |p| p.contains(w)))
+                && prepared.map_or_else(|| addressed_rule || tokens(&witnessed).any(|t| t == *w), |p| p.contains(w)))
         {
             return None;
         }
@@ -1635,21 +1639,33 @@ pub(super) fn assess_change(
     let fact = shared_requirement(scene, &action, false)?;
     let rule = fact.to_lowercase();
     let terms = tokens(&rule).collect::<Vec<_>>();
-    let (_, condition) = terms.split_at(terms.iter().position(|w| *w == "must")? + 1);
-    // Prefer a personal answer that names the constraint. Never waive
-    // it, assert a test result, or convert advice into a permission.
+    let condition = &terms[terms.iter().position(|w| *w == "must")? + 1..];
+    // Topic overlap by itself does not make an ownership or perception
+    // question a request to judge the attempted solution.
+    let intent = super::division::ask_model(
+        format!("Classify the final question in {}. Choose assessment if they ask whether their method will work or is good enough, other for identity, ownership, observation or another request.", json!(draft)),
+        "intent", &["assessment", "other"], 18, &mut generate,
+    )?;
+    if intent != "assessment" {
+        return None;
+    }
+    // Prefer a specific check over a declaration that an untested
+    // substitute works. The speaker may ask about the missing condition.
     let prompt = format!(
-        "You are {}. {}. A friend asks {}. Local requirement: {}. Respond directly. What do you still need from them? State the condition in one short sentence. Don't approve the change or invent a reason.",
-        scene.speaker, scene.disposition, json!(draft), json!(fact)
+        "You are {}. A friend asks {}. Local requirement: {}. Ask them how they will meet the requirement. Mention the required thing by name. A single short question, no explanation.",
+        scene.speaker, json!(draft), json!(fact)
     );
     if let Some(line) = super::division::utter_with_minimum(prompt, 4, &mut generate) {
         let reply = line.to_lowercase();
         let words = tokens(&reply).collect::<Vec<_>>();
-        if !condition.is_empty() && !terms.contains(&"not") && !line.contains(['?', '!', ':', ';'])
-            && words.ends_with(condition)
-            && words.iter().all(|w| terms.contains(w) || action.contains(w)
-                || matches!(*w, "i" | "we" | "need" | "still" | "to" | "the" | "a" | "you"))
-            && words.iter().any(|w| matches!(*w, "must" | "need"))
+        if line.ends_with('?') && !line[..line.len() - 1].contains(['.', '?', '!', ':', ';'])
+            && words.first() == Some(&"how")
+            && words.iter().any(|w| w.len() > 3 && !connective(w)
+                && !matches!(*w, "before" | "after" | "when" | "with")
+                && condition.contains(w))
+            && !words.iter().any(|w| matches!(*w, "not" | "without" | "already" | "did"))
+            && !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(draft, &line).is_none()
         {
             return Some(line);
         }

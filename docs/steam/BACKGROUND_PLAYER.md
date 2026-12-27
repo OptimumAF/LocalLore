@@ -69,7 +69,7 @@ node apps/desktop/player.mjs evening click '{"name":"Send"}'
 node apps/desktop/player.mjs evening view
 ~~~
 
-When a helper checks whether to start an agreed job, the same turn can include a visible gesture. Open the turn record to distinguish **Visible demonstration** from **Role carried out**. The witness can describe a movement without knowing what you meant or whether it worked. A proposed movement alone gives them no firsthand account.
+When a helper checks whether to start an agreed job, the same turn can include a visible gesture. Open the turn record to distinguish **Visible demonstration** from **Role carried out**. The witness can describe a movement without knowing what you meant or whether it worked. A proposed movement alone gives them no firsthand account. Ask the same listener what they saw before and after trying the idea. A **Discussion only** entry points back to the proposal and keeps it open for a later attempt.
 
 ## Creator files
 

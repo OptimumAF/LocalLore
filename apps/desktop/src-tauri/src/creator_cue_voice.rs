@@ -256,6 +256,21 @@ fn rehearsal_voice(
         CueReply::Attempt(_, previous) => previous.as_str(),
         _ => "",
     };
+    if !considering && !previous.is_empty() && !question.contains('?') && !practical {
+        // A short go-ahead has a new purpose. The player made the
+        // movement. Respond to it rather than predicting it again.
+        let fact = format!("Earlier idea: {previous}. Now the visitor actually does this: {motion}.");
+        let direction = "Ask if they could adjust one visible detail to help you compare. Mention the body part or object, use you for the visitor, and leave the choice to them.";
+        if let Some(line) = free_voice::follow(speaker, style, &fact, direction, generate) {
+            let words = super::named_parties::tokens(&line);
+            if !words.iter().any(|w| matches!(w.as_str(), "my" | "their" | "visitor"))
+                && super::named_parties::tokens(motion).iter().any(|w|
+                    w.len() > 3 && w != "your" && words.contains(w))
+            {
+                return Some(line);
+            }
+        }
+    }
     if practical {
         let context = if previous.is_empty() { draft } else { previous };
         let facts = format!("{draft} {motion} {previous} {room}").to_lowercase();

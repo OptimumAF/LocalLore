@@ -19,6 +19,48 @@ enum Act {
     Finish,
 }
 
+/// A desired outcome followed by a tentative suggestion is not evidence
+/// of custody. Keep the subject of the suggestion out of observed props.
+pub(super) fn consider_method(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let aim = WayfindingScene::stated_outcome(draft)?;
+    let offer = draft.trim().get(aim.len()..)?.trim_start_matches(['.', '!', ';', ' ', '\n']);
+    if offer.strip_suffix('?')?.contains(['?', '.', '!', ';', '\n']) {
+        return None;
+    }
+    let kind = super::division::ask_model(
+        format!("Visitor says {}. Is the question suggesting a possible method for this goal (proposal), or asking for action now, checking facts, offering an agreement or describing something done (other)?", json!(draft)),
+        "kind", &["proposal", "other"], 16, generate,
+    )?;
+    if kind != "proposal" { return None; }
+    let anchors = super::named_parties::tokens(offer);
+    let grounded = |line: &str| {
+        let words = super::named_parties::tokens(line);
+        anchors.iter().any(|x| x.len() > 3
+            && !matches!(x.as_str(), "would" | "should" | "could" | "about" | "have" | "that" | "with" | "them" | "give")
+            && words.contains(x))
+            && !scene.assigns_self_as_other(line)
+            && scene.unsupported_object(draft, line).is_none()
+    };
+    let prompt = format!("My goal: {aim} My suggestion: {offer} How could we try it without deciding for them? One helpful sentence starting with We could.");
+    if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) {
+        let lower = line.to_lowercase();
+        if lower.starts_with("we could ") && !lower.trim_end_matches('.').contains(['.', '!', '?', ';'])
+            && !super::named_parties::tokens(&line).iter().any(|w|
+                matches!(w.as_str(), "already" | "has" | "had" | "got" | "gave" | "did" | "will" | "was" | "chose" | "took"))
+            && grounded(&line)
+        {
+            return Some(line);
+        }
+    }
+    super::free_voice::follow(&scene.speaker, &scene.disposition, draft,
+        "The idea is still open. Ask about one practical detail of trying it, naming what was proposed. Nobody has acted yet.",
+        generate).filter(|q| grounded(q))
+}
+
 impl Act {
     fn effect(self) -> &'static str {
         match self {

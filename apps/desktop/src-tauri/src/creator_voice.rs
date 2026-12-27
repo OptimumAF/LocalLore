@@ -771,10 +771,16 @@ pub(crate) async fn creator_turn_voice_for_player(
                 if let Some(topic) = context.missing_action_subject().filter(|_| use_dialogue_retry && !context.shared_audience()) {
                     // The question supplies a topic, never the missing event.
                     // Keep the actor explicit even on the second wording attempt.
-                    request.prompt = format!(
-                        "The visitor asks about their {}. Say you did not see what they did with it. Address them as you. Include the word {}. One short sentence.",
-                        topic, topic
-                    );
+                    request.prompt = if context.missing_account() {
+                        format!(
+                            "Someone asks what you saw them do with their {topic}. Deny seeing anything with their {topic}. Speak to them directly, using you and your. Use the word anything. No explanation or contrast."
+                        )
+                    } else {
+                        format!(
+                            "You have no information about the {}. Say so in one short sentence. Use the noun {}. No speculation or explanation.",
+                            topic, topic
+                        )
+                    };
                 } else if use_dialogue_retry && context.missing_account() {
                     // Never repair a missing observation with a recap of the
                     // world. A nearby actor may have missed the entire turn.

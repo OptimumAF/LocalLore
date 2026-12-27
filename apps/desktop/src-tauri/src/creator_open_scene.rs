@@ -2516,7 +2516,7 @@ pub(super) fn assess_attempt(
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt: advice.unwrap_or_else(|| format!("You are {} in {}. Your last terms: {}. A friend describes THEIR OWN attempt: {}. They ask {}? Answer that question directly. Address the friend as you. Describe what you see happening as a result, without taking credit for their actions. {stance} Suggest one adjustment if needed. No final verdict or other people's choices. One short spoken sentence in JSON reply.", scene.speaker, scene.here, json!(concern), json!(lead), question.trim())),
-        schema: Some(schema),
+        schema: Some(schema.clone()),
         max_tokens: 85,
     }).ok()?;
     // Echo detection against the whole turn misses a verbatim question
@@ -2555,15 +2555,20 @@ pub(super) fn assess_attempt(
         // A previous suggestion can swamp a new question. Keep the speaker
         // and the present move together; don't force a sentence boundary
         // that can cut off a longer answer in the middle of a phrase.
+        let retry_schema = if prediction {
+            schema
+        } else {
+            json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})
+        };
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: if prediction {
-                format!("I want to {}. What difference should I look or listen for to tell whether it worked? Answer with one short instruction about the thing I want to check.", prediction_goal)
+                format!("Setup already in place: {}. The aim is to {}. Give one short instruction. What should I look or listen for to judge that effect?", json!(attempt), prediction_goal)
             } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,
             )},
-            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
+            schema: Some(retry_schema),
             max_tokens: 85,
         }).ok()?;
         spoken_line(&raw, draft, scene).filter(responds)

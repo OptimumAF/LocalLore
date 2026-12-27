@@ -1080,9 +1080,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
             }
-            // The second line is the player's part, not a new topic.
-            // Give the speaker a decision before a generic question reply.
-            if scene.division.is_none() && division::wrapped_proposal(&draft, &scene.speaker).is_some()
+            // An explicit division of work can fit on one line or wrap.
+            // Let the helper negotiate before a generic question reply.
+            if scene.division.is_none()
+                && (division::wrapped_proposal(&draft, &scene.speaker).is_some()
+                    || listeners.is_empty() && division::paired_request(&draft, &scene.speaker).is_some())
                 && original.as_ref().is_none_or(|p| !p.runs_trial && !p.earns_ending && !p.practical)
             {
                 if let Some(answer) = division::interpret(&scene, &draft, &profile, None,

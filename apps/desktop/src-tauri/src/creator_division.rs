@@ -547,6 +547,32 @@ pub(super) fn reconsidered(
         })
 }
 
+// Two people and two explicit clauses. Let the director judge whether
+// this is a proposal, without making it copy the assignments from memory.
+pub(super) fn paired_request<'a>(draft: &'a str, speaker: &str) -> Option<(&'a str, &'a str)> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
+        || Engine::short_work_roles(draft).is_some()
+    {
+        return None;
+    }
+    let request = match question.split_once([',', ':']) {
+        Some((who, task)) if who.trim().eq_ignore_ascii_case(speaker)
+            || speaker.split_whitespace().next()?.eq_ignore_ascii_case(who.trim()) => task.trim(),
+        _ => question,
+    };
+    let pair = request.get(addressed(request)?.len()..)?.trim();
+    let (helper, player) = Engine::simultaneous_work(pair)?;
+    let lower = pair.to_lowercase().replace('’', "'");
+    if lower.contains("n't") || lower.split_whitespace().any(|w|
+        matches!(w, "not" | "never" | "unless" | "if" | "was" | "did" | "were" | "had" | "instead" | "without"))
+        || helper.eq_ignore_ascii_case(player)
+    {
+        return None;
+    }
+    Some((exact(draft, helper)?, exact(draft, player)?))
+}
+
 fn terms(
     draft: &str,
     scene: &WayfindingScene,
@@ -573,7 +599,8 @@ fn terms(
         return None;
     }
     let action_first = action_and_request(draft);
-    let sequential = sequential_roles(draft).or(action_first).or_else(|| Engine::short_work_roles(draft));
+    let directed = Engine::short_work_roles(draft).or_else(|| paired_request(draft, speaker));
+    let sequential = sequential_roles(draft).or(action_first).or(directed);
     let low = draft.to_ascii_lowercase();
     let boundaries = [
         " while i",
@@ -668,7 +695,7 @@ fn terms(
                 // Polite requests can be read as uncertain ability questions.
                 // Check the addressee's own part, without turning a direct
                 // request for help into an invitation to travel.
-                let (own, _) = Engine::short_work_roles(draft)?;
+                let (own, _) = directed?;
                 let purpose = format!("The visitor says {}. Are they asking you to do something ({}) or just asking for information? Choose help for a request, discuss for information or a hypothetical.", json!(request), json!(own));
                 if ask_model(purpose, "purpose", &["help", "discuss"], 14, generate)? != "help" {
                     return None;

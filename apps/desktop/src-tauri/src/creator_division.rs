@@ -2733,7 +2733,15 @@ pub(super) fn job_status(
     let question = super::opening_question::question_for_speaker(
         &scene.speaker, Engine::work_request(draft, &scene.speaker),
     )?;
-    let words = named_parties::tokens(question);
+    let mut words = named_parties::tokens(question);
+    // A leading conjunction can connect a second question to the previous
+    // turn. Keep internal conjunctions (two requests) and the player's
+    // original text for narration and validation.
+    if matches!(words.as_slice(), [link, wh, aux, person, ..]
+        if matches!(link.as_str(), "and" | "but") && matches!(wh.as_str(), "what" | "which")
+            && matches!(aux.as_str(), "did" | "have") && person == "you") {
+        words.remove(0);
+    }
     // Asking whether the helper is up next does not start the work.
     // Let them speak about the accepted duty without asserting completion.
     if role.step == "accept" && words.len() <= 8

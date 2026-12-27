@@ -1347,11 +1347,9 @@ impl Engine {
         let hold = raw.trim().trim_end_matches(['.', '!']);
         let hold = hold.strip_prefix("but ").unwrap_or(hold);
         let hold = hold.strip_prefix("please ").unwrap_or(hold);
-        if hold.contains(['.', '!', ',', '\n']) || !(hold == "wait"
-            || Self::pauses_agreed_task(role, hold)
-            || Self::asks_to_delay_duty(hold, true)
-                && matches!(work_terms(hold).as_slice(), [_, verb, end] | [_, _, verb, end]
-                    if verb == "start" && end == "yet")) {
+        let veto = hold.strip_prefix("don't ").or_else(|| hold.strip_prefix("do not "));
+        if hold.contains(['.', '!', ',', '\n'])
+            || !(hold == "wait" || veto == Some("start yet") || Self::pauses_agreed_task(role, hold)) {
             return None;
         }
         Self::own_motion(role, action.trim())

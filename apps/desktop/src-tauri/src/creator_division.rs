@@ -3242,7 +3242,8 @@ pub(super) fn recall_pause(
     if topic != "hold" { return None; }
     let prompt = format!("You said {}. Answer {} using I am waiting and the same words for what comes next. Include whom or what you are waiting for. One sentence only.", json!(answer), json!(draft));
     let repair = format!("Say this in the present continuous, using I and waiting. Preserve the complete reason: {}", json!(answer));
-    for prompt in [prompt, repair] {
+    let focus = format!("Who or what are you waiting for? {} Use a short first person answer with waiting for, just the person or object and no other verb.", json!(answer));
+    for prompt in [prompt, repair, focus] {
         let Some(line) = utter_with_minimum(prompt, 3, generate) else { continue };
         let words = named_parties::tokens(&line);
         let known = named_parties::tokens(answer);
@@ -3250,8 +3251,13 @@ pub(super) fn recall_pause(
         // part. Preserve the condition in order, including its negation.
         let condition = known.iter().position(|w| matches!(w.as_str(), "wait" | "waiting"))
             .map_or(&[][..], |p| &known[p + 1..]);
-        if words.first().is_some_and(|w| w == "i") && words.iter().any(|w| w == "waiting")
-            && words.ends_with(condition)
+        let subject = condition.iter().position(|term| term == "to")
+            .filter(|&at| at >= 2 && condition[0] == "for")
+            .map(|at| &condition[..at]);
+        let Some(at) = words.iter().position(|w| w == "waiting") else { continue };
+        let reason = &words[at + 1..];
+        if words.first().is_some_and(|w| w == "i")
+            && (reason == condition || subject == Some(reason))
             && words.iter().all(|w| known.contains(w) || matches!(w.as_str(),
                 "am" | "m" | "waiting" | "still" | "as" | "you" | "asked"))
         {

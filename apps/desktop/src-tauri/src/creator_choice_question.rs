@@ -959,22 +959,30 @@ fn visible_feature(
     {
         return None;
     }
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        // Preserve the purpose and the decision maker. Naming a feature
-        // alone answers a different question from how to use it.
-        prompt: format!("You are {speaker}. We have the {name} right here. {detail} My question is {} Suggest how to use this exact detail to help them decide for themselves. Include what they could check or ask. One sentence, no result yet.", json!(draft)),
-        max_tokens: 105,
-        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-            "text":{"type":"string","minLength":12,"maxLength":194}
-        },"required":["text"]})),
-    }).ok()?;
-    let line = spoken_question::spoken_reply(&raw, draft, speaker)?;
-    let reply = named_parties::tokens(&line);
-    let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
-    (anchors.take(2).count() == 2
-        && spoken_question::displayable_speech(&line, persona))
-        .then_some(line)
+    // Address the choice, not the object's acquisition. Lead with
+    // what the speaker can see rather than the name of the person
+    // addressed, which the narrator can mistake for the addressee.
+    let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
+        .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
+    for prompt in [
+        format!("We have the {name}. {detail} They ask: {} Suggest showing that detail and asking them one specific thing about what they see. Write the suggestion in one short sentence.", json!(request)),
+        format!("Here is what we can see: {detail} How could we use this detail on the {name} to help someone decide? Offer one check we can try together."),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt,
+            max_tokens: 105,
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
+                "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,172}[.]$"}
+            },"required":["text"]})),
+        }).ok()?;
+        let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
+        let reply = named_parties::tokens(&line);
+        let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
+        if anchors.take(2).count() == 2 && spoken_question::displayable_speech(&line, persona) {
+            return Some(line);
+        }
+    }
+    None
 }
 
 /// A plain question may already be saved when its voice is retried.

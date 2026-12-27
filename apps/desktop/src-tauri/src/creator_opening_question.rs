@@ -1414,22 +1414,26 @@ pub(super) fn own_event(
                         .is_some_and(|suffix| matches!(suffix, "" | "ing" | "ed" | "s"))
                 })
                 || rest.iter().any(|w| key(w) && !anchors.contains(w))
-            {
-                return None;
-            }
-            let prompt = format!("You are {}. A visitor did this: {}. You told them {}. Now they ask {}. Answer them directly in a single short sentence, starting with You and using the verb {action}. Only mention the observed action.", scene.speaker,json!(input),json!(observation),json!(draft));
-            let line = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
-            let lower = line.to_lowercase();
-            let reply: Vec<_> = tokens(&lower).collect();
-            if !reply.starts_with(&["you", action])
-                || line.contains(['?', ':', ';', '!'])
-                || reply[2..].iter().any(|w| {
-                    !connective(w) && !matches!(*w, "your" | "with") && !anchors.contains(w)
+                || rest.iter().any(|w| {
+                    !connective(w) && !anchors.contains(w) && !matches!(*w, "with" | "a" | "the")
                 })
-                || !anchors.iter().all(|w| reply.contains(w))
             {
                 return None;
             }
+            let subject = rest.join(" ");
+            let line = [
+                format!("The visitor asks {}. As {} you saw that visitor do it. Answer directly, starting with You. Use simple past and include the details from their question. One sentence.",json!(draft),scene.speaker),
+                format!("Use simple past tense. Subject: You. Verb: {action}. Object and details: {subject}. Write one complete spoken sentence using all of that information in order."),
+            ].into_iter().find_map(|prompt| {
+                let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+                let lower = line.to_lowercase();
+                let reply: Vec<_> = tokens(&lower).collect();
+                (reply.starts_with(&["you", action])
+                    && !line.contains(['?', ':', ';', '!'])
+                    && reply[2..].iter().all(|w| rest.contains(w) || *w=="your")
+                    && anchors.iter().all(|w| reply.contains(w)))
+                    .then_some(line)
+            })?;
             let wire = json!({"act":"respond","original":draft,"line":line});
             return Some((format!("Open scene: {wire}"), "Recall the player's part"));
         }

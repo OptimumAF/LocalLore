@@ -688,8 +688,7 @@ pub(super) fn consider_option(
     };
     if draft.trim_end().ends_with('?') {
         let prompt = format!(
-            "Someone at the table asks: {draft} As {}, tell the person asking one advantage or drawback of their idea. Answer briefly in the conditional. Nobody has done anything yet. No narration.",
-            scene.speaker
+            "They suggest: {draft} Give one reason for or against it in your own words. Under 15 words. Speak only to the person asking."
         );
         if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
             .filter(advice)

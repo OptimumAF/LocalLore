@@ -276,6 +276,22 @@ def webview_prerequisite(content, installer, expected):
             for path in (destination, script)}
 
 
+def finish_stage(pending, output):
+    # A scanner can hold the completed directory beyond the old 4.2 s window.
+    # Retry just the Windows move, with at most 29.15 s of scheduled waiting.
+    retries = 32
+    for attempt in range(retries + 1):
+        if output.exists() or output.is_symlink():
+            raise ValueError("output exists; choose a new directory")
+        try:
+            pending.rename(output)
+            return
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 32 or attempt == retries:
+                raise
+            time.sleep(min(0.15 * (attempt + 1), 1.0))
+
+
 def stage(args):
     output = args.output.absolute()
     if output.exists():
@@ -323,16 +339,7 @@ def stage(args):
             manifest[vulkan.MANIFEST_KEY] = vulkan_sha
         (pending / "depot-manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n",
                                                      encoding="utf-8")
-        # Match desktop-package's bounded retry for a scanner or indexer
-        # temporarily holding the freshly staged payload open on Windows.
-        for attempt in range(8):
-            try:
-                pending.rename(output)
-                break
-            except OSError as exc:
-                if getattr(exc, "winerror", None) != 32 or attempt == 7:
-                    raise
-                time.sleep(0.15 * (attempt + 1))
+        finish_stage(pending, output)
     print(f"{commit} | {len(files)} depot files | {manifest['installed_bytes']:,} bytes | {output}")
 
 

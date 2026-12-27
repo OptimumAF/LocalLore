@@ -224,6 +224,68 @@ class VulkanPackageTests(unittest.TestCase):
                         self.assertEqual(seen[-1], expected)
                         self.assertTrue(all(value is None for value in seen[:-1]))
 
+    @staticmethod
+    def blocked_move(code):
+        error = PermissionError("synthetic rename failure")
+        error.winerror = code
+        return error
+
+    def test_final_depot_move_can_outlast_a_short_sharing_lock(self):
+        package = self.standalone()
+        original = package.read_bytes()
+        output = self.root / "depot"
+        args = argparse.Namespace(package=package, output=output, sha256=SHA(original),
+            vulkan_worker_sha256=None, verified_extraction=None,
+            app_id=None, depot_id=None, webview_installer=None, webview_sha256=None)
+        move = Path.rename
+        attempts = []
+
+        def scanner(pending, destination):
+            self.assertEqual(destination, output)
+            self.assertFalse(output.exists())
+            attempts.append((pending, (pending / "depot-manifest.json").read_bytes()))
+            if len(attempts) <= 8:
+                raise self.blocked_move(32)
+            return move(pending, destination)
+
+        with patch.object(Path, "rename", scanner), patch.object(STAGING["time"], "sleep") as delay:
+            STEAM(args)
+        self.assertEqual(len(attempts), 9)
+        self.assertEqual(len(set(attempts)), 1)
+        self.assertEqual(delay.call_count, 8)
+        self.assertEqual(package.read_bytes(), original)
+        self.assertEqual((output / "depot-manifest.json").read_bytes(), attempts[0][1])
+        for name, record in json.loads(attempts[0][1])["files"].items():
+            self.assertEqual(SHA((output / "content" / name).read_bytes()), record["sha256"])
+
+    def test_final_depot_move_bounds_sharing_delays_and_rejects_other_errors(self):
+        for code in (32, 5, 183):
+            with self.subTest(code=code):
+                error = self.blocked_move(code)
+                output = self.root / "depot"
+                with patch.object(Path, "rename", side_effect=error) as move, \
+                        patch.object(STAGING["time"], "sleep") as delay:
+                    with self.assertRaises(OSError) as stopped:
+                        STAGING["finish_stage"](self.root / "pending", output)
+                self.assertIs(stopped.exception, error)
+                self.assertFalse(output.exists())
+                if code == 32:
+                    self.assertGreater(delay.call_count, 7)
+                    self.assertLessEqual(sum(call.args[0] for call in delay.call_args_list), 30)
+                    self.assertEqual(move.call_count, delay.call_count + 1)
+                else:
+                    delay.assert_not_called()
+                    move.assert_called_once()
+
+    def test_final_depot_move_refuses_an_output_created_during_backoff(self):
+        output = self.root / "depot"
+        with patch.object(Path, "rename", side_effect=self.blocked_move(32)) as move, \
+                patch.object(STAGING["time"], "sleep", side_effect=lambda _: output.mkdir()):
+            with self.assertRaisesRegex(ValueError, "output exists"):
+                STAGING["finish_stage"](self.root / "pending", output)
+        move.assert_called_once()
+        self.assertEqual(list(output.iterdir()), [])
+
     def test_standalone_and_steam_share_exact_optional_payload(self):
         model = self.root / "test.gguf"
         model.write_bytes(b"model")

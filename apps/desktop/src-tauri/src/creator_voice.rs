@@ -772,7 +772,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                     // The question supplies a topic, never the missing event.
                     // Keep the actor explicit even on the second wording attempt.
                     request.prompt = format!(
-                        "You have no information about the {}. Say so in one short sentence. Use the noun {}. No speculation or explanation.",
+                        "The visitor asks about their {}. Say you did not see what they did with it. Address them as you. Include the word {}. One short sentence.",
                         topic, topic
                     );
                 } else if use_dialogue_retry && context.missing_account() {
@@ -3955,7 +3955,7 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     let prompt = if context.missing_account() && !context.shared_audience() {
         let subject = context.missing_action_subject();
         let focus = subject.map(|noun| format!(" Mention the visitor's {noun}.")).unwrap_or_default();
-        format!("You are {}. A visitor asks {}. You didn't observe the action and have no account of it. Tell them directly what you didn't see. Use I for yourself, you for the visitor. One short negative sentence, no explanation.{focus} Return JSON with one field named text.", context.speaker(), json!(context.player_words()))
+        format!("You are {}. A visitor asks {}. Speak directly to the visitor. Say in the first person what you did not see them do. Keep the object of the question. No explanation.{focus} Return JSON with one field named text.", context.speaker(), json!(context.player_words()))
     } else if let Some(subject) = context.missing_action_subject() {
         // The topic is a retrieval hint, never independent evidence. Keep
         // an uninformed listener in first person even on a wording retry.

@@ -2499,7 +2499,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if !recruit && scene.suggested_performer.is_none() && scene.inquiry.is_none() && scene.position_question.is_none()
                 && scene.report_reply.is_none() && scene.surface_contact.is_none()
                 && original.as_ref().is_none_or(|p| !p.earns_ending && !p.witnessed_reply && !p.practical)
-                && speech_only
+                && scene.completed_duty_account.is_none() && speech_only
             {
                 let assessment = open_scene::improv::musical_request(&scene, &draft, &mut |r| attempt.generate(r))
                     .map(|text| (text, "Improvise together", "Scene conversation"))

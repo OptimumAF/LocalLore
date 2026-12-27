@@ -3309,12 +3309,14 @@ pub(super) fn respond_to_motion(
             spoken_reply(&raw, draft, &scene.speaker)
         };
         if direct_question && performed {
-            // An account of bystanders acting on the idea can't answer an
-            // advice request. Nothing in this beat has made them act.
+            // Prefer a concrete suggestion over a generic response. A past
+            // report about bystanders can't make the proposed outcome real.
             line = line.filter(|reply| {
                 let terms = super::named_parties::tokens(reply);
-                !terms.windows(2).any(|w| w[0] == "i" && matches!(w[1].as_str(), "watched"|"saw"))
+                (pass > 0 || alternative_uses_local_detail(reply, draft))
                     && !terms.windows(2).any(|w| w[0] == "my" && w[1] == "friend")
+                    && (!terms.windows(2).any(|w| w[0] == "i" && matches!(w[1].as_str(), "watched"|"saw"))
+                        || terms.iter().any(|w|matches!(w.as_str(),"could"|"might"|"try")))
             });
         }
         if let Some(object) = line

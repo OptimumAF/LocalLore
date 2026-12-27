@@ -1177,7 +1177,7 @@ pub(super) fn discuss_terms(
         // factual questions back through the normal evidence paths.
         let topic = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Identify what the question {} asks about. Choose arrangement if it challenges or explores the proposal {} under new conditions, fact for known information, different for a new topic.", json!(draft),json!(proposal)),
+            prompt: format!("Proposal: {}. Follow-up: {}. Does the follow-up concern a possible difficulty with the proposal or its terms (arrangement), known evidence (fact), or an unrelated subject (different)?", json!(proposal),json!(draft)),
             schema: Some(json!({"type":"object","properties":{"topic":{"enum":["fact","different","arrangement"]}},
                 "required":["topic"],"additionalProperties":false})),
             max_tokens: 18,
@@ -1207,6 +1207,7 @@ pub(super) fn discuss_terms(
         }).ok()?;
         if let Some(line) = spoken_line(&raw, draft, scene)
             .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!'])
+                && !s.split_inclusive(['.', '?', '!']).any(|part| commitment(part, "accept"))
                 && !scene.shared_previous_reply.as_ref().is_some_and(|p| spoken_question::echoes_player(p, s)))
         {
             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));

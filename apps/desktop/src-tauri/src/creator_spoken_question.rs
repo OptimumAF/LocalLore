@@ -2811,6 +2811,11 @@ pub(super) fn respond_to_motion(
         let prompt = if locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion) {
             // Both parts belong to this player and must be happening now.
             format!("Read this roleplay turn: {}. Is this entire observation consistent with movements the player makes now: {}? Choose performed for both visible actions, other if either is only discussed, imagined, planned, or performed by somebody else.", json!(draft), json!(motion))
+        } else if let Some((act, reason)) = draft.split_once(['.', '!', '\n']).filter(|(act, tail)|
+            !tail.trim().is_empty()
+                && locallore::engine::Engine::proposed_path(act).as_deref() == Some(motion))
+        {
+            format!("Read this first-person action: {}. Does the player do this now ({motion})? Choose performed if they demonstrate this movement themselves, other for a conditional or imagined action. The next sentence {} is context only, not part of the action.", json!(act), json!(reason))
         } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
             locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
         ).filter(|s| s.len() < draft.len() && draft.trim_end_matches(['”', '"', '’']).ends_with('?')) {
@@ -2989,10 +2994,23 @@ pub(super) fn respond_to_motion(
         || locallore::engine::Engine::proposed_path(draft).as_deref() == Some(motion))
         && (!draft.contains('?') || checks_shown_motion(draft))
     {
-        let prompts = [
-            format!("You are {}. {} A visitor showed you a signal. Ask one direct question about a detail of their signal. No preface or explanation. Here is what you saw: {}", scene.speaker, scene.disposition, json!(motion)),
-            format!("What would you ask someone who just did this: {}? Address them as you. Name one body part from the observation in your question.", json!(motion)),
-        ];
+        let aim = draft.trim().trim_end_matches(['.', '!']);
+        let purpose = aim.rsplit_once(['.', '!', '\n'])
+            .map(|(_, s)| s.trim())
+            .filter(|s| !draft.contains(['?', '"', '“', '”'])
+                && s.len() <= 512 && s.to_ascii_lowercase().starts_with("i ")
+                && super::wayfinding::stated_goal(s).is_some());
+        let prompts = if let Some(goal) = purpose {
+            [
+                format!("You are {}. A friend demonstrates an idea: {}. Then they explain: {}. Ask one short practical question about how to help with this aim. Keep the decision open.", scene.speaker, json!(motion), json!(goal)),
+                format!("Your friend says {}. Ask them one question about their aim, using a detail from their words. Speak directly to them.", json!(goal)),
+            ]
+        } else {
+            [
+                format!("You are {}. {} A visitor showed you a signal. Ask one direct question about a detail of their signal. No preface or explanation. Here is what you saw: {}", scene.speaker, scene.disposition, json!(motion)),
+                format!("What would you ask someone who just did this: {}? Address them as you. Name one body part from the observation in your question.", json!(motion)),
+            ]
+        };
         let mut first = None;
         for prompt in prompts {
             let Some(line) = generate(request(Role::Narrator, prompt,
@@ -3002,14 +3020,25 @@ pub(super) fn respond_to_motion(
             else { continue; };
             // Prefer the question that actually refers to the demonstration.
             // Keep natural paraphrases if the second reading adds nothing.
-            if alternative_uses_local_detail(&line, motion) && !line.to_lowercase().contains(motion) {
+            if alternative_uses_local_detail(&line, purpose.unwrap_or(motion))
+                && !line.to_lowercase().contains(motion)
+            {
                 first = Some(line);
                 break;
             }
-            first.get_or_insert(line);
+            if !line.to_lowercase().contains(motion) || first.is_none() {
+                first = Some(line);
+            }
         }
         if let Some(line) = first {
-            let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
+            let mut wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
+            // The second sentence can introduce a priority, never
+            // another participant's consent or a replacement assignment.
+            if !scene.has_player_goal() && scene.division.is_none() {
+                if let Some(goal) = purpose {
+                    wire["purpose"] = json!(goal);
+                }
+            }
             return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
         }
     }

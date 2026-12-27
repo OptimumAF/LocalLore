@@ -3376,6 +3376,10 @@ impl Engine {
     pub fn dismisses_pair(role: &WorkDivisionView, draft: &str) -> bool {
         let text = normalized(draft);
         let text = text.trim().trim_end_matches(['.', '!']);
+        let text = text.split_once(',').and_then(|(lead, rest)| {
+            Self::simple_acknowledgment(lead, &role.helper)
+                .then(|| rest.trim().strip_prefix("but ").unwrap_or(rest.trim()))
+        }).unwrap_or(text);
         let order = match text.split_once(',') {
             Some((order, tag)) if matches!(tag.trim().split_whitespace().collect::<Vec<_>>().as_slice(),
                 ["is", "that", "clear?" | "understood?"]) => order.trim(),
@@ -3389,9 +3393,34 @@ impl Engine {
         let terms = terms.strip_prefix(&["please"]).unwrap_or(&terms);
         let target = match terms {
             ["cancel", target @ ..] | ["call", target @ .., "off"] => target,
+            ["forget", target @ ..] if target.len() == 2 => target,
             _ => return false,
         };
         matches!(target, ["it" | "that"] | ["the" | "our", "plan" | "agreement"])
+    }
+
+    // Only cross a complete social acknowledgment. A thank-you can
+    // introduce a refusal or an entirely new instruction, so a positive
+    // prefix or a generated answer alone cannot keep a cue live.
+    pub fn simple_acknowledgment(draft: &str, speaker: &str) -> bool {
+        let lower = normalized(draft);
+        let name = normalized(speaker);
+        let first = name.split_whitespace().next().unwrap_or("");
+        let mut thanks = false;
+        for clause in lower.split([',', '.', '!', '—']) {
+            let clause = clause.trim();
+            if clause.is_empty() || clause == first || clause == name {
+                continue;
+            }
+            let words: Vec<_> = clause.split_whitespace().collect();
+            match words.as_slice() {
+                ["thanks"] | ["many", "thanks"] | ["thank", "you"]
+                | ["i", "appreciate", "it" | "that"] => thanks = true,
+                ["that" | "this", "helps" | "helped"] => {}
+                _ => return false,
+            }
+        }
+        thanks
     }
 
     fn live_pair_context(
@@ -3409,7 +3438,8 @@ impl Engine {
             if entry.sequence() <= role.source || !private_pair(last)
                 || !matches!(ask.outcome(), Effect::Said(q) if q.speaker == self.seed.player
                     && !q.text.contains(['"', '“', '”'])
-                    && super::open_episode::expression::direct_aside(&q.text))
+                    && (super::open_episode::expression::direct_aside(&q.text)
+                        || Self::simple_acknowledgment(&q.text, &role.helper)))
                 || !matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker)
                 || !matches!(entry.outcome(), Effect::CreatorDialogue(turn)
                     if turn.input_kind == Some(CreatorInputKind::Dialogue)

@@ -1321,6 +1321,157 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// Answer from a witnessed action, even if the same message ended
+/// with a question. Only the completed first sentence can supply a
+/// detail, and the speaker must have mentioned it on that same turn.
+pub(super) fn observed_detail(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (player, observation) = scene.shared_observation.as_ref()?;
+    let q = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = tokens(&q).collect();
+    if !matches!(words.first()?, &"what" | &"which")
+        || !words.contains(&"did")
+        || !words.iter().any(|w| matches!(*w, "i" | "me"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "or" | "if" | "and" | "not" | "never"))
+        || !scene.perception_limits.is_empty()
+        || scene.report_reply.is_some()
+        || scene.contact_report.is_some()
+        || scene
+            .reported_action
+            .as_ref()
+            .is_some_and(|source| !player.starts_with(source.trim_end_matches('.')))
+    {
+        return None;
+    }
+    let (action, _) = player.trim().split_once('.')?;
+    let lower = action.to_lowercase();
+    if !lower.starts_with("i ")
+        || action.contains(['?', '!', '"', '“', '”', ';'])
+        || tokens(&lower).any(|w| {
+            matches!(
+                w,
+                "not"
+                    | "never"
+                    | "if"
+                    | "would"
+                    | "might"
+                    | "could"
+                    | "will"
+                    | "want"
+                    | "plan"
+                    | "try"
+                    | "imagine"
+                    | "pretend"
+                    | "ask"
+                    | "say"
+            )
+        })
+    {
+        return None;
+    }
+    let witnessed = observation.to_lowercase();
+    let evidence = tokens(&lower).collect::<Vec<_>>();
+    let salient = |w: &str| {
+        w.len() >= 3
+            && !connective(w)
+            && !matches!(
+                w,
+                "and" | "with" | "from" | "your" | "our" | "this" | "that" | "them"
+            )
+    };
+    if !tokens(&witnessed).any(|w| salient(w) && evidence.contains(&w)) {
+        return None;
+    }
+    // A valid object from another job would still be a false answer.
+    // Require a purpose supplied in the question to have a referent in
+    // this action, the witness's words, or an audience-visible rule.
+    if !words.iter().any(|w| matches!(*w, "use" | "using"))
+        && !(matches!(words.last(), Some(&"with" | &"from"))
+            && words.iter().any(|w| salient(w) && evidence.contains(w)))
+    {
+        return None;
+    }
+    let purpose = words.windows(2).position(|p| matches!(p, ["use" | "using", "to" | "for"]));
+    if let Some(index) = purpose {
+        let related = |term: &str| {
+            let root = term.trim_end_matches('s');
+            let derived = root.strip_suffix("ing").filter(|s| s.len() >= 3);
+            let matches = |w: &str| {
+                let w = w.trim_end_matches('s');
+                w == root
+                    || derived.is_some_and(|base| {
+                        base == w
+                            || base
+                                .strip_prefix(w)
+                                .is_some_and(|extra| extra.len() == 1 && w.ends_with(extra))
+                    })
+            };
+            tokens(&lower).any(matches)
+                || tokens(&witnessed).any(matches)
+                || scene
+                    .evidence
+                    .iter()
+                    .any(|e| tokens(&e.to_lowercase()).any(matches))
+        };
+        if !words[index + 2..].iter().any(|t| salient(t) && related(t)) {
+            return None;
+        }
+    }
+    let line = [
+        format!("A visitor asks {}. They did this: {}. Start with You used. Identify just the item from their action. One short sentence.",json!(draft),json!(action)),
+        format!("The visitor did this: {}. You reacted: {}. They ask {}. Address them in second person. Name the actual material or object they used. Short answer, no advice or invented result.",json!(action),json!(observation),json!(draft)),
+        format!("Question: {}. Evidence: {}. What object answers this question? Reply with just a noun phrase copied from the evidence or unknown if unsupported.",json!(draft),json!(action)),
+    ].into_iter().find_map(|prompt| {
+        let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
+        let reply = line.to_lowercase();
+        let terms = tokens(&reply).collect::<Vec<_>>();
+        if terms.is_empty() || line.contains(['?', '!', ';', ':'])
+            || !terms.iter().any(|w| salient(w) && tokens(&witnessed).any(|t| t == *w) && evidence.contains(w))
+        {
+            return None;
+        }
+        // Keep an answer in the second person only if the words after
+        // "you used" or "you" are consecutive words from the action.
+        let item = terms.strip_prefix(&["you", "used"])
+            .or_else(|| terms.strip_prefix(&["you"]))
+            .unwrap_or(&terms);
+        let detail = item.strip_prefix(&["your"])
+            .or_else(|| item.strip_prefix(&["a"]))
+            .or_else(|| item.strip_prefix(&["the"]))
+            .unwrap_or(item);
+        if detail.is_empty() || !evidence.windows(detail.len()).any(|part| part == detail)
+            || item.starts_with(&["your"]) && !evidence.windows(2).any(|s| s == ["my", detail[0]])
+        {
+            return None;
+        }
+        // A short extraction is a usable answer if the model cannot
+        // turn it into a sentence without changing the item.
+        if !terms.starts_with(&["you"]) {
+            let prompt = format!("Write one short sentence about the item. Subject: You. Verb: used. Item: {}. Keep the item unchanged.",json!(line));
+            if let Some(sentence) = super::division::utter_with_minimum(prompt, 3, &mut generate) {
+                let plain = sentence.to_lowercase();
+                let answer = tokens(&plain).collect::<Vec<_>>();
+                if answer.strip_prefix(&["you", "used"]).is_some_and(|phrase| {
+                    phrase == terms || phrase.strip_prefix(&["a"]) == Some(terms.as_slice())
+                        || phrase.strip_prefix(&["the"]) == Some(terms.as_slice())
+                }) && !sentence.contains(['?', '!', ';', ':']) {
+                    return Some(sentence);
+                }
+            }
+        }
+        Some(line)
+    })?;
+    Some(format!(
+        "Open scene: {}",
+        json!({"act":"respond","original":draft,"line":line})
+    ))
+}
+
 /// A requirement in shared world information can answer a practical
 /// question even when the visitor points back to a thing by pronoun.
 /// This is advice only. Do not turn it into permission or performance.

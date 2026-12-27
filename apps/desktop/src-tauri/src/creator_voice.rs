@@ -1581,6 +1581,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if scene.shared_observation.is_some() && original.as_ref().is_some_and(|p| !p.practical && !p.earns_ending
+                && !p.runs_trial && p.last_effect.is_none())
+            {
+                if let Some(text) = opening_question::observed_detail(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Recall a detail of the observation";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
+                        &listeners, &text, Some(reading)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             // Answer from the witnessed clause during voice generation.
             // Reinterpreting the query as someone's choice would commit a
             // different, unrelated answer before dialogue even runs.

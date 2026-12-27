@@ -1312,7 +1312,7 @@ pub(super) fn pointed_possession(
         let prompt = format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(source),pointed);
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
         if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
-            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":actor})));
         }
         return None;
     }
@@ -1342,14 +1342,33 @@ pub(super) fn pointed_possession(
     let placement = placement_parts(sentence.strip_suffix('.')?, Some(&item), None)
         .filter(|(_, _, object, _)| matches!(object.split_whitespace().next(), Some("his" | "her" | "their")));
     let association = placement.filter(|(name, ..)| !placement_actor_matches(&scene.speaker, name));
-    let prompt = if let Some((actor, _, _, _)) = association {
-        format!("You are {}. The visitor asks {}. You saw: {}. Identify whose {} the story describes by naming {}. Mention only the item and that person. One short answer, no legal claims.",scene.speaker,json!(draft),json!(sentence),item,actor)
-    } else {
-        if tokens(&sentence.to_lowercase()).any(|w| matches!(w, "own" | "owns" | "belongs" | "his" | "her" | "their" | "my" | "your")) {
-            return None;
+    if let Some((actor, _, description, _)) = association {
+        let name = actor.to_lowercase();
+        let object = description.split_once(' ')?.1.to_lowercase();
+        let prompts = [
+            format!("A visitor points to the {}. You saw {}. Identify the person associated with the object. Use the name and the item in one short answer.",item,json!(sentence)),
+            format!("Whose {} is it? {} is the person. State that it is theirs by name using the possessive. Include the words {}. No other information.",item,actor,item),
+        ];
+        for prompt in prompts {
+            let Some(reply) = super::division::utter_with_minimum(prompt, 2, &mut generate) else {continue};
+            let line = reply.split_inclusive('.').next()?.trim();
+            let plain = line.trim_end_matches('.').to_lowercase().replace('’', "'");
+            let claim = plain.strip_prefix("it's ").or_else(|| plain.strip_prefix("that's "))
+                .or_else(|| plain.strip_prefix("it is ")).unwrap_or(&plain);
+            let names_item = claim.strip_prefix(&format!("{name}'s "))
+                .is_some_and(|thing| thing == item || thing == object);
+            let names_person = claim.strip_suffix(&format!(" belongs to {name}"))
+                .is_some_and(|thing| without_determiner(thing) == item);
+            if names_item || names_person {
+                return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
+            }
         }
-        format!("You are {}. A friend points at the {} and asks whose it is. You lack evidence of ownership. Briefly say you don't know who owns the {}. Mention the item. One short sentence.",scene.speaker,item,item)
-    };
+        return None;
+    }
+    if tokens(&sentence.to_lowercase()).any(|w| matches!(w, "own" | "owns" | "belongs" | "his" | "her" | "their" | "my" | "your")) {
+        return None;
+    }
+    let prompt = format!("You are {}. A friend points at the {} and asks whose it is. You lack evidence of ownership. Briefly say you don't know who owns the {}. Mention the item. One short sentence.",scene.speaker,item,item);
     let generated = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
     // Never accept an unsupported follow-on claim just because the
     // preceding sentence admits uncertainty about the same object.
@@ -1361,15 +1380,7 @@ pub(super) fn pointed_possession(
         || said.len() > 15 {
         return None;
     }
-    if let Some((name, ..)) = association {
-        let owner = name.to_lowercase();
-        if !plain.contains(&format!("{owner}'s")) && !plain.contains(&format!("belongs to {owner}")) {
-            return None;
-        }
-        if said.iter().any(|w| matches!(*w, "yours" | "mine" | "not" | "never" | "my" | "your")) {
-            return None;
-        }
-    } else if !["don't know", "cannot tell", "can't tell", "not sure", "unsure"]
+    if !["don't know", "cannot tell", "can't tell", "not sure", "unsure"]
         .iter().any(|p| plain.contains(p)) || !said.iter().any(|w| matches!(*w, "owns" | "whose" | "belongs" | "owner"))
     {
         return None;

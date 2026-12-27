@@ -2536,9 +2536,7 @@ pub(super) fn assess_attempt(
     // an observation, without upgrading a hypothesis to a finding.
     // If the answer only picks up the setup, restate the aim once.
     // The retry can still paraphrase it freely.
-    let first = spoken_line(&raw, draft, scene).filter(responds);
-    let mut missed_effect = false;
-    let line = first.filter(|line| {
+    let relevant = |line: &String| {
         if !prediction || tentative {
             return true;
         }
@@ -2547,9 +2545,10 @@ pub(super) fn assess_attempt(
             return false;
         }
         let mut focus = query.iter().skip(2).filter(|term| term.len() > 2 && *term != "the");
-        missed_effect = focus.clone().next().is_some() && !focus.any(|term| reply.contains(term));
-        !missed_effect
-    }).or_else(|| {
+        focus.clone().next().is_none() || focus.any(|term| reply.iter().any(|word| word.starts_with(term)))
+    };
+    let first = spoken_line(&raw, draft, scene).filter(responds);
+    let line = first.filter(relevant).or_else(|| {
         // When an assessment abstains, don't invent advice over a
         // possible handoff. Keep the whole draft for work negotiation.
         let terms = named_parties::tokens(question);
@@ -2564,22 +2563,31 @@ pub(super) fn assess_attempt(
         // A previous suggestion can swamp a new question. Keep the speaker
         // and the present move together; don't force a sentence boundary
         // that can cut off a longer answer in the middle of a phrase.
-        let retry_schema = if prediction {
-            schema
-        } else {
-            json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})
-        };
+        if prediction {
+            let mut suggest = |prompt| {
+                let raw = generate(Generation {
+                    role: Role::Narrator,
+                    prompt,
+                    schema: Some(schema.clone()),
+                    max_tokens: 85,
+                }).ok()?;
+                spoken_line(&raw, draft, scene).filter(responds)
+            };
+            let check = suggest(format!("Setup already in place: {}. The aim is to {}. Give one short instruction. What should I look or listen for to judge that effect?", json!(attempt), prediction_goal));
+            if check.as_ref().is_some_and(relevant) {
+                return check;
+            }
+            // A different test is still useful if the speaker can't
+            // explain the effect. Allow paraphrases on this last pass.
+            return suggest(format!("I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.", json!(attempt), question.trim())).or(check);
+        }
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: if missed_effect {
-                format!("I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.", json!(attempt), question.trim())
-            } else if prediction {
-                format!("Setup already in place: {}. The aim is to {}. Give one short instruction. What should I look or listen for to judge that effect?", json!(attempt), prediction_goal)
-            } else {format!(
+            prompt: format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,
-            )},
-            schema: Some(retry_schema),
+            ),
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;
         spoken_line(&raw, draft, scene).filter(responds)

@@ -744,6 +744,16 @@ impl Engine {
 
     // A temporary veto addresses this helper's accepted task. It cannot
     // dissolve the arrangement or postpone a different person's work.
+    // Parse the complete, player-controlled timing instruction. Keep an
+    // event, another actor's cue or an additional action on its own path.
+    fn player_signal(text: &str) -> Option<&str> {
+        let text = text.trim().trim_end_matches(['.', '!']);
+        let text = text.strip_prefix("please ").unwrap_or(text);
+        let (verb, rest) = text.split_once(" for my ")?;
+        (matches!(verb, "wait" | "pause" | "hold off") && matches!(rest, "cue" | "signal"))
+            .then_some(rest)
+    }
+
     pub fn pauses_agreed_task(role: &WorkDivisionView, draft: &str) -> bool {
         if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
             || role.shift.is_some() || role.cover_line.is_some() || role.relay.is_some() {
@@ -752,6 +762,9 @@ impl Engine {
         let raw = normalized(draft);
         let words = raw.trim().trim_end_matches(['.', '!']);
         let words = words.strip_prefix("please ").unwrap_or(words);
+        if Self::player_signal(words).is_some() {
+            return true;
+        }
         // Let the model voice the same direct delay that raw recall
         // already records. A named veto still needs an exact task match.
         let first = words.split(['.', '!', ',', '\n']).next().unwrap_or("").trim();
@@ -3565,6 +3578,10 @@ impl Engine {
         // source order rather than treating a shared name as sufficient.
         // Addressing the player directly adds no third party or condition.
         // Longer explanations still need the named terms in source order.
+        if let Some(signal) = Self::player_signal(&normalized(draft)) {
+            return tokens.clone().next().is_none() || tokens.clone().eq(["for", "you"])
+                || tokens.eq(["for", "your", signal]);
+        }
         if tokens.clone().eq(["for", "you"]) {
             return true;
         }
@@ -7496,8 +7513,9 @@ pub(super) fn accept(
         // Earlier explicit vetoes/timing answers are saved under the
         // original wire rules. The new direct-agreement route has no
         // legacy receipts and requires affirmative timing.
-        if !Engine::pauses_agreed_task(&role, original)
-            && !engine.has_timing_question(&role, speaker, audience)
+        if (Engine::player_signal(&normalized(original)).is_some()
+            || (!Engine::pauses_agreed_task(&role, original)
+                && !engine.has_timing_question(&role, speaker, audience)))
             && !Engine::affirms_wait(original, line)
         {
             return Err(Error::Rule);

@@ -523,10 +523,11 @@ pub(super) fn revisit_withdrawal(
     if !scene.withdrawn_work_cue {
         return None;
     }
-    let fact = format!("The visitor called off your plan and now says {}. Nobody has acted.", json!(draft));
+    let job = scene.division.as_ref()?;
+    let fact = format!("The visitor cancelled your plan and now says {}. Nothing has happened. Your last reply was {}", json!(draft), json!(job.answer));
     for prompt in [
         format!("You are {}. {} {fact} Ask about their NEXT idea after they called off the plan. Address the visitor as you, mention the plan in the past tense. One question.", scene.speaker, scene.disposition),
-        "The old plan was cancelled. Ask what to do next. Mention that the plan was cancelled in the same question.".to_owned(),
+        format!("You are {}. The old plan was cancelled. Ask what to do next. Mention that the plan was cancelled in the same question.", scene.speaker),
     ] {
         let Some(line) = free_voice::single_question(prompt, generate) else { continue; };
         let lower = line.to_lowercase();

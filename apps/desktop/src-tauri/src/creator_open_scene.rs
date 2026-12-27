@@ -2453,8 +2453,8 @@ pub(super) fn assess_attempt(
         }
     }
     let advice = advice.or_else(|| proposed_use.then(|| format!(
-        "Speak as {} at {}. Your concern: {}. A visitor shows you this: {}. They are considering a next step: {}? It has not been tried. Give one specific suggestion about how to try it or why you would hesitate. Keep the outcome open. Speak directly to the visitor in one short sentence.",
-        scene.speaker, scene.here, json!(concern.unwrap_or(&scene.disposition)), json!(lead), question.trim(),
+        "You are {} at {}. A visitor asks: {}. In one sentence suggest a practical way to try the idea, mentioning the object and its proposed use. Nothing has been tested. No introduction.",
+        scene.speaker, scene.here, json!(draft),
     )));
     let schema = if advice.is_some() {
         json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","pattern":r"^[^?!.\n]{10,140}[.!]$"}},"required":["reply"]})
@@ -2471,7 +2471,14 @@ pub(super) fn assess_attempt(
     // after an action. Retry just the judgment without changing the act.
     let responds = |line: &String| {
         let lower = line.to_lowercase();
-        !scene.assigns_self_as_other(line)
+        let on_topic = !proposed_use || {
+            let reply = named_parties::tokens(line);
+            let anchors = named_parties::tokens(draft);
+            let mut terms = anchors.iter().filter(|t| t.len() > 3
+                && !matches!(t.as_str(), "could" | "might" | "would" | "should" | "this" | "that" | "with" | "into" | "your"));
+            terms.clone().next().is_none() || terms.any(|word| reply.contains(word))
+        };
+        on_topic && !scene.assigns_self_as_other(line)
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
             && !lower.contains("the friend’s ")

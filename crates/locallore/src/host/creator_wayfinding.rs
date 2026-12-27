@@ -56,6 +56,9 @@ pub struct WayfindingScene {
     /// Same receipt as the latest cue. Never join separate turns by their text.
     #[serde(skip)]
     pub shared_previous_reply: Option<String>,
+    /// Private context for resolving the missing target of an inspection.
+    #[serde(skip)]
+    pub unresolved_inspection: Option<(String, String)>,
     #[serde(skip)]
     pub previous_consultation: bool,
     /// A blocked request is not an acceptance. Link the response and
@@ -1146,6 +1149,7 @@ impl Host {
                                     && line.audience.len() == 1 && line.audience.contains(&seed.player)))
                 })
             }),
+            unresolved_inspection: engine.unresolved_inspection(speaker, &audience),
             division,
             mentioned_tasks,
             needs_recipient_in_audience,

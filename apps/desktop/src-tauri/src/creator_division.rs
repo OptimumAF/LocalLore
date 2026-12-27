@@ -342,16 +342,13 @@ pub(super) fn inspect_alone(
 ) -> Option<(String, &'static str)> {
     // An imperative with no new target cannot settle the speaker's
     // question. Only continue an exchange that this audience heard.
-    let clarified = scene.shared_cue_context.first().and_then(|previous| {
-        Engine::clarified_inspection(previous, scene.shared_previous_reply.as_deref()?, draft)
-    });
+    let context = scene.unresolved_inspection.as_ref();
+    let clarified = context.and_then(|(ask, reply)| Engine::clarified_inspection(ask, reply, draft));
     let direct = Engine::individual_inspection(draft).or(clarified.as_deref());
     let task = direct.or_else(|| {
-        let previous = scene.shared_cue_context.first()?;
-        let task = Engine::individual_inspection(previous)?;
-        (scene.shared_previous_reply.as_deref()?.ends_with('?')
-            && Engine::visual_duty_reference(draft, task))
-            .then_some(task)
+        let (ask, reply) = context?;
+        if !Engine::target_still_missing(ask, reply, draft) { return None; }
+        Engine::individual_inspection(ask)
     })?;
     let words = named_parties::tokens(task);
     if words.iter().any(|w| w == "then") {
@@ -362,10 +359,13 @@ pub(super) fn inspect_alone(
     if Engine::missing_inspection_target(task) {
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!(
+            prompt: if let Some((ask, reply)) = context.filter(|_| direct.is_none()) {
+                format!("You are {}. They asked {}. You replied {}. They answered {} but did not name a target for your check. Ask what else they want examined instead. No promises or new objects.",
+                    scene.speaker, json!(ask), json!(reply), json!(draft))
+            } else { format!(
                 "You are {}. {} Your friend asks {}. Ask which thing to examine. Do not volunteer or assume a target.",
                 scene.speaker, scene.disposition, json!(draft)
-            ),
+            ) },
             max_tokens: 48,
             schema: Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"reply":{"type":"string","pattern":r"^(What |Which )[^.!?:;\n]{6,84}[?]$"}},
@@ -384,7 +384,7 @@ pub(super) fn inspect_alone(
     direct?;
     let request = if clarified.is_some() {
         format!("My request: {}. Your question: {}. My answer: {}.",
-            scene.shared_cue_context.first()?, scene.shared_previous_reply.as_deref()?, draft)
+            context?.0, context?.1, draft)
     } else {
         draft.to_owned()
     };

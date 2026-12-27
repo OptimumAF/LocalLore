@@ -678,6 +678,7 @@ const draftKey = 'locallore.reader.draft.v1:["synthetic","main","player"]';
 const voiceKey = 'locallore.reader.response.v1.["authored-model-v2","synthetic","main","player","turn",0,1]';
 const oldScopedKeys = [
     'locallore.timeline-name.v1:["synthetic","main"]',
+    "locallore.reader.persona.v1:synthetic",
     'locallore.reader.persona.v1:["synthetic","main"]',
     'locallore.reader.bookmark.v1:["synthetic","main","player"]',
     'locallore.reader.response.v1.["reply-length","synthetic","main"]',
@@ -686,6 +687,7 @@ const oldScopedKeys = [
     "locallore.imported-episode.v1:synthetic",
 ];
 const unrelatedKeys = [
+    "locallore.reader.persona.v1:synthetic-neighbor",
     "locallore.reader-notes.v1.story:synthetic-neighbor",
     'locallore.reader.draft.v1:["neighbor","synthetic","player"]',
     "locallore.reader-notes.v1.title:synthetic",

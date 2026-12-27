@@ -147,13 +147,15 @@ fn direct_owner(key: &str) -> Option<String> {
             return id(story).then(|| story.to_owned());
         }
     }
-    for prefix in [
-        "locallore.timeline-name.v1:",
-        "locallore.reader.persona.v1:",
-    ] {
-        if let Some(scope) = key.strip_prefix(prefix) {
-            return scope_owner(scope);
+    if let Some(scope) = key.strip_prefix("locallore.reader.persona.v1:") {
+        // The reader still falls back to the original story-wide persona.
+        if id(scope) {
+            return Some(scope.to_owned());
         }
+        return scope_owner(scope);
+    }
+    if let Some(scope) = key.strip_prefix("locallore.timeline-name.v1:") {
+        return scope_owner(scope);
     }
     for prefix in [
         "locallore.reader.draft.v1:",
@@ -754,6 +756,7 @@ mod native_cleanup_oracle {
                 "locallore.reader.bookmark.v1:{}",
                 json!([story, "main", "player"])
             ),
+            format!("locallore.reader.persona.v1:{story}"),
             format!("locallore.reader.persona.v1:{}", json!([story, "main"])),
             format!("locallore.timeline-name.v1:{}", json!([story, "main"])),
         ];
@@ -794,12 +797,14 @@ mod native_cleanup_oracle {
         let direct = owned_keys(&target.story);
         let other_note = format!("locallore.reader-notes.v1.story:{}", other.story);
         let prefix_neighbor = format!("locallore.reader-notes.v1.story:{}-neighbor", target.story);
+        let other_persona = format!("locallore.reader.persona.v1:{}-neighbor", target.story);
         let title_note = format!("locallore.reader-notes.v1.title:{}", target.story);
         let cast = format!("locallore.creator.cast-art.v1:{}", target.story);
         let global = "locallore.reader-notes.v1.global";
         let unrelated = [
             other_note.as_str(),
             prefix_neighbor.as_str(),
+            other_persona.as_str(),
             title_note.as_str(),
             cast.as_str(),
             global,
@@ -870,6 +875,15 @@ mod native_cleanup_oracle {
         let mut legacy = stored.clone();
         legacy.insert(new_target_key.clone(), "unseen legacy draft".into());
         let reopened = exchange(&prefs, legacy, Changes::new()).unwrap();
+        let retired_persona = format!("locallore.reader.persona.v1:{}", target.story);
+        assert_eq!(
+            exchange(
+                &prefs,
+                Snapshot::new(),
+                Changes::from([(retired_persona, Some("late persona save".into()))])
+            ),
+            Err("RetiredScope")
+        );
         for key in direct.iter().chain([&new_target_key]) {
             assert!(!reopened.contains_key(key));
         }
@@ -1218,8 +1232,10 @@ mod native_cleanup_oracle {
             "locallore.reader.draft.v1:{}",
             json!([fixture.target.story, fixture.target.branch, "invite"])
         );
+        let legacy_persona = format!("locallore.reader.persona.v1:{}", fixture.target.story);
         let legacy = Snapshot::from([
             (fixture.note.clone(), "legacy note".into()),
+            (legacy_persona.clone(), "legacy persona".into()),
             (
                 unseen_draft.clone(),
                 "legacy draft with no tombstone".into(),
@@ -1235,6 +1251,7 @@ mod native_cleanup_oracle {
                 .unwrap();
         assert!(!after.contains_key(&fixture.note));
         assert!(!after.contains_key(&unseen_draft));
+        assert!(!after.contains_key(&legacy_persona));
         assert_eq!(
             after[RECENT],
             json!([format!(

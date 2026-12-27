@@ -260,17 +260,24 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => fallback(reason, None),
             };
         }
-        if let Some((source, deed)) = &context.reenactment {
+        if let Some((source, deed, demonstrated)) = &context.reenactment {
             let fallback = |reason| CreatorVoice::AuthoredFallback {
                 reason, text:None, witnessed_event:Some(*source),
             };
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
-            let fact = format!("My visitor asked me to copy a gesture. I just did it. My action: {deed}");
-            for direction in [
-                "Check whether your imitation was accurate. You are the performer. Use I or my for yourself.",
-                "Ask in first person: was my imitation right? Use a few words, ask about your own movement.",
-            ] {
+            let (fact, directions) = if *demonstrated {
+                (format!("My visitor asked me to copy a gesture. I just did it. My action: {deed}"), [
+                    "Check whether your imitation was accurate. You are the performer. Use I or my for yourself.",
+                    "Ask in first person whether you got the movement right. Ask about your own movement.",
+                ])
+            } else {
+                (deed.clone(), [
+                    "Before you attempt it, ask what the visitor meant by the gesture. Leave your decision open.",
+                    "Ask what this signal means. You have not repeated it.",
+                ])
+            };
+            for direction in directions {
                 let answer = free_voice::follow(context.speaker(), &context.speaking_style(),
                     &fact, direction, &mut |r| attempt.generate(r));
                 if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
@@ -278,7 +285,11 @@ pub(crate) async fn creator_turn_voice_for_player(
                 }
                 if let Some(text) = answer.filter(|s| {
                     let words = named_parties::tokens(s);
-                    words.iter().any(|w| matches!(w.as_str(),"i"|"my"|"that"|"this"))
+                    (if *demonstrated {
+                        words.iter().any(|w| matches!(w.as_str(),"i"|"my"|"that"|"this"))
+                    } else {
+                        words.iter().any(|w| matches!(w.as_str(),"mean"|"meant"|"meaning"|"purpose"|"signal"|"means"))
+                    })
                         && !words.iter().any(|w| matches!(w.as_str(),"they"|"their"|"them"|"we"))
                         && context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
                         && !spoken_question::echoes_player(context.player_words(),s)
@@ -3141,13 +3152,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // Ask the actual witness first. Resolve a pointing word only for a
             // single request and only when the engine finds an observed deed.
             let mut request = draft.clone();
-            let pointed = if current_record.is_none() && !scene.shared_demonstrations.is_empty()
-                && !draft.trim_end_matches(['?', '!','.']).contains(['.', ';', '!', '?', '\n'])
-                && draft.split_whitespace().any(|w| w == "that" || w == "this")
-            {
-                request = draft.split_whitespace().map(|w| match w {
-                    "this" | "that" => "the", _ => w,
-                }).collect::<Vec<_>>().join(" ");
+            let pointing = draft.split_whitespace().zip(draft.split_whitespace().skip(1))
+                .find(|(article, noun)| matches!(*article,"that"|"this")
+                    && matches!(noun.trim_end_matches(['?', '.', '!']), "gesture"|"signal"|"movement"));
+            let pointed = if let Some((article, noun)) = pointing.filter(|_| {
+                current_record.is_none() && !scene.shared_demonstrations.is_empty()
+                    && !draft.trim_end_matches(['?', '!','.']).contains(['.', ';', '!', '?', '\n'])
+                    && !draft.split_whitespace().any(|w| w.eq_ignore_ascii_case("if"))
+            }) {
+                request = draft.replacen(&format!("{article} {noun}"), &format!("the {noun}"), 1);
                 host.creator_dialogue_preview(&session,&scope,revision,&speaker,&listeners,&request,None)
                     .and_then(|p| p.last_effect).map(|(record,_)|record)
             } else { None };

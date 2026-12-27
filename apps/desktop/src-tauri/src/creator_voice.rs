@@ -889,7 +889,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && p.last_effect.as_ref().is_none_or(|(e,_)|
                         e.kind == locallore::engine::CreatorGameplayKind::Lead))
             {
-                if let Some(ref motion) = locallore::engine::Engine::demonstrated_part(&draft)
+                if let Some(ref motion) = locallore::engine::Engine::proposed_personal_beat(&draft)
                     .filter(|_| !wayfinding::invites_companion(&scene, &draft)) {
                     if let Some((text,label,expected)) = spoken_question::respond_to_motion(
                         &scene, &draft, motion, true, |r| attempt.generate(r))

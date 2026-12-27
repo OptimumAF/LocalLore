@@ -1695,7 +1695,7 @@ impl Engine {
         })
     }
 
-    pub fn demonstrated_part(text: &str) -> Option<String> {
+    pub fn proposed_personal_beat(text: &str) -> Option<String> {
         let motion = scan_motion(text, demonstrated_outline, &[], true)
             .or_else(|| scan_motion(text, body_follow_through, &[], true))?;
         // Don't demote a different gesture. Invitations get a separate decision.

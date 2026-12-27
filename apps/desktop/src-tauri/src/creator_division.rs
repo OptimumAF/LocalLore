@@ -3289,7 +3289,7 @@ fn agreement_reply(
     })
 }
 
-fn shares_subject(line: &str, topic: &str) -> bool {
+pub(super) fn shares_subject(line: &str, topic: &str) -> bool {
     let stop = [
         "would", "could", "should", "their", "there", "which", "whether", "about", "please",
         "your", "with", "them", "they", "have", "that", "what", "will", "might", "from", "have",

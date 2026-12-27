@@ -1905,6 +1905,33 @@ pub(super) fn quoted_conditional(draft: &str) -> bool {
     !question.contains(['“', '”', '"']) && hypothetical_question(question)
 }
 
+/// A connective before "what if" is not a job for the listener. A
+/// supposition followed by a question about its consequence is still a
+/// possibility. Preserve separate instructions and the original wording.
+pub(super) fn framed_alternative(draft: &str) -> bool {
+    let lower = draft.trim().to_ascii_lowercase();
+    let Some(body) = lower.strip_suffix('?') else { return false };
+    if body.contains([';', '!', '?', '"', '“', '”']) {
+        return false;
+    }
+    if let Some((prefix, _)) = lower.split_once("what if ") {
+        let words = super::named_parties::tokens(prefix);
+        return (1..=2).contains(&words.len())
+            && words.iter().all(|w| matches!(w.as_str(), "then" | "so" | "but" | "and" | "or" | "well"))
+            && hypothetical_question(&lower[prefix.len()..]);
+    }
+    let Some(idea) = body.strip_prefix("suppose ").or_else(|| body.strip_prefix("supposing ")) else {
+        return false;
+    };
+    let Some((premise, consequence)) = idea.split_once(['.', '\n']) else { return false };
+    if premise.trim().is_empty() || consequence.trim().contains(['.', '\n']) {
+        return false;
+    }
+    let mut words = consequence.split_whitespace();
+    matches!(words.next(), Some("would" | "could" | "might" | "does"))
+        && matches!(words.next(), Some("that" | "this" | "it"))
+}
+
 /// An explicit hypothetical cannot supply a role, consent, or a performed clause.
 pub(super) fn hypothetical_question(draft: &str) -> bool {
     let text = draft.trim().to_lowercase();
@@ -2174,18 +2201,51 @@ pub(super) fn answer_hypothetical(
         let voice = format!("You are {}. {}", scene.speaker, scene.disposition);
         format!("{voice} A visitor suggests: {draft} What is one difficulty with that? Answer as yourself, in a few words.")
     };
-    for prompt in revised.into_iter()
+    // A rejected paraphrase is a voice problem, not a second meaning
+    // for the player's question. Let the subject of the idea lead the
+    // reply instead of forcing a particular pronoun or sentence start.
+    let risk = || format!(
+        "Visitor: {}. You have doubts. Warn them what might go wrong with one specific part of this. Speak in ten simple words.",
+        json!(draft),
+    );
+    let practical = || format!(
+        "You are {}. {} They ask {}. Give a practical objection or benefit in one line of dialogue. What could happen? No repetition. Under twelve words.",
+        scene.speaker, scene.disposition, json!(draft),
+    );
+    for (prompt, retry) in revised.into_iter()
         .chain(std::iter::once_with(situated))
         .chain(trip.is_empty().then(limit))
+        .map(|prompt| (prompt, false))
+        // Refocus on the proposed method before adding the character's
+        // wider concerns again. Those can otherwise replace the proposal.
+        .chain((trip.is_empty() && pair.is_none()).then(risk).map(|p| (p, true)))
+        .chain((trip.is_empty() && pair.is_none()).then(practical).map(|p| (p, true)))
     {
+        let shape = if retry {
+            json!({"type":"string","maxLength":180})
+        } else {
+            json!({"type":"string","pattern":r"^(I|We|You|They|That|It) (could|might|would) [^.!?\n]{6,133}[.]$"})
+        };
         let raw = generate(request(
             Role::Narrator,
             prompt,
-            json!({"text":{"type":"string","pattern":r"^(I|We|You|They|That|It) (could|might|would) [^.!?\n]{6,133}[.]$"}}),
+            json!({"text":shape}),
             &["text"],
         )).ok()?;
-        let Some(line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
-        let lower = line.to_lowercase();
+        let Some(mut line) = spoken_reply(&raw, draft, &scene.speaker) else { continue; };
+        if retry {
+            if let Some(end) = line.find(". ") {
+                line.truncate(end + 1);
+            }
+            if !super::division::shares_subject(&line, draft)
+                || !displayable_speech(&line, &scene.own_persona)
+                || scene.assigns_self_as_other(&line)
+                || names_another_place(scene, draft, &line)
+            {
+                continue;
+            }
+        }
+        let lower = line.to_lowercase().replace('’', "'");
         if scene.unsupported_object(draft, &line).is_some()
             || !lower.split_whitespace().any(|word| matches!(word, "could" | "might" | "would"))
             || lower.contains("i will") || lower.contains("i'll")

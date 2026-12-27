@@ -2534,13 +2534,18 @@ pub(super) fn assess_attempt(
     // A confident yes or no answers a different question from how
     // the player could tell. Give the model another chance to propose
     // an observation, without upgrading a hypothesis to a finding.
-    let verdict = |line: &str| {
-        prediction && matches!(
-            named_parties::tokens(line).first().map(String::as_str),
-            Some("yes" | "no")
-        )
+    // If the answer only picks up the setup, restate the aim once.
+    // The retry can still paraphrase it freely.
+    let on_topic = |line: &String| {
+        if !prediction || tentative {
+            return true;
+        }
+        let reply = named_parties::tokens(line);
+        let mut focus = query.iter().skip(2).filter(|term| term.len() > 2);
+        !matches!(reply.first().map(String::as_str), Some("yes" | "no"))
+            && (focus.clone().next().is_none() || focus.any(|term| reply.contains(term)))
     };
-    let line = spoken_line(&raw, draft, scene).filter(responds).filter(|s| !verdict(s)).or_else(|| {
+    let line = spoken_line(&raw, draft, scene).filter(responds).filter(on_topic).or_else(|| {
         // When an assessment abstains, don't invent advice over a
         // possible handoff. Keep the whole draft for work negotiation.
         let terms = named_parties::tokens(question);

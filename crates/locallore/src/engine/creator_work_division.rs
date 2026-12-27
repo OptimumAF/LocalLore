@@ -1957,6 +1957,30 @@ impl Engine {
         })
     }
 
+    /// A criterion followed by a request to look at one thing. The
+    /// criterion is neither a player job nor proof that the check passed.
+    pub fn individual_inspection(draft: &str) -> Option<&str> {
+        let body = draft.trim().strip_suffix('?')?;
+        let (context, question) = body.rsplit_once(['.', ';', '\n']).unwrap_or(("", body));
+        let question = question.trim();
+        let (modal, rest) = question.split_once(' ')?;
+        let (subject, task) = rest.split_once(' ')?;
+        if !subject.eq_ignore_ascii_case("you")
+            || !matches!(modal.to_ascii_lowercase().as_str(), "could" | "would" | "can" | "will")
+            || draft.trim().strip_suffix('?')?.contains(['?', '"', '“', '”', '!', ':'])
+            || context.contains('.') || words(context).any(|w| matches!(w.as_str(),
+                "i" | "we" | "if" | "when" | "unless" | "pretend" | "imagine" | "suppose"))
+        { return None; }
+        let terms = work_terms(task);
+        if !(2..=7).contains(&terms.len()) || !matches!(terms[0].as_str(),
+            "watch" | "spot" | "look" | "observe" | "inspect" | "check")
+            || task.contains([',', ';']) || terms[1..].iter().any(|w| matches!(w.as_str(),
+                "and" | "or" | "after" | "before" | "if" | "whether" | "until" | "while"
+                | "when" | "not" | "my" | "your" | "me" | "you" | "out" | "in" | "into"))
+        { return None; }
+        Some(task.trim())
+    }
+
     /// An objectless imperative can refer back to the only visible visual
     /// duty. A named target, question or condition needs its own reading.
     pub fn visual_duty_reference(draft: &str, task: &str) -> bool {
@@ -3512,7 +3536,7 @@ impl Engine {
         // with explicit timing and the same pair's current hold.
         let cue = reply.strip_prefix("yes ").unwrap_or(&reply);
         let cue = cue.strip_prefix("please ").unwrap_or(cue);
-        if !Self::simple_pair(role, draft) || role.cover_line.is_some()
+        if !Self::direct_helper(role, draft) || role.cover_line.is_some()
             || Self::handoff_tail(cue).is_none_or(|tail| tail.trim() != "now")
         {
             return false;
@@ -3535,7 +3559,7 @@ impl Engine {
             Some(_) => return false,
             None => text,
         };
-        if !Self::simple_pair(role, order) || role.cover_line.is_some() {
+        if !Self::direct_helper(role, order) || role.cover_line.is_some() {
             return false;
         }
         let terms = order.split_whitespace().collect::<Vec<_>>();
@@ -4037,8 +4061,14 @@ impl Engine {
     }
 
     fn simple_pair(role: &WorkDivisionView, draft: &str) -> bool {
+        !role.player_task.is_empty() && Self::direct_helper(role, draft)
+    }
+
+    // A private check can be released or called off without a player
+    // task. Never infer a paired motion or performance from that alone.
+    fn direct_helper(role: &WorkDivisionView, draft: &str) -> bool {
         role.step == "accept" && role.recipient.is_none() && role.condition.is_none()
-            && role.speaker == role.helper && !role.player_task.is_empty()
+            && role.speaker == role.helper && !role.helper_task.is_empty()
             && role.relay.is_none() && role.shift.is_none() && role.trial_reference.is_none()
             && !draft.contains(['?', '"', '“', '”', ';'])
     }
@@ -8168,9 +8198,19 @@ pub(super) fn accept(
             }
             Ok(expected)
         })?;
-        let player = job(r.player_task.as_deref(), true)?;
-        if helper.to_lowercase().contains(&player.to_lowercase())
-            || player.to_lowercase().contains(&helper.to_lowercase())
+        let player = if r.player_task.is_none() && recipe.direct_duty_deferral()
+            && r.recipient.is_none() && audience.len() == 1 && !r.paired_gesture
+            && r.reference_from.is_none() && r.reference_trial.is_none()
+            && matches!(r.step.as_str(), "accept" | "decline")
+            && Engine::individual_inspection(original) == Some(helper.as_str())
+            && work_terms(line).ends_with(&work_terms(&helper))
+        {
+            String::new()
+        } else {
+            job(r.player_task.as_deref(), true)?
+        };
+        if !player.is_empty() && (helper.to_lowercase().contains(&player.to_lowercase())
+            || player.to_lowercase().contains(&helper.to_lowercase()))
         {
             return Err(Error::Rule);
         }

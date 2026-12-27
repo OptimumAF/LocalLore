@@ -334,6 +334,43 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
+pub(super) fn inspect_alone(
+    scene: &WayfindingScene, draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let task = Engine::individual_inspection(draft)?;
+    let intent = ask_model(format!(
+        "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
+        "intent", &["inspection", "other"], 18, &mut generate)?;
+    if intent != "inspection" { return None; }
+    // Decide first. Retrying a narrator must never turn a refusal into
+    // acceptance, or authorize more than the requested inspection.
+    let decision = ask_model(format!(
+        "As {}, {} Your friend asks {}. Do you agree to {}? Accept or decline based on your own priorities. No result yet.",
+        scene.speaker, scene.own_persona, json!(draft), task),
+        "decision", &["accept", "decline"], 14, &mut generate)?;
+    let (step, title, tense) = match decision.as_str() {
+        "accept" => ("accept", "Roles agreed", "I will"),
+        "decline" => ("decline", "Role declined", "I cannot"),
+        _ => return None,
+    };
+    let line = [
+        format!("Your friend asks you to {}. You {}. Answer in one short sentence beginning with {}. Keep the exact task. Do not add any other action.", task, step, tense),
+        format!("Rewrite this action in the first person starting with {}. Keep every word of the action in order. Action: {}.", tense, task),
+    ].into_iter().find_map(|p| {
+        let generated = utter_with_minimum(p, 3, &mut generate)?;
+        let line = generated.split_inclusive('.').next()?.trim();
+        let spoken = line.trim_end_matches('.').to_lowercase().replace('’', "'");
+        let lead = spoken.strip_suffix(&task.to_lowercase())?.trim();
+        matches!((step, lead), ("accept", "i will" | "i'll")
+            | ("decline", "i cannot" | "i can't" | "i won't" | "i will not"))
+            .then(|| line.to_owned())
+    })?;
+    let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+        "division":{"step":step,"helper_task":task}});
+    Some((format!("Open scene: {wire}"), title))
+}
+
 // A change of direction and a new request can share the same Send.
 // Expose the two spans for interpretation, never for a second commit.
 pub(super) fn separate_request(draft: &str) -> Option<(&str, &str)> {

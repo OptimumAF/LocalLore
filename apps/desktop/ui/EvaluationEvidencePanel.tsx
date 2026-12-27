@@ -171,6 +171,10 @@ export function EvaluationEvidencePanel({
             ? skippedTurns(report, selected, source) : undefined,
         kept = s.curatedReference,
         turn = selected?.turns.find((entry) => entry.id === s.curatedTurn);
+    const accepted = selected?.turns.filter(t => t.phase === "committed") ?? [];
+    const mechanical = accepted.filter(t => t.fallback === true).length;
+    const generated = accepted.filter(t => t.fallback === false && t.narration).length;
+    const unknown = accepted.length - mechanical - generated;
     const canInspect = !!turn && source?.sources.filter(item => item.turn === turn.id).length === 1;
     const [lane, setLane] = useState<"scripted" | "native">("scripted"),
         [consent, setConsent] = useState(false);
@@ -522,6 +526,14 @@ export function EvaluationEvidencePanel({
                                     Review the recorded checks before rerunning this story in a new run.
                                 </>}
                             </p>
+                            {status?.lane === "native" && accepted.length > 0 && (
+                                <p>
+                                    Narration for {accepted.length} accepted {accepted.length === 1 ? "turn" : "turns"} ·{" "}
+                                    {generated} local model · {mechanical} mechanical fallback
+                                    {unknown > 0 && ` · ${unknown} unreported`}.
+                                    {" "}Passing the checks does not rate the writing.
+                                </p>
+                            )}
                             {!kept ? (
                                 <button disabled={busy} onClick={() => c.keepCuratedReference()}>
                                     Keep this story for comparison
@@ -557,7 +569,10 @@ export function EvaluationEvidencePanel({
                                     {selected.turns.map((t) => (
                                         <option key={t.id} value={t.id}>
                                             {t.id} · revision {t.revision} ·{" "}
-                                            {String(t.phase)}
+                                            {expectedRefusal(selected, t) &&
+                                            !nativeFailure(report.provenance, report.cases.indexOf(selected), t)
+                                                ? "expected refusal" : String(t.phase)}
+                                            {t.phase === "committed" && t.fallback === true && " · mechanical fallback"}
                                         </option>
                                     ))}
                                 </select>

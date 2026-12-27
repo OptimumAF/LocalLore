@@ -2837,7 +2837,16 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                         .map(|(id, action)| (id, action.to_owned(), demonstrated));
                 }
             }
-            sourced_account |= effects.gameplay.iter().any(|g| {
+            // Missing evidence can be voiced as uncertainty. Do not
+            // expose an event, change a linked account or add a reaction
+            // to somebody else's testimony. Group queries stay protected.
+            let unheard = audience.len() == 1 && audience.contains(speaker)
+                && matches!(effects.gameplay.as_slice(), [g]
+                    if g.title == "Account unheard" && g.kind == CreatorGameplayKind::Lead
+                        && g.agreement.is_none() && g.testimony.is_none()
+                        && g.source == event.sequence() && g.detail == reply.text)
+                && effects.stats.is_empty() && effects.notes.is_empty() && effects.scenes.is_empty();
+            sourced_account |= !unheard && effects.gameplay.iter().any(|g| {
                 g.testimony.is_some()
                     // A witness who already asks for the other observer's
                     // account has handed the floor to the player. Don't append
@@ -2888,7 +2897,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     })
                     .or(visit_invitation);
             }
-            directed_work |= effects.gameplay.iter().any(|g| {
+            directed_work |= unheard || effects.gameplay.iter().any(|g| {
                 matches!(
                     g.title.as_str(),
                     "Invitation answered"
@@ -2905,7 +2914,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
             // With no previous account this lead only describes an evidence
             // gap. The actor should voice the gap itself, rather than add a
             // reaction to a sentence already attributed to them.
-            let missing_account = matches!(effects.gameplay.as_slice(), [g]
+            let missing_account = unheard || matches!(effects.gameplay.as_slice(), [g]
                 if g.title == "Asked for an account" && g.agreement.is_none()
                     && g.kind == CreatorGameplayKind::Lead);
             protected |= scene_answer || (directed_work && !missing_account);

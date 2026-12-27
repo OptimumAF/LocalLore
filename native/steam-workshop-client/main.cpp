@@ -78,12 +78,37 @@ bool hasState(uint32 state, EItemState flag) {
     return (state & static_cast<uint32>(flag)) != 0;
 }
 
+bool usableSubscription(uint32 state) {
+    return hasState(state, k_EItemStateSubscribed)
+        && !hasState(state, k_EItemStateDisabledLocally)
+        && !hasState(state, k_EItemStateLegacyItem);
+}
+
 bool currentInstall(uint32 state) {
-    return hasState(state, k_EItemStateInstalled)
-        && !hasState(state, k_EItemStateLegacyItem)
+    return usableSubscription(state)
+        && hasState(state, k_EItemStateInstalled)
         && !hasState(state, k_EItemStateNeedsUpdate)
         && !hasState(state, k_EItemStateDownloading)
         && !hasState(state, k_EItemStateDownloadPending);
+}
+
+struct InstallInfo {
+    uint64 bytes = 0;
+    uint32 updatedAt = 0;
+};
+
+template <typename Workshop>
+std::optional<InstallInfo> resolveInstall(Workshop& workshop, PublishedFileId_t item, uint32 state) {
+    if (!currentInstall(state)) return std::nullopt;
+    InstallInfo info;
+    std::array<char, 4096> folder{};
+    if (!workshop.GetItemInstallInfo(item, &info.bytes, folder.data(),
+                                     static_cast<uint32>(folder.size()), &info.updatedAt)) {
+        return std::nullopt;
+    }
+    // A subscription can change while the client is looking up an installed folder.
+    if (!currentInstall(workshop.GetItemState(item))) return std::nullopt;
+    return info;
 }
 
 struct Subscriptions {
@@ -105,6 +130,7 @@ std::optional<Subscriptions> listSubscriptions(ISteamUGC& workshop) {
 void writeItem(ISteamUGC& workshop, PublishedFileId_t item, uint32 state) {
     std::cout << R"(,"itemId":")" << item << R"(","subscribed":)"
               << hasState(state, k_EItemStateSubscribed)
+              << R"(,"disabledLocally":)" << hasState(state, k_EItemStateDisabledLocally)
               << R"(,"legacyItem":)" << hasState(state, k_EItemStateLegacyItem)
               << R"(,"installed":)" << hasState(state, k_EItemStateInstalled)
               << R"(,"needsUpdate":)" << hasState(state, k_EItemStateNeedsUpdate)
@@ -206,22 +232,16 @@ int run(const Request& request) {
         std::cout << "}\n";
         return 0;
     }
-    if (!hasState(state, k_EItemStateSubscribed) || hasState(state, k_EItemStateLegacyItem)) {
+    if (!usableSubscription(state)) {
         return fail("item_not_supported");
     }
     if (request.action == Action::Download) return requestDownload(workshop, request);
 
-    if (!currentInstall(state)) return fail("install_not_ready");
-    uint64 bytes = 0;
-    uint32 updatedAt = 0;
-    std::array<char, 4096> folder{};
-    if (!workshop.GetItemInstallInfo(request.item, &bytes, folder.data(),
-                                    static_cast<uint32>(folder.size()), &updatedAt)) {
-        return fail("install_not_ready");
-    }
+    const auto info = resolveInstall(workshop, request.item, state);
+    if (!info) return fail("install_not_ready");
     beginReply();
     std::cout << R"(,"status":"installed","itemId":")" << request.item
-              << R"(","bytes":")" << bytes << R"(","updatedAt":)" << updatedAt << "}\n";
+              << R"(","bytes":")" << info->bytes << R"(","updatedAt":)" << info->updatedAt << "}\n";
     return 0;
 }
 
@@ -229,11 +249,39 @@ int probe() {
     DownloadItemResult_t callback{};
     callback.m_unAppID = localLoreApp;
     callback.m_nPublishedFileId = 7;
-    if (!matchesDownload(callback, 7) || matchesDownload(callback, 8)
-        || !currentInstall(k_EItemStateInstalled)
-        || currentInstall(k_EItemStateInstalled | k_EItemStateNeedsUpdate)
-        || currentInstall(k_EItemStateInstalled | k_EItemStateDownloadPending)) {
-        return fail("probe_failed");
+    if (!matchesDownload(callback, 7) || matchesDownload(callback, 8)) return fail("probe_failed");
+
+    // Exercise resolution against local state changes without constructing a Steam session.
+    constexpr uint32 ready = k_EItemStateSubscribed | k_EItemStateInstalled;
+    struct OfflineWorkshop {
+        uint32 afterLookup;
+        bool available = true;
+        bool queried = false;
+        bool GetItemInstallInfo(PublishedFileId_t, uint64* bytes, char*, uint32, uint32* updatedAt) {
+            queried = true;
+            if (!available) return false;
+            *bytes = 128;
+            *updatedAt = 23;
+            return true;
+        }
+        uint32 GetItemState(PublishedFileId_t) const { return afterLookup; }
+    };
+    OfflineWorkshop stable{ready};
+    const auto info = resolveInstall(stable, 7, ready);
+    if (!info || info->bytes != 128 || info->updatedAt != 23) return fail("probe_failed");
+    OfflineWorkshop unavailable{ready, false};
+    if (resolveInstall(unavailable, 7, ready) || !unavailable.queried) return fail("probe_failed");
+
+    constexpr std::array<uint32, 7> rejected = {
+        k_EItemStateInstalled, k_EItemStateSubscribed, ready | k_EItemStateDisabledLocally,
+        ready | k_EItemStateLegacyItem, ready | k_EItemStateNeedsUpdate,
+        ready | k_EItemStateDownloading, ready | k_EItemStateDownloadPending,
+    };
+    for (const auto stale : rejected) {
+        OfflineWorkshop changed{stale};
+        if (currentInstall(stale)) return fail("probe_failed");
+        if (resolveInstall(changed, 7, stale) || changed.queried) return fail("probe_failed");
+        if (resolveInstall(changed, 7, ready) || !changed.queried) return fail("probe_failed");
     }
     callback.m_unAppID = localLoreApp + 1;
     if (matchesDownload(callback, 7)) return fail("probe_failed");

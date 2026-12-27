@@ -1637,17 +1637,26 @@ impl Engine {
         if step.source != event.sequence() || step.agreement? >= step.source {
             return None;
         }
-        let answer = receipt.events().iter().find_map(|e| match e.outcome() {
-            Effect::Said(line) if e.sequence() > step.source && line.speaker == speaker
-                && line.audience.contains(&self.seed.player) && audience.is_subset(e.witnesses()) => Some(&line.text),
-            _ => None,
-        })?;
+        // Verify who answered on this exact receipt. Derive the performed
+        // action from the witnessed source, never from generated speech.
+        if !receipt.events().iter().any(|e| e.sequence() > step.source
+            && audience.is_subset(e.witnesses())
+            && matches!(e.outcome(), Effect::Said(line) if line.speaker == speaker
+                && line.audience.contains(&self.seed.player)))
+        {
+            return None;
+        }
         match (step.kind, step.title.as_str()) {
             (CreatorGameplayKind::Performed, "Witness demonstrates the movement") => {
-                let name = &self.state.actors.get(speaker)?.name;
-                let (_, description) = answer.split_once("\n\n")?;
-                let deed = description.strip_prefix(name)?.strip_prefix(' ')?;
-                Some((step.source, Some(deed.replace("their ", "my "))))
+                let source = step.agreement?;
+                let origin = self.receipts().iter().rev().flat_map(|r| r.events())
+                    .find(|e| e.sequence() == source && e.witnesses().contains(speaker)
+                        && e.witnesses().contains(&self.seed.player))?;
+                let Effect::CreatorDialogue(original) = origin.outcome() else { return None };
+                let motion = original.gameplay.iter()
+                    .find_map(|g| g.demonstration.as_deref())?;
+                let deed = motion.strip_prefix("you ")?;
+                Some((step.source, Some(deed.replace("your ", "my "))))
             }
             (CreatorGameplayKind::Declined, "Witness keeps the account verbal") => Some((step.source, None)),
             _ => None,
@@ -1664,13 +1673,10 @@ impl Engine {
             return statement.strip_prefix("just ").unwrap_or(statement) == action.trim_end_matches('.');
         }
         // A reservation is not a second performance or a new promise.
-        let terms = crate::story_authoring::words(statement).collect::<Vec<_>>();
-        terms.first().is_some_and(|w| matches!(w.as_str(), "asked" | "wanted" | "needed" | "wondered"))
-            && terms.iter().any(|w| matches!(w.as_str(), "meaning" | "means" | "mean" | "meant" | "purpose"))
-            && terms.iter().all(|w| matches!(w.as_str(), "asked" | "wanted" | "needed" | "wondered"
-                | "to" | "you" | "know" | "understand" | "what" | "the" | "your" | "that" | "this"
-                | "gesture" | "signal" | "movement" | "motion" | "it" | "by" | "for" | "of" | "about"
-                | "meaning" | "mean" | "means" | "meant" | "purpose" | "was" | "first"))
+        let Some(subject) = statement.strip_prefix("asked ") else { return false };
+        let meaning = subject.strip_prefix("about the meaning of ")
+            .or_else(|| subject.strip_prefix("what ")?.strip_suffix(" meant"));
+        meaning.is_some_and(|s| matches!(s, "the signal" | "the gesture" | "the movement" | "it"))
     }
 }
 

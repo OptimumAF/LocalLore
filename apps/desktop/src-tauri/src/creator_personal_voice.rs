@@ -257,17 +257,24 @@ pub(super) fn own_response(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, u64)> {
     let (source, deed) = scene.last_imitation.as_ref()?;
-    let fact = match deed {
-        Some(action) => format!("I {action}"),
-        None => "I asked what the signal meant.".into(),
-    };
-    let prompt = format!("You were asked to copy a gesture. Your own response was {}. The visitor asks {}. Is the question about what you chose or did just then (response), or another subject, a request, or someone else's action (other)?", json!(fact), json!(draft));
+    let action = deed.as_deref().map(|s| s.replace("my ", "their "))
+        .unwrap_or_else(|| "asked about the meaning of the signal.".into());
+    let fact = format!("{} {action}", scene.speaker);
+    let prompt = format!("You were asked to copy a gesture. The record says {}. The visitor asks {}. Is the question about your own choice or action just then (response), or another subject, a request, or someone else's action (other)?", json!(fact), json!(draft));
     if super::division::ask_model(prompt, "topic", &["response", "other"], 20, generate)? != "response" {
         return None;
     }
-    for instruction in ["Respond only with your own action in the simple past. Use the same verb and object. No explanations.", "Repeat your first-person account exactly, without quotation marks."] {
-        let prompt = format!("You are {}. Visitor: {}. Your first-person account: {} {instruction}",scene.speaker,json!(draft),fact);
-        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) else { continue };
+    for prompt in [
+        format!("Tell your friend what you did in first person. Change only the pronouns: {fact}"),
+        format!("You are {}. Recount your action in first person, using I and my. {fact}",scene.speaker),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 94,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string",
+                "pattern":r"^I [^.!?\n]{4,150}[.]$"}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let Ok(response) = serde_json::from_str::<Value>(&raw) else { continue };
+        let Some(line) = response["reply"].as_str() else { continue };
         if locallore::engine::Engine::matches_imitation(&line, deed.as_deref()) {
             let wire = json!({"act":"respond","line":line,"original":draft,"imitation_source":source});
             return Some((format!("Open scene: {wire}"), *source));

@@ -166,10 +166,21 @@ function searchWords(query: string) {
 
 function matchesSearch(
     words: string[],
-    { edition, copy, title }: { edition?: number; copy?: string; title?: string },
+    { edition, copy, title, source }: {
+        edition?: number;
+        copy?: string;
+        title?: string;
+        source?: PublishedTitle | "lantern";
+    },
     ...parts: (string | undefined)[]
 ) {
     if (!words.length) return true;
+    // Match the badge itself against catalog identity. Longer queries can
+    // still find "official" in an ordinary title, credit or saved exchange.
+    if (words[0] === "official" &&
+        (words.length === 1 || (words.length === 2 && words[1] === "free"))) {
+        return source === "lantern" || Boolean(source && officialListing(source));
+    }
     // An explicit item lookup must come from the installed source.
     // A different author's prose can mention the very same number.
     if (/^(?:workshop )?item [0-9]+$/.test(words.join(" "))) return false;
@@ -217,7 +228,7 @@ function matchesWorkshopItem(words: string[], title?: CreatorTitle | CreatorDraf
 function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyLabel?: string) {
     if (matchesWorkshopItem(words, title)) return true;
     return matchesSearch(
-        words, { edition: title.publication?.edition, copy: copyLabel, title: title.title },
+        words, { edition: title.publication?.edition, copy: copyLabel, title: title.title, source: title },
         title.title, title.description, title.opening, title.id, title.kind,
         title.kind === "character" ? "Character chat" : "Interactive story",
         ...titleMetadataSearch(title),
@@ -783,7 +794,8 @@ export function Discover({
         !genre && !language &&
         filter !== "characters" &&
         (!activeStyle || activeStyle === "Narrative") &&
-        matches(
+        matchesSearch(
+            words, { source: "lantern" },
             lantern.title,
             lantern.description,
             "interactive story fantasy harbor",
@@ -1176,6 +1188,8 @@ export function PersonalLibrary({
                 edition: item.title?.publication?.edition,
                 copy: item.title ? titleCopyLabel(item.title, titles) : undefined,
                 title: item.title?.title ?? item.save?.title,
+                // Imported save IDs and names do not prove a catalog source.
+                source: item.title,
             },
             displayTitle,
             heading,

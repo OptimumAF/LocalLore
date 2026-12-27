@@ -2929,21 +2929,12 @@ pub(super) fn pending_answer(
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
         let label = "Pause the agreed work";
-        let prompt = format!("Your partner needs time and says {}. Agree to wait. A short promise in first person. Use their words for the reason.", json!(draft));
-        for retry in [false, true] {
-            let line = if retry {
-                let schema = json!({"type":"object","properties":{"reply":{"type":"string",
-                    "pattern":r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$"}},
-                    "required":["reply"],"additionalProperties":false});
-                let raw = generate(Generation {
-                    role: Role::Narrator,
-                    prompt: format!("Your partner says {}. Promise to wait for the person they name. Give just the name after for, without inventing a reason.", json!(draft)),
-                    schema: Some(schema), max_tokens: 94,
-                }).ok()?;
-                spoken_with_minimum(&raw, 2)
-            } else {
-                utter_with_minimum(prompt.clone(), 2, &mut generate)
-            };
+        let prompts = [
+            format!("Your partner says {}. You choose to pause. Tell them in first person who or what you will wait for. A short promise only.", json!(draft)),
+            format!("Your partner needs time to finish and says {}. Agree to wait. One short sentence in first person.", json!(draft)),
+        ];
+        for prompt in prompts {
+            let line = utter_with_minimum(prompt, 2, &mut generate);
             let Some(line) = line.filter(|s| Engine::affirms_wait(draft, s)) else { continue; };
             let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
                 "division":{"source":role.source,"step":"pause"}});

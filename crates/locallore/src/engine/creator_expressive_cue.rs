@@ -573,7 +573,7 @@ fn movement_from(wire: &str) -> Option<ExpressiveCue> {
 // A question can interrupt rehearsal without replacing it. Only step past
 // informational dialogue heard in this conversation. A new action, offer,
 // refusal, change of speaker, or audience expansion cuts the link.
-pub(super) fn aside(original: &str) -> bool {
+pub(in crate::engine::creator_gameplay) fn aside(original: &str) -> bool {
     let text = original.trim().to_lowercase().replace('’', "'");
     let Some(question) = text.strip_suffix('?') else {
         return false;

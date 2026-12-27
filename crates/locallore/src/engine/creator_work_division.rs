@@ -3408,7 +3408,7 @@ impl Engine {
             if entry.sequence() <= role.source
                 || !matches!(ask.outcome(), Effect::Said(q) if q.speaker == self.seed.player
                     && !q.text.contains(['"', '“', '”'])
-                    && creator_expressive_cue::aside(&q.text))
+                    && super::open_episode::expression::aside(&q.text))
                 || !matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker)
             {
                 return false;

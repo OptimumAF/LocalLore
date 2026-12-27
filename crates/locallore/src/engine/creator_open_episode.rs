@@ -1742,7 +1742,9 @@ pub(in crate::engine) fn accept(
                 && p.division.as_ref().is_some_and(|d| d.paired_delegation(&p.original))
             {
                 // Continue to the ordinary proposal, audience and runner checks below.
-            } else if p.act != Act::Respond || !inquiry.lines.iter().any(|answer| answer == line) {
+            } else if p.act != Act::Respond || !(inquiry.lines.iter().any(|answer| answer == line)
+                || inquiry.accepts_pause(engine, line))
+            {
                 return Err(Error::Rule);
             } else {
                 return Ok(inquiry.record(&p.original, line, source, recipe));

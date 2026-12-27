@@ -444,6 +444,19 @@ pub(crate) struct ScopedInquiry {
 }
 
 impl ScopedInquiry {
+    /// An earlier pair of fixed readbacks remains replayable. A fresh
+    /// paraphrase must be grounded in the same witnessed hold receipt,
+    /// never the player's assignment from the other point of view.
+    pub(super) fn accepts_pause(&self, engine: &Engine, line: &str) -> bool {
+        if self.title != "Duty pause recalled" { return false; }
+        let Some(source) = self.agreement else { return false };
+        engine.receipts().last().is_some_and(|receipt| receipt.events().iter().any(|event| {
+            event.sequence() == source && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                if turn.gameplay.iter().any(|step| step.title == "Duty on hold"
+                    && Engine::preserves_wait_reason(&step.detail, line)))
+        }))
+    }
+
     /// The preview used to validate a selected response returns the last effect.
     pub(crate) fn validated_title(&self) -> &'static str {
         self.control_report.map_or(self.title, |_| EARLIER_READING)

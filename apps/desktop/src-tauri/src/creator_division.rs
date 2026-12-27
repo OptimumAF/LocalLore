@@ -3237,22 +3237,21 @@ pub(super) fn recall_pause(
     if !terms.iter().any(|w| w.starts_with("wait")) || draft.matches('?').count() != 1 {
         return None;
     }
-    let topic = ask_model(format!("Your last reply: {}. They ask: {}. Is this asking if you are still waiting or why (hold), or a new request, hypothetical or other subject (other)?", json!(answer), json!(draft)),
+    let topic = ask_model(format!("You just agreed to wait. Classify the question {}. Choose hold when asking about the reason, condition or person you are waiting for. Choose other for a hypothetical or a new request.", json!(draft)),
         "topic", &["hold", "other"], 16, generate)?;
     if topic != "hold" { return None; }
-    let prompt = format!("Your last promise: {}. Question: {}. You are still waiting as agreed. Reply briefly in first person present tense. Keep the reason you gave, no new developments.", json!(answer), json!(draft));
+    let prompt = format!("You said {}. Answer {} using I am waiting and the same words for what comes next. Include whom or what you are waiting for. One sentence only.", json!(answer), json!(draft));
     let repair = format!("Say this in the present continuous, using I and waiting. Preserve the complete reason: {}", json!(answer));
     for prompt in [prompt, repair] {
         let Some(line) = utter_with_minimum(prompt, 3, generate) else { continue };
-        let words = named_parties::tokens(&line);
-        let known = named_parties::tokens(answer);
-        if words.first().is_some_and(|w| w == "i") && words.iter().any(|w| w == "waiting")
-            && words.iter().all(|w| known.contains(w) || matches!(w.as_str(),
-                "am" | "m" | "waiting" | "still" | "as" | "you" | "asked"))
-        {
-            if let Some(response) = agreement_reply(draft, profile, &line, &preview) {
-                return Some(response);
-            }
+        if !Engine::preserves_wait_reason(answer, &line) { continue; }
+        let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+        let label = "Recall the pause";
+        if matches!(preview(&text, label).as_deref(), Some("Duty pause recalled" | "Scene conversation")) {
+            return Some(CreatorInterpretation::LocalModel {
+                candidate: CreatorActionCandidate { text, label: label.into() },
+                model_profile: profile.into(),
+            });
         }
     }
     None

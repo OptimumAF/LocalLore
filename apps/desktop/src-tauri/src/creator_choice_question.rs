@@ -959,20 +959,35 @@ fn visible_feature(
     {
         return None;
     }
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt: format!("We have a {name}. {detail} What should we point to on the {name}? Suggest it in 12 words."),
-        max_tokens: 105,
-        schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-            "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,124}[.]$"}
-        },"required":["text"]})),
-    }).ok()?;
-    let line = spoken_question::spoken_reply(&raw, draft, speaker)?;
-    let reply = named_parties::tokens(&line);
-    let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
-    (anchors.take(2).count() == 2
-        && spoken_question::displayable_speech(&line, persona))
-        .then_some(line)
+    // Address the choice, not the object's acquisition. Lead with
+    // what the speaker can see rather than the name of the person
+    // addressed, which the narrator can mistake for the addressee.
+    let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
+        .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
+    for prompt in [
+        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
+        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt,
+            max_tokens: 105,
+            schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
+                "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,211}[.]$"}
+            },"required":["text"]})),
+        }).ok()?;
+        let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
+        let reply = named_parties::tokens(&line);
+        let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
+        // A direction to *show that* something matches presupposes
+        // the answer. Keep the check open and let the witness decide.
+        if line.len() <= 150 && anchors.take(2).count() == 2
+            && reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare"))
+            && spoken_question::displayable_speech(&line, persona)
+        {
+            return Some(line);
+        }
+    }
+    None
 }
 
 /// A plain question may already be saved when its voice is retried.

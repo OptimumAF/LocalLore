@@ -3359,6 +3359,30 @@ impl Engine {
     /// Accept elliptical assent only immediately after this helper asked
     /// to rejoin a witnessed pair. The original task still owns
     /// every condition, permission, and the completed-work check.
+    fn restates_player_task(role: &WorkDivisionView, part: &str) -> bool {
+        part.strip_prefix("i'll ").or_else(|| part.strip_prefix("i will "))
+            .is_some_and(|task| !task.is_empty()
+                && task.split_whitespace().eq(normalized(&role.player_task).split_whitespace()))
+    }
+
+    /// Interpretation only. Do not turn half a revised arrangement into
+    /// permission to carry out the earlier job. Archived inputs keep their
+    /// original procedure for validating the recorded decision.
+    pub fn revises_share_with_cue(role: &WorkDivisionView, draft: &str) -> bool {
+        if !Self::simple_pair(role, draft) { return false; }
+        let text = normalized(draft);
+        let clauses = text.split(['.', '!', '\n']).map(str::trim)
+            .filter(|s| !s.is_empty()).collect::<Vec<_>>();
+        clauses.iter().any(|s| {
+            let cue = s.strip_prefix("please ").unwrap_or(s);
+            Self::handoff_tail(cue).is_some_and(|tail| matches!(tail.trim(), "" | "now"))
+        }) && clauses.iter().any(|s| {
+            s.starts_with("i won't ") || s.starts_with("i will not ")
+                || (s.starts_with("i'll ") || s.starts_with("i will "))
+                    && !Self::restates_player_task(role, s)
+        })
+    }
+
     pub(crate) fn confirms_paused_part(
         &self,
         role: &WorkDivisionView,
@@ -3376,16 +3400,11 @@ impl Engine {
         // invitation nor proof I performed it. Require exactly one
         // independent cue and one matching promise. Keep the full
         // input on the receipt; only the helper can act on this turn.
-        let promise = |part: &str| {
-            part.strip_prefix("i'll ").or_else(|| part.strip_prefix("i will "))
-                .is_some_and(|task| !task.is_empty()
-                    && task.split_whitespace().eq(normalized(&role.player_task).split_whitespace()))
-        };
-        let mut clauses = text.split(['.', '!', '\n']).map(str::trim).filter(|s|!s.is_empty());
+        let mut clauses = text.split(['.', '!', '\n']).map(str::trim).filter(|s| !s.is_empty());
         let first = clauses.next().unwrap_or_default();
         let cue = match (clauses.next(), clauses.next()) {
-            (Some(other), None) if promise(other) => first,
-            (Some(other), None) if promise(first) => other,
+            (Some(other), None) if Self::restates_player_task(role, other) => first,
+            (Some(other), None) if Self::restates_player_task(role, first) => other,
             (None, None) if !draft.contains('\n') => text.trim().trim_end_matches(['.', '!']),
             _ => return false,
         };

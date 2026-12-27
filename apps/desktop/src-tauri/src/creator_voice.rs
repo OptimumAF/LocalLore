@@ -1725,6 +1725,29 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     };
                 }
             }
+            if let Some(role) = scene.division.as_ref().filter(|role|
+                scene.co_listeners.is_empty() && role.helper == scene.speaker
+                    && locallore::engine::Engine::revises_share_with_cue(role, &draft))
+            {
+                let prompt = format!("You are {}. You have not done your task yet. Your partner was going to {} but just changed the arrangement: {}. Ask one short question to check whether you should wait or go on without their help. Only a question, no declarations or action.", scene.speaker, json!(role.player_task), json!(draft));
+                if let Some(line) = division::utter_with_minimum(prompt, 3, &mut |r| attempt.generate(r))
+                    .filter(|s| s.ends_with('?') && !s[..s.len()-1].contains(['.', '!', ';', '?'])
+                        && !scene.assigns_self_as_other(s))
+                {
+                    let text = format!("Open scene: {}",json!({"act":"respond","line":line,"original":draft}));
+                    let label = "Check the changed arrangement";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision,
+                        &speaker, &listeners, &text, Some(reading)).as_deref() == Some("Scene conversation") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate {text, label: label.into()}, model_profile: profile,
+                        };
+                    }
+                }
+                return CreatorInterpretation::Clarification {candidates: vec![], model_profile: None};
+            }
             if let Some(split) = division::separate_cue(&scene, &draft) {
                 return if current() { split } else { fallback(Fallback::Stale) };
             }

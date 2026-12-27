@@ -272,6 +272,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub deferred_restart: bool,
     #[serde(skip)]
+    pub just_deferred: bool,
+    #[serde(skip)]
     pub suggested_performer: Option<crate::engine::ProposedDivision>,
     #[serde(skip)]
     pub carried_job: bool,
@@ -1049,6 +1051,14 @@ impl Host {
                 .and_then(|slot| origin.accepted.characters.get(slot))
                 .map(|person| bounded(&person.description, 280))
                 .unwrap_or_default(),
+            just_deferred: listeners.is_empty() && division.as_ref().is_some_and(|role| {
+                engine.state().actors.get(speaker).is_some_and(|a| a.name == role.helper) && role.step == "accept"
+                    && engine.receipts().last().is_some_and(|last| last.events().iter().any(|event| {
+                        shared(event) && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                            if turn.gameplay.iter().any(|item| item.title == "Duty on hold"
+                                && item.agreement == Some(role.source)))
+                    }))
+            }),
             deferred_restart: division.as_ref().is_some_and(|role|
                 engine.defers_restart(role, speaker, &audience, draft)),
             confirmed_restart: division.as_ref().is_some_and(|role|

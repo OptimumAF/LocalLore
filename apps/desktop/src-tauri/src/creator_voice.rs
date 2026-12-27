@@ -879,6 +879,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             if listeners.is_empty() && draft.trim_end().ends_with('?') {
+                if scene.just_deferred {
+                    if let Some(answer) = division::recall_pause(&scene, &draft, &profile,
+                        &mut |r| attempt.generate(r), |text, label| {
+                            host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
+                                &listeners, text, Some(locallore::contracts::DialogueInterpretation {
+                                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                                }))
+                        })
+                    {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some(answer) = personal_voice::trip_account(
                     &scene, &draft, &profile, |request| attempt.generate(request),
                     |text, label| host.creator_checked_dialogue_record(

@@ -3148,6 +3148,41 @@ pub(super) fn personal_interruption(
     None
 }
 
+// Give the same pair access to the helper's exact timing answer. A
+// promise to wait is not proof that time elapsed or a third party came.
+pub(super) fn recall_pause(
+    scene: &WayfindingScene,
+    draft: &str,
+    profile: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+    preview: impl Fn(&str, &str) -> Option<String>,
+) -> Option<CreatorInterpretation> {
+    let answer = scene.shared_previous_reply.as_deref()?;
+    let terms = named_parties::tokens(draft);
+    if !terms.iter().any(|w| w.starts_with("wait")) || draft.matches('?').count() != 1 {
+        return None;
+    }
+    let topic = ask_model(format!("Your last reply: {}. They ask: {}. Is this asking if you are still waiting or why (hold), or a new request, hypothetical or other subject (other)?", json!(answer), json!(draft)),
+        "topic", &["hold", "other"], 16, generate)?;
+    if topic != "hold" { return None; }
+    let prompt = format!("Your last promise: {}. Question: {}. You are still waiting as agreed. Reply briefly in first person present tense. Keep the reason you gave, no new developments.", json!(answer), json!(draft));
+    let repair = format!("Say this in the present continuous, using I and waiting. Preserve the complete reason: {}", json!(answer));
+    for prompt in [prompt, repair] {
+        let Some(line) = utter_with_minimum(prompt, 3, generate) else { continue };
+        let words = named_parties::tokens(&line);
+        let known = named_parties::tokens(answer);
+        if words.first().is_some_and(|w| w == "i") && words.iter().any(|w| w == "waiting")
+            && words.iter().all(|w| known.contains(w) || matches!(w.as_str(),
+                "am" | "m" | "waiting" | "still" | "as" | "you" | "asked"))
+        {
+            if let Some(response) = agreement_reply(draft, profile, &line, &preview) {
+                return Some(response);
+            }
+        }
+    }
+    None
+}
+
 fn agreement_reply(
     draft: &str,
     profile: &str,

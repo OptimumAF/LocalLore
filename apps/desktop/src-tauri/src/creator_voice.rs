@@ -1728,6 +1728,36 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 .or_else(|| locallore::engine::Engine::proposed_path(&draft));
             let recruit = wayfinding::invites_companion(&scene, &draft);
             let speech_only = pair.is_none() && literal_motion.is_none() && proposed_motion.is_none();
+            // A question can be preceded by a performed demonstration.
+            // A conversational lead alone would discard the witness. Ask
+            // the Director about the action before answering just the text.
+            if !recruit && pair.is_none() && literal_motion.is_none()
+                && scene.surface_contact.is_none() && scene.report_reply.is_none()
+                && draft.trim_end().ends_with('?') && draft.matches('?').count() == 1
+                && original.as_ref().is_none_or(|p| !p.earns_ending && !p.practical
+                    && !p.runs_trial && !p.witnessed_reply
+                    && p.last_effect.as_ref().is_none_or(|(e,_)|
+                        e.kind == locallore::engine::CreatorGameplayKind::Lead))
+            {
+                if let Some(motion) = proposed_motion.as_deref().filter(|motion|
+                    locallore::engine::Engine::proposed_bounded_motion(&draft).as_deref() == Some(*motion))
+                {
+                    if let Some((text,label,expected)) = spoken_question::respond_to_motion(
+                        &scene, &draft, motion, true, |r| attempt.generate(r))
+                    {
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(&session, &scope, revision,
+                            &speaker, &listeners, &text, Some(reading)).as_deref() == Some(expected) {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label:label.into() },
+                                model_profile: profile,
+                            };
+                        }
+                    }
+                }
+            }
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())

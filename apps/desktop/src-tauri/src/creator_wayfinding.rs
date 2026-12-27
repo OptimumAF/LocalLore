@@ -639,6 +639,78 @@ pub(super) fn first_person_activity(draft: &str) -> bool {
             "you" | "your" | "we" | "us" | "together" | "they"))
 }
 
+// Only an immediately shared suggestion can supply the missing subject.
+// An opinion about who should decide does not settle the choice.
+pub(super) fn ownership_of_choice(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = tokens(draft);
+    if terms.len() > 12 || !terms.iter().any(|s| s == "whose" || s == "who")
+        || !terms.iter().any(|s| s == "choice" || s == "decide" || s == "decision")
+    {
+        return None;
+    }
+    let proposal = scene.shared_cue_context.first()?;
+    if !proposal.ends_with('?') || !collective_option(proposal, generate) {
+        return None;
+    }
+    let speaker = &scene.speaker;
+    let prompt = format!(
+        "Someone suggested {}. They ask {}. As {speaker}, say who should choose under this proposal. Include their name from the suggestion if given. Just one sentence, no decision on their behalf.",
+        json!(proposal), json!(draft)
+    );
+    let line = super::free_voice::spoken_reply(speaker, draft, prompt, generate)?;
+    let words = tokens(&line);
+    if line.ends_with('?') || super::open_scene::commitment(&line, "accept")
+        || !tokens(proposal).iter().any(|s| s.len() > 3 && words.contains(s))
+        || scene.unsupported_object(proposal, &line).is_some()
+    {
+        return None;
+    }
+    Some(line)
+}
+
+pub(super) fn consider_option(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // Use only the public profile and the new suggestion. A companion
+    // joining the group should not learn a private reason for the change.
+    let advice = |line: &String| {
+        scene.unsupported_object(draft, line).is_none()
+            && !line.split_inclusive(['.', '!', '?']).any(|s| super::open_scene::commitment(s, "accept"))
+            && !super::spoken_question::echoes_player(draft, line)
+            && !scene.assigns_self_as_other(line)
+            && super::spoken_question::displayable_speech(line, &scene.own_persona)
+    };
+    if draft.trim_end().ends_with('?') {
+        let prompt = format!(
+            "They suggest: {draft} Give one reason for or against it in your own words. Under 15 words. Speak only to the person asking."
+        );
+        for request in [prompt, format!(
+            "Someone at the table asks: {draft} As {}, tell the person asking one advantage or drawback of their idea. Answer briefly in the conditional. Nobody has done anything yet. No narration.",
+            scene.speaker
+        )] {
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, request, generate)
+                .filter(advice)
+                .filter(|s| !s.ends_with('?') && s.matches(['.', '?', '!']).count() == 1)
+            {
+                return Some(line);
+            }
+        }
+    }
+    [
+        "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
+        "Ask about one practical difficulty in my suggestion. One short question.",
+    ].into_iter().find_map(|task| {
+        super::free_voice::draft(&scene.speaker, &scene.own_persona, draft, task, generate)
+            .filter(advice).filter(|s| s.matches(['.', '?', '!']).count() <= 3)
+    })
+}
+
 pub(super) fn collective_option(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,

@@ -1634,7 +1634,29 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 if scene.report_reply.is_none() && scene.inquiry.is_none() && scene.surface_contact.is_none()
                     && scene.position_question.is_none() && !recruit
                 {
-                    if let Some(text) = open_scene::improv::response_to_plan(&scene,&draft,|r| attempt.generate(r)) {
+                    // A group question can be answered even when there is no
+                    // literal effect. Keep the whole draft, including any aside.
+                    let counter = || {
+                        if listeners.is_empty() || !conversational || scene.question_for_me.is_some()
+                            || wayfinding::stated_goal(&draft).is_some()
+                            || !draft.trim_end().ends_with('?') || draft.matches('?').count() != 1
+                        {
+                            return None;
+                        }
+                        if let Some(line) = wayfinding::ownership_of_choice(&scene, &draft, &mut |r| attempt.generate(r)) {
+                            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+                        }
+                        let words = wayfinding::tokens(&draft);
+                        if !words.windows(2).any(|w| w[1] == "we"
+                            && matches!(w[0].as_str(), "could" | "would" | "might" | "should" | "can"))
+                            || !wayfinding::collective_option(&draft, &mut |r| attempt.generate(r))
+                        {
+                            return None;
+                        }
+                        let line = wayfinding::consider_option(&scene, &draft, &mut |r| attempt.generate(r))?;
+                        Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})))
+                    };
+                    if let Some(text) = counter().or_else(|| open_scene::improv::response_to_plan(&scene,&draft,|r| attempt.generate(r))) {
                         let label = "Consider the proposal";
                         let reading = locallore::contracts::DialogueInterpretation {
                             original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
@@ -3053,18 +3075,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                             && wayfinding::stated_goal(&draft).is_none()
                             && wayfinding::collective_option(&draft, &mut |r| attempt.generate(r))
                         {
-                            // Use the speaker's public traits even if a new listener
-                            // has never heard their private account.
-                            let line = [
-                                "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
-                                "Ask about one practical difficulty in my suggestion. One short question.",
-                            ].into_iter().find_map(|task| {
-                                free_voice::draft(&scene.speaker, &scene.own_persona, &draft, task,
-                                    &mut |r| attempt.generate(r))
-                                    .filter(|line| scene.unsupported_object(&draft, line).is_none()
-                                        && !spoken_question::echoes_player(&draft, line)
-                                        && !scene.assigns_self_as_other(line))
-                            })?;
+                            let line = wayfinding::consider_option(&scene, &draft, &mut |r| attempt.generate(r))?;
                             let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
                             let label = "Discuss a possibility";
                             return (checked_work(&text, label).as_deref() == Some("Scene conversation"))

@@ -1321,6 +1321,126 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// Resolve an action or event using a single shared opening sentence. The
+/// model speaks for the witness, but a person named in the question cannot
+/// supply the subject of the answer, and an estimate is never a clock time.
+pub(super) fn opening_event(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    if !scene.perception_limits.is_empty() || scene.report_reply.is_some() {
+        return None;
+    }
+    let q = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if q.contains([',', ';', '"', '“', '”']) {
+        return None;
+    }
+    let words: Vec<_> = tokens(&q).collect();
+    let (actor, target) = match words.as_slice() {
+        ["who", action, object @ ..] if action.ends_with("ed") && !object.is_empty() => {
+            (true, &words[1..])
+        }
+        ["when", "does" | "did" | "will", event @ ..]
+        | ["what", "time", "does" | "is", event @ ..] => (false, event),
+        _ => return None,
+    };
+    let key = |w: &str| !connective(w) && w.len() >= 3;
+    let anchors: Vec<_> = target.iter().copied().filter(|w| key(w)).collect();
+    if !(1..=5).contains(&anchors.len()) {
+        return None;
+    }
+    let inflected = |w: &str, base: &str| {
+        w == base
+            || w.strip_suffix('s') == Some(base)
+            || base
+                .strip_suffix("ed")
+                .is_some_and(|v| w.strip_suffix('s') == Some(v))
+    };
+    let mut matches = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
+        let plain = fact.to_lowercase();
+        let seen: Vec<_> = tokens(&plain).collect();
+        if fact.contains([',', ';', ':', '\n'])
+            || seen.iter().any(|w| {
+                matches!(
+                    *w,
+                    "if" | "not" | "never" | "might" | "perhaps" | "or" | "and" | "would" | "could"
+                )
+            })
+            || !anchors.iter().all(|a| seen.iter().any(|w| inflected(w, a)))
+        {
+            return None;
+        }
+        let answer = if actor {
+            let name = tokens(fact).next()?;
+            let mut cast = scene
+                .present_helpers
+                .iter()
+                .chain(std::iter::once(&scene.speaker))
+                .filter(|who| who.split_whitespace().next() == Some(name));
+            if cast.next()? == &scene.speaker
+                || cast.next().is_some()
+                || !inflected(seen.get(1)?, target[0])
+            {
+                return None;
+            }
+            name.to_lowercase()
+        } else {
+            let [.., "at", hour] = seen.as_slice() else {
+                return None;
+            };
+            if !matches!(
+                *hour,
+                "one"
+                    | "two"
+                    | "three"
+                    | "four"
+                    | "five"
+                    | "six"
+                    | "seven"
+                    | "eight"
+                    | "nine"
+                    | "ten"
+                    | "eleven"
+                    | "twelve"
+                    | "noon"
+                    | "midnight"
+            ) && !hour.parse::<u8>().is_ok_and(|n| n < 24)
+            {
+                return None;
+            }
+            hour.to_string()
+        };
+        Some((fact, answer))
+    });
+    let (fact, answer) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    let prompt=format!(
+        "You are {}. Someone asks {}. The only evidence is {}. Answer in one short sentence. Keep the exact name or hour and the subject. No guesses, extra times or extra events.",
+        scene.speaker,json!(draft),json!(fact));
+    let line = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
+    let plain = fact.to_lowercase();
+    let lower = line.to_lowercase();
+    let reply: Vec<_> = tokens(&lower).collect();
+    if !reply.contains(&answer.as_str())
+        || line.contains(['?', ':', ';'])
+        || actor && reply.first() != Some(&answer.as_str())
+        || !actor && !reply.ends_with(&["at", answer.as_str()])
+        || !anchors
+            .iter()
+            .any(|a| reply.iter().any(|w| inflected(w, a)))
+        || reply.iter().any(|w| {
+            !connective(w) && !tokens(&plain).any(|v| v == *w) && !anchors.iter().any(|a| w == a)
+        })
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Recall the opening event"))
+}
+
 /// A player can describe a visible condition in different words from
 /// the creator. Let the model connect the terms, then check its answer
 /// against the unquoted observations this audience actually shares.

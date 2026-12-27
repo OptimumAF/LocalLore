@@ -1344,7 +1344,10 @@ pub(super) fn observed_detail(
         || !scene.perception_limits.is_empty()
         || scene.report_reply.is_some()
         || scene.contact_report.is_some()
-        || scene.reported_action.is_some()
+        || scene
+            .reported_action
+            .as_ref()
+            .is_some_and(|source| !player.starts_with(source.trim_end_matches('.')))
     {
         return None;
     }
@@ -1387,7 +1390,39 @@ pub(super) fn observed_detail(
     if !tokens(&witnessed).any(|w| salient(w) && evidence.contains(&w)) {
         return None;
     }
+    // A valid object from another job would still be a false answer.
+    // Require a purpose supplied in the question to have a referent in
+    // this action, the witness's words, or an audience-visible rule.
+    let purpose = words
+        .windows(2)
+        .position(|p| matches!(p, ["use" | "using", "to" | "for"]));
+    if let Some(index) = purpose {
+        let related = |term: &str| {
+            let root = term.trim_end_matches('s');
+            let derived = root.strip_suffix("ing").filter(|s| s.len() >= 3);
+            let matches = |w: &str| {
+                let w = w.trim_end_matches('s');
+                w == root
+                    || derived.is_some_and(|base| {
+                        base == w
+                            || base
+                                .strip_prefix(w)
+                                .is_some_and(|extra| extra.len() == 1 && w.ends_with(extra))
+                    })
+            };
+            tokens(&lower).any(matches)
+                || tokens(&witnessed).any(matches)
+                || scene
+                    .evidence
+                    .iter()
+                    .any(|e| tokens(&e.to_lowercase()).any(matches))
+        };
+        if !words[index + 2..].iter().any(|t| salient(t) && related(t)) {
+            return None;
+        }
+    }
     let line = [
+        format!("A visitor asks {}. They did this: {}. Start with You used. Identify just the item from their action. One short sentence.",json!(draft),json!(action)),
         format!("The visitor did this: {}. You reacted: {}. They ask {}. Address them in second person. Name the actual material or object they used. Short answer, no advice or invented result.",json!(action),json!(observation),json!(draft)),
         format!("Question: {}. Evidence: {}. What object answers this question? Reply with just a noun phrase copied from the evidence or unknown if unsupported.",json!(draft),json!(action)),
     ].into_iter().find_map(|prompt| {

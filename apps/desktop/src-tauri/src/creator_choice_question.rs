@@ -973,23 +973,26 @@ fn visible_feature(
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
     // If a suggestion needs an unestablished prop, keep the same
     // evidence on retry. The witness can still disagree.
+    let shared = named_parties::tokens(context);
+    let question = named_parties::tokens(request);
     for prompt in [
         format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
         format!("We have the {name}. {detail} Suggest asking the witness if they saw this exact detail. Mention the detail itself. One short instruction in 15 words."),
-        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(format!("How could we use the {name} to help them choose?"))),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
             max_tokens: 105,
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-                "text":{"type":"string","pattern":r"^[^.!?*:\n()]{12,170}[.]$"}
+                "text":{"type":"string","pattern":r"^[^.!?*:\n()]{12,139}[.]$"}
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
         if reply.windows(2).any(|pair| pair[0] == "your"
-            && !named_parties::tokens(context).contains(&pair[1]) && !named_parties::tokens(request).contains(&pair[1])) {
+            && !shared.contains(&pair[1]) && !question.contains(&pair[1]))
+        {
             continue;
         }
         // A direction to *show that* something matches presupposes

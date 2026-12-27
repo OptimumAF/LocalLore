@@ -1583,7 +1583,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial && p.last_effect.is_none()) {
                 if let Some(text) = opening_question::pointed_possession(&scene, &draft, |r| attempt.generate(r)) {
-                    let follow_up = draft.trim_start().to_ascii_lowercase().starts_with("who ");
+                    let follow_up = scene.object_question.is_some() || draft.trim_start().to_ascii_lowercase().starts_with("who ");
                     let label = "Identify the indicated item";
                     let reading = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),

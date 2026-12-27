@@ -379,6 +379,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     pub witnessed_motion: Option<(u64, String)>,
     #[serde(skip)]
+    pub reenactment: Option<(u64, String, bool)>,
+    #[serde(skip)]
     pub firsthand_motion: Option<String>,
     pub indirect_observer: Option<String>,
     pub discuss_relay: bool,
@@ -2538,6 +2540,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
     let mut visit_invitation = None;
     let mut sourced_account = false;
     let mut witnessed_motion = None;
+    let mut reenactment = None;
     let mut firsthand_motion = None;
     let mut indirect_observer = None;
     let mut witnessed_signal = None;
@@ -2779,6 +2782,25 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     indirect_observer = engine.indirect_observer(speaker, audience, source);
                 }
                 witnessed_motion = Some((source, reply.text.clone()));
+            }
+            // Keep the deed in the engine's narration. The speaker can ask
+            // for feedback without reinterpreting the player's intention.
+            if let [effect] = effects.gameplay.as_slice() {
+                if effect.source == event.sequence() {
+                    let demonstrated = effect.kind == CreatorGameplayKind::Performed
+                        && effect.title == "Witness demonstrates the movement";
+                    let detail = if demonstrated {
+                        reply.text.split_once("\n\n").map(|(_, deed)| deed)
+                    } else if effect.kind == CreatorGameplayKind::Declined
+                        && effect.title == "Witness keeps the account verbal"
+                    {
+                        Some(effect.detail.as_str())
+                    } else {
+                        None
+                    };
+                    reenactment = effect.agreement.zip(detail)
+                        .map(|(id, action)| (id, action.to_owned(), demonstrated));
+                }
             }
             sourced_account |= effects.gameplay.iter().any(|g| {
                 g.testimony.is_some()
@@ -3084,6 +3106,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         spoken_scene,
         sourced_account,
         witnessed_motion,
+        reenactment,
         firsthand_motion,
         indirect_observer,
         delivery_check: matches!(&receipt.request().intent,

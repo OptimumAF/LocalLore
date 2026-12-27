@@ -4779,9 +4779,9 @@ fn interpret_plan(
                     || !right.trim_end().ends_with('?') {
                     return None;
                 }
-                let plan = format!("{} {}", left.trim_end(), right.trim_start());
-                let (helper, player) = Engine::simultaneous_work(&plan)?;
-                (left.contains(helper) && right.contains(player)).then_some(plan)
+                let (helper, player) = Engine::simultaneous_work(request)?;
+                (left.trim_end() == helper && right.contains(player))
+                    .then(|| format!("{helper} {}", right.trim_start()))
             });
             terms(joined.as_deref().unwrap_or(request), scene, &mut generate)
         };

@@ -7,6 +7,12 @@
 | GitHub, private draft | Same commit and tree as the approved build | 663,002,837 bytes · SHA-256 `758c8df2236a69b75746a78abf5dc24589b57379fc82812d143ca106e2b5dfa1` | Maintainers only. An anonymous request returned 404. This cannot serve as an invitation for a player. |
 | Windows, restricted standalone pilot | `d4bb9344c378fa97fd7f8f7c680c14bf8181f721` · `4af9b553e2f52aa66226eb35a0f732d91b818a7f` | 665,369,351 bytes · SHA-256 `1accc7de3b5f648c66da8c75e6992d6afb941b1770ed4a068ffeea19613cd95d` | Private ZIP selected. External delivery is pending the rights and access checks. [Tester instructions](Windows-welcome.md) and [restricted handoff](Windows-recovery.md). |
 
+## December 27 standalone review
+
+The Windows package from [`aeaf3dd9c`](https://github.com/OptimumAF/LocalLore/commit/aeaf3dd9c19e391a733d13e85eb69bcf49611cf5) is a local review copy. The Steam and pilot channels above remain unchanged. The ZIP is 667,257,895 bytes with SHA-256 `003c8d269d30caa9826ff2bc399c53cd355373366fe085e0d48306cc6034d91a`. The [local depot record](https://github.com/OptimumAF/LocalLore/issues/730#issuecomment-8110808035) has no Valve Build ID.
+
+On the developer PC, the packaged reader [recovered an interrupted turn](https://github.com/OptimumAF/LocalLore/issues/561#issuecomment-8110807303) and [kept a helper’s decision after restart](https://github.com/OptimumAF/LocalLore/issues/554#issuecomment-8110808726). The release operator still needs to verify distribution rights, the support route and a clean customer install on the chosen payload. Follow the [reporting guide](../community/REPORTING_AND_REMOVAL.md) to prepare a reply or listing report without exposing a private draft.
+
 ## December 26 Windows checks
 
 [Steam](https://store.steampowered.com/app/5780070/LocalLore/) lists the free Windows game as Coming Soon. Visitors can sign in to add it to their wishlist. The [review ZIP instructions](Windows-welcome.md) and [River invitation](Windows-river.md) describe the restricted pilot. Recheck the file, instructions and footage together before changing the pilot.

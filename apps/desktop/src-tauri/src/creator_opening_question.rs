@@ -1390,7 +1390,7 @@ pub(super) fn interval_question(
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
-    } else if let Some(event) = schedule {
+    } else if let Some(event) = &schedule {
         // Leave an actual clock reference for ordinary grounded recall.
         if scene.opening_evidence.iter().chain(scene.recent.iter()).any(|s|
             s.chars().any(char::is_numeric) || tokens(&s.to_lowercase())
@@ -1398,7 +1398,7 @@ pub(super) fn interval_question(
         {
             return None;
         }
-        format!("Speak as {}. The visitor asks when {} starts. You cannot confirm an exact time. Reply with your uncertainty in one short sentence naming that event.", scene.speaker, json!(event))
+        format!("Speak as {}. The visitor asks for the start time of {}. Answer in first person. Mention the event and make clear that only its exact time is unknown to you. One short sentence.", scene.speaker, json!(event))
     } else {
         let target = words
             .iter()
@@ -1443,7 +1443,7 @@ pub(super) fn interval_question(
                 .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
         || !reply.iter().any(|w| {
             matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
-                || w.len() >= 4 && words.contains(w)
+                || schedule.is_none() && w.len() >= 4 && words.contains(w)
         })
     {
         return None;

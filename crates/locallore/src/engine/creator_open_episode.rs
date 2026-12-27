@@ -1551,7 +1551,8 @@ pub(in crate::engine) fn shown_pose(
     if recipe.qualified_gestures() && proposal.shown_pose.is_some()
         && (Engine::bounded_motion_for(original, recipe.qualified_motion_recall()) == proposal.shown_pose
             || Engine::coordinated_gesture(original) == proposal.shown_pose
-            || Engine::paired_display(original) == proposal.shown_pose)
+            || Engine::paired_display(original) == proposal.shown_pose
+            || Engine::motion_at_landmark(original) == proposal.shown_pose)
     {
         return proposal.shown_pose;
     }
@@ -2308,6 +2309,7 @@ pub(in crate::engine) fn accept(
         && Engine::recorded_player_motion(&p.original, recipe).is_none()
     {
         let motion = if let Some(display) = Engine::paired_display(&p.original)
+            .or_else(|| Engine::motion_at_landmark(&p.original))
             .filter(|m| recipe.qualified_gestures() && Some(m) == p.shown_pose.as_ref())
         {
             display

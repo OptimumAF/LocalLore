@@ -745,6 +745,28 @@ fn relative_pose(sentence: &str) -> Option<String> {
     Some(format!("you {past} your {surface}"))
 }
 
+// A prop can explain a movement without proving where the prop came
+// from or whether it stayed in place. Propose only the coordinated
+// first-person beat. Never inherit a subject through speech or a condition.
+fn body_follow_through(sentence: &str) -> Option<String> {
+    let parts = action_tokens(sentence)?;
+    let [_, setup, article, rest @ ..] = parts.as_slice() else { return None; };
+    if excluded_pose_verb(setup) || !matches!(article.as_str(), "a" | "an" | "the") {
+        return None;
+    }
+    let at = rest.iter().position(|s| s == "and")?;
+    let [item @ .., prep, owner, site] = &rest[..at] else { return None; };
+    if !(1..=3).contains(&item.len()) || owner != "my" || !personal_surface(site)
+        || !matches!(prep.as_str(), "in" | "into" | "on" | "over" | "across" | "against" | "around")
+        || item.iter().any(|w| !w.chars().all(char::is_alphabetic)) {
+        return None;
+    }
+    let tail = &rest[at + 1..];
+    let tail = tail.strip_prefix(&["i".into()]).unwrap_or(tail);
+    owned_surface(tail.get(1..)?)?;
+    movement(&format!("I {}", tail.join(" ")))
+}
+
 // A shape can be the direct object of a gesture instead of its
 // complement. Only propose a recognizable outline made with the player's
 // body. This never creates an object or changes the thing being discussed.
@@ -1673,9 +1695,10 @@ impl Engine {
         })
     }
 
-    pub fn demonstrated_outline(text: &str) -> Option<String> {
-        let motion = scan_motion(text, demonstrated_outline, &[], true)?;
-        // Don't demote a different gesture or redirect an invitation.
+    pub fn demonstrated_part(text: &str) -> Option<String> {
+        let motion = scan_motion(text, demonstrated_outline, &[], true)
+            .or_else(|| scan_motion(text, body_follow_through, &[], true))?;
+        // Don't demote a different gesture. Invitations get a separate decision.
         (Self::proposed_player_pose(text).as_ref() == Some(&motion)
             && Self::coordinated_gesture(text).is_none()).then_some(motion)
     }
@@ -1694,6 +1717,7 @@ impl Engine {
             .or_else(|| allow_count.then(|| scan(shaped_pose)).flatten())
             .or_else(|| allow_count.then(|| scan(personal_landmark)).flatten())
             .or_else(|| allow_count.then(|| scan(demonstrated_outline)).flatten())
+            .or_else(|| allow_count.then(|| scan(body_follow_through)).flatten())
     }
 
     /// A player can demonstrate with their own body while handing a task

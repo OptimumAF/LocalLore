@@ -3371,6 +3371,11 @@ impl Engine {
         // A new condition would change what releases the helper. Accept
         // a shorter account, but keep its participants and actions in
         // source order rather than treating a shared name as sufficient.
+        // Addressing the player directly adds no third party or condition.
+        // Longer explanations still need the named terms in source order.
+        if tokens.clone().eq(["for", "you"]) {
+            return true;
+        }
         let mut source = words(draft);
         tokens.all(|term| {
             matches!(term, "for" | "to" | "the" | "a" | "an" | "here")

@@ -3299,6 +3299,32 @@ impl Engine {
                         && step.agreement == Some(role.source))))
     }
 
+    /// Only a first-person commitment can put an agreement on hold.
+    /// "Can't wait" can even express eagerness to begin.
+    pub fn affirms_wait(draft: &str, line: &str) -> bool {
+        let line = normalized(line);
+        let line = line.trim().trim_end_matches(['.', '!']);
+        let mut tokens = line.split_whitespace();
+        let head = match tokens.next() {
+            Some("i'll") => "will",
+            Some("i'm") => "am",
+            Some("i") => tokens.next().unwrap_or_default(),
+            _ => return false,
+        };
+        if !matches!((head, tokens.next()), ("will", Some("wait")) | ("am", Some("waiting"))) {
+            return false;
+        }
+        // A new condition would change what releases the helper. Accept
+        // a shorter account, but keep its participants and actions in
+        // source order rather than treating a shared name as sufficient.
+        let mut source = words(draft);
+        tokens.all(|term| {
+            matches!(term, "for" | "to" | "the" | "a" | "an" | "here")
+                || (!term.ends_with("n't") && !matches!(term, "not" | "never" | "cannot" | "but")
+                    && source.any(|word| word == term))
+        })
+    }
+
     pub(crate) fn defers_restart(
         &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>, draft: &str,
     ) -> bool {
@@ -3312,15 +3338,29 @@ impl Engine {
         let raw = normalized(draft);
         let raw = raw.trim();
         let first = raw.split(['.', '!', '\n']).next().unwrap_or("").trim();
-        let Some(tail) = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' '])) else { return false; };
-        let tail = tail.trim_start_matches([',', ' ']);
-        if !matches!(tail, "" | "thanks" | "not yet" | "let's wait" | "let us wait" | "please wait")
+        let refusal = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' ']));
+        let tail = refusal.unwrap_or(first).trim_start_matches([',', ' ']);
+        let explicit_delay = matches!(tail, "not yet" | "let's wait" | "let us wait" | "please wait");
+        if !(explicit_delay || refusal.is_some() && matches!(tail, "" | "thanks"))
             || words(&raw[first.len()..]).any(|w|
                 matches!(w.as_str(), "instead" | "now" | "wait" | "until" | "after" | "cancel"))
         {
             return false;
         }
-        self.has_timing_question(role, speaker, audience)
+        if self.has_timing_question(role, speaker, audience) {
+            return true;
+        }
+        // An explicit delay can answer the agreement itself. Bare refusal
+        // still needs a question. Never cross an intervening exchange or
+        // infer consent from somebody else's work.
+        explicit_delay && role.step == "accept" && role.recipient.is_none()
+            && self.receipts().last().is_some_and(|last| {
+                last.events().iter().any(|e| e.sequence() == role.source
+                    && audience.is_subset(e.witnesses()) && e.witnesses().contains(&self.seed.player)
+                    && matches!(e.outcome(), Effect::CreatorDialogue(_)))
+                    && last.events().last().is_some_and(|e|
+                        matches!(e.outcome(), Effect::Said(q) if q.speaker == speaker))
+            })
     }
 
     fn has_timing_question(
@@ -7123,6 +7163,15 @@ pub(super) fn accept(
                 || engine.defers_restart(role, speaker, audience, original)))
             .ok_or(Error::Rule)?;
         if engine.duty_event_gate(role.source, speaker).is_some() {
+            return Err(Error::Rule);
+        }
+        // Earlier explicit vetoes/timing answers are saved under the
+        // original wire rules. The new direct-agreement route has no
+        // legacy receipts and requires affirmative timing.
+        if !Engine::pauses_agreed_task(&role, original)
+            && !engine.has_timing_question(&role, speaker, audience)
+            && !Engine::affirms_wait(original, line)
+        {
             return Err(Error::Rule);
         }
         let reply = normalized(line);

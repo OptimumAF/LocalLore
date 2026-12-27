@@ -2638,12 +2638,14 @@ pub(super) fn check_perception(
                         word.len() > 3 && terms.contains(word))))
                 .unwrap_or("");
             let prompts = [
-                format!("You know this: {context} Your friend says: {draft} Tell your friend what to try with and without the gesture to check. Name the specific detail. Speak directly to your friend using you or your. Under 18 words."),
+                format!("Context: {context} Someone asks: {draft} Ask them to check the SAME detail twice, once with the gesture and once without. Use a short everyday sentence."),
                 format!("They ask: {} What can they compare? Ask them to compare the view or sensation before and after removing the effect of their movement. Mention a detail from the question. One instruction of 15 words.", json!(draft)),
             ];
             for prompt in prompts {
                 let Some(line) = super::cue_voice::speak("suggestion", prompt, generate) else { continue };
-                if !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
+                let words = super::named_parties::tokens(&line);
+                if terms.iter().any(|term| term.len() > 3 && words.contains(term))
+                    && !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
                     && scene.unsupported_object(draft, &line).is_none()
                     && !super::open_scene::commitment(&line, "accept")
                     && !line.ends_with('?')

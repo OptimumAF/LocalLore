@@ -3367,12 +3367,29 @@ impl Engine {
         draft: &str,
     ) -> bool {
         if audience.len() != 1 || !audience.contains(speaker)
-            || draft.contains(['?', '"', '“', '”', ';', '\n'])
+            || draft.contains(['?', '"', '“', '”', ';'])
         {
             return false;
         }
         let text = normalized(draft);
-        let reply = text.trim().trim_end_matches(['.', '!']).replace(',', "");
+        // A future restatement of my agreed share is neither a new
+        // invitation nor proof I performed it. Require exactly one
+        // independent cue and one matching promise. Keep the full
+        // input on the receipt; only the helper can act on this turn.
+        let promise = |part: &str| {
+            part.strip_prefix("i'll ").or_else(|| part.strip_prefix("i will "))
+                .is_some_and(|task| !task.is_empty()
+                    && task.split_whitespace().eq(normalized(&role.player_task).split_whitespace()))
+        };
+        let mut clauses = text.split(['.', '!', '\n']).map(str::trim).filter(|s|!s.is_empty());
+        let first = clauses.next().unwrap_or_default();
+        let cue = match (clauses.next(), clauses.next()) {
+            (Some(other), None) if promise(other) => first,
+            (Some(other), None) if promise(first) => other,
+            (None, None) if !draft.contains('\n') => text.trim().trim_end_matches(['.', '!']),
+            _ => return false,
+        };
+        let reply = cue.replace(',', "");
         if matches!(reply.as_str(), "yes" | "yes please" | "please do" | "yes now") {
             return self.has_timing_question(role, speaker, audience);
         }

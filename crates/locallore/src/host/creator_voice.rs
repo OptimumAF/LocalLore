@@ -917,7 +917,7 @@ impl CreatorVoiceContext {
             return None;
         }
         let question = action_account::ActionQuestion::addressed(&self.player_words, &self.character.speaker)?;
-        (!question.immediate()).then(|| question.subject())
+        question.missing_topic()
     }
 
     pub fn missing_account(&self) -> bool {

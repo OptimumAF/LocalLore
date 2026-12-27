@@ -50,6 +50,9 @@ pub(super) fn continues_idea(question: &str, suggestion: &str, action: &str) -> 
 
 pub(super) struct ActionQuestion {
     action: Option<String>,
+    // A reference supplied only by the new question may guide an
+    // uninformed speaker. Never use it as a witnessed search term.
+    prompted_subject: Option<String>,
     anchors: Vec<String>,
     asks_means: bool,
     asks_material: bool,
@@ -80,6 +83,7 @@ impl ActionQuestion {
         }
         let terms: Vec<_> = words(line).collect();
         let mut action = None;
+        let mut prompted_subject = None;
         let mut asks_means = false;
         let mut asks_material = false;
         let mut immediate = false;
@@ -143,10 +147,11 @@ impl ActionQuestion {
             // "What did you see me put there?" asks about the
             // player's movement. Use the witnessed verb, never certify
             // the question's suggested location or an external result.
-            ["what", "did", "you", "see" | "watch" | "notice", "me", verb, ..]
+            ["what", "did", "you", "see" | "watch" | "notice", "me", verb, detail @ ..]
                 if !matches!(*verb, "do" | "tell" | "say" | "ask" | "promise" | "learn" | "think" | "mean") =>
             {
                 immediate = true;
+                prompted_subject = detail.iter().rev().find(|s| voice_keyword(s)).map(|s| (*s).to_owned());
                 action = Some((*verb).to_owned());
                 Vec::new()
             }
@@ -166,7 +171,7 @@ impl ActionQuestion {
             })
             .map(str::to_owned)
             .collect();
-        (immediate || !anchors.is_empty()).then_some(Self { action, anchors, asks_means, asks_material, asks_result, asks_method })
+        (immediate || !anchors.is_empty()).then_some(Self { action, prompted_subject, anchors, asks_means, asks_material, asks_result, asks_method })
     }
 
     pub(super) fn immediate(&self) -> bool {
@@ -176,6 +181,10 @@ impl ActionQuestion {
     pub(super) fn matches_subject(&self, text: &str) -> bool {
         let terms = words(text).collect::<Vec<_>>();
         self.anchors.iter().all(|anchor| terms.iter().any(|word| noun_key(word) == noun_key(anchor)))
+    }
+
+    pub(super) fn missing_topic(&self) -> Option<String> {
+        self.prompted_subject.clone().or_else(|| (!self.immediate()).then(|| self.subject()))
     }
 
     pub(super) fn subject(&self) -> String {
@@ -200,7 +209,7 @@ impl ActionQuestion {
             return None;
         }
         let performed = Self {
-            action: None, anchors: Vec::new(), asks_means: false,
+            action: None, prompted_subject: None, anchors: Vec::new(), asks_means: false,
             asks_result: false, asks_method: false, asks_material: false,
         }.clause(text)?;
         continues_idea(previous, suggestion, performed).then_some(performed)

@@ -1932,6 +1932,14 @@ pub(super) fn audience_account(
     let visual = has("saw") || has("see");
     let mut resolved_who = false;
     let witnesses = if visual {
+        // An interrogative about the movement itself needs the original
+        // witnessed event. Do not replace it with the list of observers
+        // just because the question also mentions seeing something.
+        if terms.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"))
+            && !has("who")
+        {
+            return None;
+        }
         let (action, people) = scene.last_saw_with.as_ref()?;
         let details = named_parties::tokens(action);
         if !terms.iter().any(|t| t.len() > 3 && details.contains(t))

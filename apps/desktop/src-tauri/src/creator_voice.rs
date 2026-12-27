@@ -1581,7 +1581,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if speech_only && original.as_ref().is_some_and(|p| !p.practical && !p.earns_ending
+            if scene.shared_observation.is_some() && original.as_ref().is_some_and(|p| !p.practical && !p.earns_ending
                 && !p.runs_trial && p.last_effect.is_none())
             {
                 if let Some(text) = opening_question::observed_detail(&scene, &draft, |r| attempt.generate(r)) {

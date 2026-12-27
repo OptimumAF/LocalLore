@@ -173,7 +173,7 @@ fn is_question(input: &str, query: &[String]) -> bool {
         })
 }
 
-fn subject_words(text: &str) -> BTreeSet<String> {
+pub(super) fn subject_words(text: &str) -> BTreeSet<String> {
     words(text)
         .filter(|word| {
             word.chars().count() >= 3

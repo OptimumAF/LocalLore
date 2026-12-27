@@ -919,6 +919,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            if scene.last_imitation.is_some() && original.as_ref().is_some_and(|p|
+                !p.practical && !p.runs_trial && !p.earns_ending && p.last_effect.is_none())
+            {
+                if let Some((text, source)) = personal_voice::own_response(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    let label = "Recall your response to the gesture";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_record(
+                        &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                    ).is_some_and(|e| e.agreement == Some(source) && e.title == "Witness recalls own response") {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             // A question can be preceded by a performed demonstration.
             // A conversational lead alone would discard the witness. Ask
             // the Director about the action before answering just the text.

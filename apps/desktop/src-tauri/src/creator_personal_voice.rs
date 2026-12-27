@@ -250,6 +250,39 @@ pub(super) fn named_movement(
     Some((format!("Open scene: {wire}"), *source))
 }
 
+/// Ask about the speaker's own choice, never the underlying player's intent.
+pub(super) fn own_response(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, u64)> {
+    let (source, deed) = scene.last_imitation.as_ref()?;
+    let action = deed.as_deref().map(|s| s.replace("my ", "their "))
+        .unwrap_or_else(|| "asked about the meaning of the signal.".into());
+    let fact = format!("{} {}.", scene.speaker, action.trim_end_matches('.'));
+    let prompt = format!("You were asked to copy a gesture. The record says {}. The visitor asks {}. Is the question about your own choice or action just then (response), or another subject, a request, or someone else's action (other)?", json!(fact), json!(draft));
+    if super::division::ask_model(prompt, "topic", &["response", "other"], 20, generate)? != "response" {
+        return None;
+    }
+    for prompt in [
+        format!("Tell your friend what you did in first person. Change only the pronouns: {fact}"),
+        format!("What did you do? Answer with the exact action in your own words: I {}.", action.trim_end_matches('.').replace("their ", "my ")),
+    ] {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 94,
+            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string",
+                "pattern":r"^I [^.!?\n]{4,150}[.]$"}},"required":["reply"],"additionalProperties":false})),
+        }).ok()?;
+        let Ok(response) = serde_json::from_str::<Value>(&raw) else { continue };
+        let Some(line) = response["reply"].as_str() else { continue };
+        if locallore::engine::Engine::matches_imitation(&line, deed.as_deref()) {
+            let wire = json!({"act":"respond","line":line,"original":draft,"imitation_source":source});
+            return Some((format!("Open scene: {wire}"), *source));
+        }
+    }
+    None
+}
+
 pub(super) fn group_recall(
     draft: &str,
     movement: Option<&str>,

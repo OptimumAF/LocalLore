@@ -2989,12 +2989,26 @@ pub(super) fn respond_to_motion(
         || locallore::engine::Engine::proposed_path(draft).as_deref() == Some(motion))
         && (!draft.contains('?') || checks_shown_motion(draft))
     {
-        let prompt = format!("Speak as {}. {} The visitor just showed you this gesture: {}. They say {}. Ask one short question about what you should watch for. Use one specific detail. Don't assign a meaning to the movement.",scene.speaker,scene.disposition,json!(motion),json!(draft));
-        if let Some(line) = generate(request(Role::Narrator, prompt,
-            json!({"text":{"type":"string","maxLength":152}}), &["text"]))
-            .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
-            .filter(|line|line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
-        {
+        let prompts = [
+            format!("Speak as {}. {} You saw this movement: {}. Ask its maker one short, curious question about a detail of that movement. Let them decide what it means.", scene.speaker, scene.disposition, json!(motion)),
+            format!("What would you ask someone who just did this: {}? Address them as you. Name one body part from the observation in your question.", json!(motion)),
+        ];
+        let mut first = None;
+        for prompt in prompts {
+            let Some(line) = generate(request(Role::Narrator, prompt,
+                json!({"text":{"type":"string","maxLength":152}}), &["text"]))
+                .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
+                .filter(|line| line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
+            else { continue; };
+            // Prefer the question that actually refers to the demonstration.
+            // Keep natural paraphrases if the second reading adds nothing.
+            if alternative_uses_local_detail(&line, motion) {
+                first = Some(line);
+                break;
+            }
+            first.get_or_insert(line);
+        }
+        if let Some(line) = first {
             let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
             return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
         }

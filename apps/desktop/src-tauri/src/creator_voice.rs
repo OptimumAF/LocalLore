@@ -1132,8 +1132,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial
                 && p.last_effect.is_none())
             {
+                let target_reply = scene.unresolved_inspection.as_ref().is_some_and(|(ask, reply)| {
+                    locallore::engine::Engine::target_still_missing(ask, reply, &draft)
+                        || locallore::engine::Engine::clarified_inspection(ask, reply, &draft).is_some()
+                });
                 if scene.division.is_none() && scene.open_responsibility.is_none()
-                    && scene.inquiry.is_none() && scene.report_reply.is_none() && listeners.is_empty()
+                    && (target_reply || scene.inquiry.is_none() && scene.report_reply.is_none())
+                    && listeners.is_empty()
                 {
                     if let Some((text, title)) = division::inspect_alone(&scene, &draft, |r| attempt.generate(r)) {
                         let label = "Ask for an inspection";

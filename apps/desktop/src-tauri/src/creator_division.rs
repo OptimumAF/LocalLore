@@ -2667,6 +2667,10 @@ fn blocked_terms(
     agreement_reply(draft, profile, &line, preview)
 }
 
+fn pending_task_prompt(task: &str) -> String {
+    format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence.")
+}
+
 /// Resolve a request for the helper's pending role against the shared
 /// agreement itself. Asking who is doing what neither cues the work nor
 /// changes the terms. A new proposal still belongs to the director.
@@ -2711,11 +2715,14 @@ pub(super) fn agreed_part(
         // A direction question can presuppose completion. Answer from
         // the pending agreement before an unrelated route is suggested.
         let task = Engine::reciprocal_task(&role.helper_task)?;
-        let prompt = format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence.");
-        let line = utter_with_minimum(prompt, 3, generate)?;
+        let line = utter_with_minimum(pending_task_prompt(&task), 3, generate)?;
         let lower = line.to_lowercase().replace('’', "'");
-        if (lower.starts_with("i haven't ") || lower.starts_with("i have not "))
-            && lower.contains("toward you") && !lower.contains([',', ';', '?'])
+        let action = lower.trim_end_matches(['.', '!']);
+        let action = action.strip_suffix(" yet").unwrap_or(action);
+        let past = action.strip_prefix("i haven't ").or_else(|| action.strip_prefix("i have not "))?;
+        // Validate the whole object and receiver, including the swapped
+        // pronoun. The negation stays in the spoken line, never in a receipt.
+        if Engine::reciprocal_report(&format!("I {past}"), &role.helper_task) == Some(true)
             && !scene.assigns_self_as_other(&line)
             && scene.unsupported_object(&task, &line).is_none()
         {
@@ -2836,7 +2843,7 @@ pub(super) fn job_status(
     let task = shifted.as_deref().unwrap_or(task);
     let prompts = if same {
         [
-            format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence."),
+            pending_task_prompt(task),
             format!("Question: {quoted} You are waiting to {task}. Tell me the task isn't done yet. Use that verb in one short negative sentence. Answer me directly as yourself."),
         ]
     } else {

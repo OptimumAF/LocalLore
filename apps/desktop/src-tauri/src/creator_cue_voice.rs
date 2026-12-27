@@ -343,6 +343,46 @@ fn rehearsal_voice(
                     .iter()
                     .any(|w| l.contains(w)))
     };
+    // When the idea has a physical target, preserve what the player
+    // wants to try. Don't ask the model for symbolism first. An incidental
+    // flourish is fine as long as there's something here to act on.
+    if considering {
+        if let Some((setup, _)) = motion.split_once(" with your ") {
+            if let Some((_, subject)) = setup.split_once(' ') {
+                let target = super::named_parties::tokens(subject);
+                let anchored = |text: &str| {
+                    let words = super::named_parties::tokens(text);
+                    target.iter().any(|t| t.len() >= 3
+                        && !matches!(t.as_str(), "the" | "your" | "our" | "this" | "that")
+                        && words.iter().any(|w| w.trim_end_matches('s') == t.trim_end_matches('s')))
+                };
+                let practical = format!(
+                    "You are {speaker} in {room}. {style} The visitor asks {}. If they {}, what would change about {subject}? Mention {subject}. Offer one specific advantage or drawback to check. Speak directly to the visitor in one short sentence using might or could.",
+                    json!(draft), motion.replace("your ", "their ")
+                );
+                if let Some(answer) = free_voice::spoken_reply(speaker, draft, practical, generate)
+                    .filter(|s| useful(s) && anchored(s) && !s.contains("their "))
+                {
+                    return Some(answer);
+                }
+                // Keep the fallback question focused even if style context
+                // makes a smaller model change the subject.
+                let purpose = format!("A friend asks if they could {}. Ask a short question to find out what they hope to change about {subject}. Use the word {}.",
+                    motion.replace("your ", "their "), target.last()?);
+                if let Some(line) = free_voice::spoken_reply(speaker, draft, purpose, generate)
+                    .filter(|s| free_voice::question(s) && anchored(s) && owns_action(s))
+                {
+                    return Some(line);
+                }
+                let direction = format!("Ask what they want to change about {subject}. Mention {subject} in the question. Address them as you.");
+                if let Some(line) = free_voice::follow(speaker, style, draft, &direction, generate)
+                    .filter(|s| anchored(s) && owns_action(s))
+                {
+                    return Some(line);
+                }
+            }
+        }
+    }
     speak("possibility", prompt, generate)
         .filter(useful)
         .or_else(|| {

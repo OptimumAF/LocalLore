@@ -1515,30 +1515,11 @@ pub(super) fn observed_detail(
     ))
 }
 
-/// A requirement in shared world information can answer a practical
-/// question even when the visitor points back to a thing by pronoun.
-/// This is advice only. Do not turn it into permission or performance.
-pub(super) fn requirement(
-    scene: &WayfindingScene,
-    draft: &str,
-    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<(String, &'static str)> {
-    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-    let words: Vec<_> = tokens(&question).collect();
-    if !matches!(words.first()?, &"what" | &"whose" | &"which" | &"who")
-        || !words
-            .iter()
-            .any(|w| matches!(*w, "need" | "needed" | "required" | "requires" | "must"))
-        || words
-            .iter()
-            .any(|w| matches!(*w, "and" | "or" | "not" | "already"))
-        || scene.report_reply.is_some()
-        || scene.division.is_some()
-        || scene.surface_contact.is_some()
-        || scene.inquiry.is_some()
-    {
-        return None;
-    }
+fn shared_requirement<'a>(
+    scene: &'a WayfindingScene,
+    words: &[&str],
+    allow_pronoun: bool,
+) -> Option<&'a str> {
     let topic = |w: &str| {
         w.len() > 3
             && !connective(w)
@@ -1566,7 +1547,7 @@ pub(super) fn requirement(
     let anaphora = words
         .iter()
         .any(|w| matches!(*w, "it" | "this" | "them" | "that"))
-        && !scene.recent.is_empty();
+        && !scene.recent.is_empty() && allow_pronoun;
     let mut facts = scene
         .evidence
         .iter()
@@ -1586,7 +1567,7 @@ pub(super) fn requirement(
                 topic(w)
                     && (words
                         .iter()
-                        .any(|q| *q == *w || q.strip_suffix('s') == Some(*w))
+                        .any(|q| *q == *w || q.strip_suffix('s') == Some(*w) || w.strip_suffix('s') == Some(*q))
                         || anaphora && tokens(&opening).any(|o| o == *w))
             })
         });
@@ -1594,6 +1575,15 @@ pub(super) fn requirement(
     if facts.any(|s| s != fact) {
         return None;
     }
+    Some(fact)
+}
+
+fn voice_requirement(
+    scene: &WayfindingScene,
+    draft: &str,
+    fact: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let plain = fact.to_lowercase();
     let original: Vec<_> = tokens(&plain).collect();
     // The model sometimes prefaces a correct requirement with an echo or
@@ -1617,6 +1607,82 @@ pub(super) fn requirement(
         })?;
         Some(answer.to_owned())
     })?;
+    Some(line)
+}
+
+/// A bare assessment after a visible change has no meaningful nouns
+/// of its own. Match the action against a unique shared requirement,
+/// leaving the action and witnesses to the original resolver.
+pub(super) fn assess_change(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (performed, question) = draft.trim().split_once('.')?;
+    let question = question.trim().strip_suffix('?')?.to_lowercase();
+    let q = tokens(&question).collect::<Vec<_>>();
+    if !matches!(q.as_slice(), ["is" | "was" | "would" | "will" | "does", "that" | "it" | "this", _, ..])
+        || q.len() > 5 || question.contains(['?', '.', '!', ','])
+        || q.iter().any(|w| matches!(*w, "or" | "and" | "who" | "you" | "me"))
+    {
+        return None;
+    }
+    let lower = performed.to_lowercase();
+    let action = tokens(&lower).collect::<Vec<_>>();
+    if action.first()? != &"i" {
+        return None;
+    }
+    let fact = shared_requirement(scene, &action, false)?;
+    let rule = fact.to_lowercase();
+    let terms = tokens(&rule).collect::<Vec<_>>();
+    let (_, condition) = terms.split_at(terms.iter().position(|w| *w == "must")? + 1);
+    // Prefer a personal answer that names the constraint. Never waive
+    // it, assert a test result, or convert advice into a permission.
+    let prompt = format!(
+        "You are {}. {}. A friend asks {}. Local requirement: {}. Respond directly. What do you still need from them? State the condition in one short sentence. Don't approve the change or invent a reason.",
+        scene.speaker, scene.disposition, json!(draft), json!(fact)
+    );
+    if let Some(line) = super::division::utter_with_minimum(prompt, 4, &mut generate) {
+        let reply = line.to_lowercase();
+        let words = tokens(&reply).collect::<Vec<_>>();
+        if !condition.is_empty() && !terms.contains(&"not") && !line.contains(['?', '!', ':', ';'])
+            && words.ends_with(condition)
+            && words.iter().all(|w| terms.contains(w) || action.contains(w)
+                || matches!(*w, "i" | "we" | "need" | "still" | "to" | "the" | "a" | "you"))
+            && words.iter().any(|w| matches!(*w, "must" | "need"))
+        {
+            return Some(line);
+        }
+    }
+    voice_requirement(scene, draft, fact, generate)
+}
+
+/// A requirement in shared world information can answer a practical
+/// question even when the visitor points back to a thing by pronoun.
+/// This is advice only. Do not turn it into permission or performance.
+pub(super) fn requirement(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = tokens(&question).collect();
+    if !matches!(words.first()?, &"what" | &"whose" | &"which" | &"who")
+        || !words
+            .iter()
+            .any(|w| matches!(*w, "need" | "needed" | "required" | "requires" | "must"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "and" | "or" | "not" | "already"))
+        || scene.report_reply.is_some()
+        || scene.division.is_some()
+        || scene.surface_contact.is_some()
+        || scene.inquiry.is_some()
+    {
+        return None;
+    }
+    let fact = shared_requirement(scene, &words, true)?;
+    let line = voice_requirement(scene, draft, fact, &mut generate)?;
     let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
     Some((
         format!("Open scene: {wire}"),

@@ -1700,9 +1700,14 @@ pub(super) fn propose(
     } else if let Some(ref facts) = situation {
         prompt = format!("We are at {}. {facts}\nI ask: {draft} What would you try? Answer in the first person with one simple proposal. Start with I could.", scene.here);
     }
-    let mut line = None;
+    let mut line = if act == Act::Observe && !speech && explicit.is_none() {
+        super::opening_question::assess_change(scene, draft, &mut generate)
+    } else { None };
     let mut correction = String::new();
     for pass in 0..2 {
+        if line.is_some() {
+            break;
+        }
         let request = if pass == 0 {
             prompt.clone()
         } else if let Some(facts) = &opening_pair {

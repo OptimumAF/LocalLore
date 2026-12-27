@@ -119,6 +119,9 @@ type Publication = {
 type CreatorCatalog = {
     version: 1;
     localPublicCreatorId?: string;
+    // Local cache observations only. Never put an item ID in a portable
+    // definition, an authored draft, or the campaign seed.
+    workshopSources?: { localId: string; item: string }[];
     titles: CreatorTitle[];
     draft: CreatorDraft | null;
     pending: Publication | null;
@@ -464,6 +467,11 @@ function removePublication(current: CreatorCatalog, creationId: string): Creator
         .filter(entry => entry.creationId !== creationId));
 }
 
+function validWorkshopItem(item: unknown): item is string {
+    return typeof item === "string" && /^[1-9][0-9]{0,19}$/.test(item)
+        && BigInt(item) <= 18446744073709551615n;
+}
+
 function load(): CreatorCatalog {
     try {
         const value = JSON.parse(
@@ -480,6 +488,10 @@ function load(): CreatorCatalog {
                 }) : [];
             return {
                 version: 1,
+                workshopSources: Array.isArray(value.workshopSources)
+                    ? value.workshopSources.filter(source =>
+                        typeof source?.localId === "string" && validWorkshopItem(source.item))
+                    : undefined,
                 localPublicCreatorId: /^[0-9a-f]{32}$/.test(value.localPublicCreatorId ?? "") ? value.localPublicCreatorId : undefined,
                 titles: value.titles.filter(validTitle).map(restoreCastArt),
                 draft: validDraft(value.draft) ? value.draft : null,
@@ -543,6 +555,29 @@ function save(change: (current: CreatorCatalog) => CreatorCatalog) {
     });
     catalogWrites = operation.catch(() => {});
     return operation;
+}
+
+export function workshopItemsFor(localId: string, current = catalog) {
+    return (current.workshopSources ?? [])
+        .filter(source => source.localId === localId)
+        .map(source => source.item);
+}
+
+function withWorkshopSource(current: CreatorCatalog, localId: string, item: string) {
+    if (!validWorkshopItem(item)) throw Error("InvalidWorkshopItem");
+    if (workshopItemsFor(localId, current).includes(item)) return current;
+    return {
+        ...current,
+        workshopSources: [...(current.workshopSources ?? []), { localId, item }],
+    };
+}
+
+export function rememberWorkshopSource(title: CreatorTitle, item: string) {
+    return save(current => {
+        if (!current.titles.some(entry => !entry.rehearsalFor &&
+            entry.id === title.id && sameScope(entry.scope, title.scope))) throw Error("Conflict");
+        return withWorkshopSource(current, title.id, item);
+    });
 }
 
 export const creatorLibrary = {
@@ -1348,7 +1383,7 @@ export function requiresTitleImportCopyConfirmation(draft: Pick<CreatorDraft, "i
 }
 
 type PublicationOptions = { source: "studio" } | { source: "rehearsal"; draftId: string }
-    | { source: "import"; separateCopyConfirmed: boolean };
+    | { source: "import"; separateCopyConfirmed: boolean; workshopItem?: string };
 
 export async function publishCreatorTitle(
     draft: CreatorDraft,
@@ -1375,6 +1410,9 @@ async function publishCreatorTitleInternal(
     const existing = catalog.titles.find((title) => title.id === draft.id);
     if (existing) {
         if (options?.source === "import" && existing.rehearsalFor) throw Error("Conflict");
+        if (options?.source === "import" && options.workshopItem) {
+            await rememberWorkshopSource(existing, options.workshopItem);
+        }
         return existing;
     }
     if (publishInFlight) throw new Error("A title is already being published.");
@@ -1407,7 +1445,11 @@ async function publishCreatorTitleInternal(
                 requiresTitleImportCopyConfirmation(checked, current)) {
                 throw Error("EditionCopyConfirmationRequired");
             }
-            return stagePublication(current, { title, creationId: id, review });
+            // Keep the source through interrupted publication and recovery.
+            const staged = stagePublication(current, { title, creationId: id, review });
+            return options?.source === "import" && options.workshopItem
+                ? withWorkshopSource(staged, title.id, options.workshopItem)
+                : staged;
         });
         const created = (await creatorHost.call({
             op: "authoring_create",

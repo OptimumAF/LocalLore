@@ -1417,10 +1417,15 @@ pub(super) fn opening_event(
     if matches.next().is_some() {
         return None;
     }
-    let prompt=format!(
-        "You are {}. Someone asks {}. The only evidence is {}. Answer in one short sentence. Keep the exact name or hour and the subject. No guesses, extra times or extra events.",
-        scene.speaker,json!(draft),json!(fact));
-    let line = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
+    let line = [
+        "Answer in one short sentence. Keep the exact name or hour and the subject. No guesses, extra times or extra events.",
+        "Restate the observation in one plain sentence. Preserve every word of the name, action and object. Start directly with the subject.",
+    ].into_iter().find_map(|instruction| {
+        let prompt = format!(
+            "You are {}. Someone asks {}. The only evidence is {}. {instruction}",
+            scene.speaker,json!(draft),json!(fact)
+        );
+    let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
     let plain = fact.to_lowercase();
     let lower = line.to_lowercase();
     let reply: Vec<_> = tokens(&lower).collect();
@@ -1428,7 +1433,7 @@ pub(super) fn opening_event(
         || line.contains(['?', ':', ';'])
         || actor && reply.first() != Some(&answer.as_str())
         || !actor && !reply.ends_with(&["at", answer.as_str()])
-        || !anchors
+        || !(actor && reply.len() == 1) && !anchors
             .iter()
             .any(|a| reply.iter().any(|w| inflected(w, a)))
         || reply.iter().any(|w| {
@@ -1437,6 +1442,8 @@ pub(super) fn opening_event(
     {
         return None;
     }
+    Some(line)
+    })?;
     let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
     Some((format!("Open scene: {wire}"), "Recall the opening event"))
 }

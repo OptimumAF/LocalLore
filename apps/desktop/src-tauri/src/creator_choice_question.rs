@@ -966,7 +966,7 @@ fn visible_feature(
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
     for prompt in [
         format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-        format!("We have the {name}. {detail} Suggest pointing to the detail on the {name} and asking what they saw. Give one instruction of 14 words."),
+        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
@@ -978,7 +978,10 @@ fn visible_feature(
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
-        if line.len() <= 184 && anchors.take(2).count() == 2
+        // A direction to *show that* something matches presupposes
+        // the answer. Keep the check open and let the witness decide.
+        if line.len() <= 150 && anchors.take(2).count() == 2
+            && reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare"))
             && spoken_question::displayable_speech(&line, persona)
         {
             return Some(line);

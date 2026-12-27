@@ -971,32 +971,25 @@ fn visible_feature(
     // addressed, which the narrator can mistake for the addressee.
     let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
-    for prompt in [
-        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
-        format!("This is what we see on the {name}: {detail} Ask if they saw the same thing. Be specific. Include exactly what you see. One short sentence."),
+    // If the first idea needs an unestablished prop, keep the evidence
+    // on the next attempt. Let the speaker put the question to the
+    // witness directly instead of reinterpreting the player's turn.
+    for (prompt, pattern) in [
+        (format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
+            r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,211}[.]$"),
+        (format!("We have the {name}. {detail} Ask the witness if they saw this exact detail. Mention the detail itself, one question in 15 words."),
+            r"^[^.!?*:\n()]{12,158}[?]$"),
+        (format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+            r"^[^.!?*:\n()]{12,158}[.]$"),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
             max_tokens: 105,
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-                "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,211}[.]$"}
+                "text":{"type":"string","pattern":pattern}
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
-        // A reply can gloss its subject in parentheses. Prefer the
-        // speaker's concrete description over a reference to an
-        // unspecified thing someone supposedly mentioned.
-        let line = line.split_once('(').and_then(|(lead, rest)| {
-            let (description, tail) = rest.split_once(')')?;
-            let (verb, object) = lead.split_once(" the ")?;
-            let concrete = named_parties::tokens(description);
-            (verb.split_whitespace().count() <= 2 && !object.contains([',', '(', ')'])
-                && !tail.contains(['(', ')']) && !description.is_empty()
-                && concrete.len() >= 3 && words.windows(concrete.len()).any(|part| part == concrete)
-                && !supported(&line))
-                .then(|| format!("{verb} {description}{tail}"))
-        }).unwrap_or(line);
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
         if reply.windows(2).any(|pair| pair[0] == "your"
@@ -1006,7 +999,7 @@ fn visible_feature(
         // A direction to *show that* something matches presupposes
         // the answer. Keep the check open and let the witness decide.
         if line.len() <= 150 && anchors.take(2).count() == 2
-            && reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare"))
+            && (line.ends_with('?') || reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare")))
             && spoken_question::displayable_speech(&line, persona)
             // A rejected noun in one attempt must not discard the evidence.
             && supported(&line)

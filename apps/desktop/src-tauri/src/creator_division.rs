@@ -183,6 +183,7 @@ fn repair_single_verb(
 // the helper's task in the engine, including its object and qualifiers.
 fn repair_report(
     task: &str,
+    shifted: bool,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let schema = json!({"type":"object","additionalProperties":false,
@@ -191,10 +192,14 @@ fn repair_report(
         role: Role::Narrator, schema: Some(schema), max_tokens: 72,
         // This repair follows two rejected accounts. Changing a determiner
         // or possessive can silently move the action to another target.
-        prompt: format!(
+        prompt: if shifted {
+            format!("Rewrite this sentence in simple past tense: {}", json!(format!("I {task}.")))
+        } else {
+            format!(
             "Edit only the first verb to put this sentence in simple past tense. Copy everything after that verb exactly, including all articles, pronouns and prepositions. Sentence: {}",
-            json!(format!("I {task}."))
-        ),
+                json!(format!("I {task}."))
+            )
+        },
     }).ok()?;
     spoken_with_minimum(&raw, 3)
 }
@@ -1365,7 +1370,13 @@ pub(super) fn follow_through(
             // A second attempt can lose the entire source or prepositional
             // phrase. Keep it in view without supplying the helper's answer.
             if let Some((_, detail)) = task.split_once(' ') {
-                format!("Say what you just did. Use first person and the past tense. The exact words after the verb are {}. Keep them verbatim. Do not change whose things they are. Task: {task}", json!(detail))
+                // A perspective shift already fixed the target. Keep the
+                // helper's complete first-person frame as well as the object.
+                if own.is_some() {
+                    format!("Say what you have just done. Use the present perfect tense. Keep every object and detail including {}. Start with I have. Task: {task}", json!(detail))
+                } else {
+                    format!("Say what you just did. Use first person and the past tense. The exact words after the verb are {}. Keep them verbatim. Do not change whose things they are. Task: {task}", json!(detail))
+                }
             } else {
                 format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply.")
             },
@@ -1382,7 +1393,7 @@ pub(super) fn follow_through(
             None if Engine::short_adverbial_task(&role.helper_task) =>
                 repair_modifier(&role.helper_task, &mut generate)
                     .filter(|line| Engine::complete_short_report(&role.helper_task, line)),
-            None => repair_report(spoken_task, &mut generate),
+            None => repair_report(spoken_task, own.is_some(), &mut generate),
         };
         let Some(line) = candidate else {
             continue;

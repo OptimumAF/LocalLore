@@ -203,7 +203,16 @@ function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
     ];
 }
 
+// Item numbers belong to installed copies. Keep them out of the substring
+// index so neighboring IDs do not match and numeric titles still work.
+function matchesWorkshopItem(words: string[], title?: CreatorTitle | CreatorDraft) {
+    if (!title || !("scope" in title) || title.rehearsalFor) return false;
+    const item = /^(?:workshop item |item )?([1-9][0-9]{0,19})$/.exec(words.join(" "))?.[1];
+    return item !== undefined && workshopItemsFor(title.id).includes(item);
+}
+
 function matchesTitle(words: string[], title: CreatorTitle | CreatorDraft, copyLabel?: string) {
+    if (matchesWorkshopItem(words, title)) return true;
     return matchesSearch(
         words, { edition: title.publication?.edition, copy: copyLabel, title: title.title },
         title.title, title.description, title.opening, title.id, title.kind,
@@ -1156,6 +1165,7 @@ export function PersonalLibrary({
         if (!matchesPublication(item.title, options)) return false;
         if (showLatest && item.recentKey === latest.recentKey) return false;
         if (!searching) return true;
+        if (matchesWorkshopItem(words, item.title)) return true;
         const { displayTitle, heading, context, fallback } = sessionDetails(item, titles);
         return matchesSearch(
             words,

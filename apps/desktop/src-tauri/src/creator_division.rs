@@ -340,20 +340,31 @@ pub(super) fn inspect_alone(
 ) -> Option<(String, &'static str)> {
     let task = Engine::individual_inspection(draft)?;
     let intent = ask_model(format!(
-        "Read the whole message {}. Choose inspection for a stated requirement and a request for you to examine an object later, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
+        "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
         "intent", &["inspection", "other"], 18, &mut generate)?;
     if intent != "inspection" { return None; }
-    let prompt = format!("You are {}. {} A friend says {}. Decide whether you will {}. Accept or decline in one short sentence in first person, with that exact task at the end. You have not done it yet. Give no result.", scene.speaker, scene.own_persona, json!(draft), task);
-    let retry = format!("A friend asks you to {}. Use I will or I cannot followed by the exact task, with no extra promises. Reply as {}. {}", task, scene.speaker, scene.own_persona);
-    let (line, step, title) = [prompt, retry].into_iter().find_map(|p| {
-        let line = utter_with_minimum(p, 3, &mut generate)?;
+    // Decide first. Retrying a narrator must never turn a refusal into
+    // acceptance, or authorize more than the requested inspection.
+    let decision = ask_model(format!(
+        "As {}, {} Your friend asks {}. Do you agree to {}? Accept or decline based on your own priorities. No result yet.",
+        scene.speaker, scene.own_persona, json!(draft), task),
+        "decision", &["accept", "decline"], 14, &mut generate)?;
+    let (step, title, tense) = match decision.as_str() {
+        "accept" => ("accept", "Roles agreed", "I will"),
+        "decline" => ("decline", "Role declined", "I cannot"),
+        _ => return None,
+    };
+    let line = [
+        format!("Your friend asks you to {}. You {}. Answer in one short sentence beginning with {}. Keep the exact task. Do not add any other action.", task, step, tense),
+        format!("Rewrite this action in the first person starting with {}. Keep every word of the action in order. Action: {}.", tense, task),
+    ].into_iter().find_map(|p| {
+        let generated = utter_with_minimum(p, 3, &mut generate)?;
+        let line = generated.split_inclusive('.').next()?.trim();
         let spoken = line.trim_end_matches('.').to_lowercase().replace('’', "'");
         let lead = spoken.strip_suffix(&task.to_lowercase())?.trim();
-        match lead {
-            "i will" | "i'll" => Some((line, "accept", "Roles agreed")),
-            "i cannot" | "i can't" | "i won't" | "i will not" => Some((line, "decline", "Role declined")),
-            _ => None,
-        }
+        matches!((step, lead), ("accept", "i will" | "i'll")
+            | ("decline", "i cannot" | "i can't" | "i won't" | "i will not"))
+            .then(|| line.to_owned())
     })?;
     let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
         "division":{"step":step,"helper_task":task}});

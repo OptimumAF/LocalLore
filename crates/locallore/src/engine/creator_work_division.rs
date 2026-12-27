@@ -1960,11 +1960,12 @@ impl Engine {
     /// A criterion followed by a request to look at one thing. The
     /// criterion is neither a player job nor proof that the check passed.
     pub fn individual_inspection(draft: &str) -> Option<&str> {
-        let (context, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', ';', '\n'])?;
+        let body = draft.trim().strip_suffix('?')?;
+        let (context, question) = body.rsplit_once(['.', ';', '\n']).unwrap_or(("", body));
         let question = question.trim();
         let (modal, rest) = question.split_once(' ')?;
         let (subject, task) = rest.split_once(' ')?;
-        if !subject.eq_ignore_ascii_case("you") || context.trim().is_empty()
+        if !subject.eq_ignore_ascii_case("you")
             || !matches!(modal.to_ascii_lowercase().as_str(), "could" | "would" | "can" | "will")
             || draft.trim().strip_suffix('?')?.contains(['?', '"', '“', '”', '!', ':'])
             || context.contains('.') || words(context).any(|w| matches!(w.as_str(),

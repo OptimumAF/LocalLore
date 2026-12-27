@@ -1981,6 +1981,62 @@ impl Engine {
         Some(task.trim())
     }
 
+    pub fn missing_inspection_target(task: &str) -> bool {
+        !words(task).skip(1).any(|w| !matches!(w.as_str(),
+            "at" | "for" | "it" | "that" | "this" | "them" | "these" | "those"
+            | "there" | "again" | "now" | "please" | "more" | "once"))
+    }
+
+    /// A reply naming only the object may fill an empty slot. Neither
+    /// the model nor another speaker may supply a different task.
+    pub fn clarified_inspection(request: &str, reply: &str, answer: &str) -> Option<String> {
+        let task = Self::individual_inspection(request)?;
+        let question = reply.trim().strip_suffix('?')?;
+        if !Self::missing_inspection_target(task)
+            || !matches!(words(question).next()?.as_str(), "what" | "which")
+            || question.contains(['.', '?', '!', ';'])
+        {
+            return None;
+        }
+        let lower = normalized(answer.trim().trim_end_matches(['.', '!']));
+        let object = lower.strip_suffix(" please").unwrap_or(&lower);
+        let object = if object.len() < lower.len() {
+            object.strip_suffix(',').unwrap_or(object)
+        } else {
+            object
+        };
+        let parts = words(object).collect::<Vec<_>>();
+        if !(2..=6).contains(&parts.len())
+            || !matches!(parts[0].as_str(), "the" | "this" | "that" | "these" | "those")
+            || !object.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-'))
+            || parts[1..].iter().any(|w| matches!(w.as_str(),
+                "and" | "or" | "not" | "then" | "if" | "unless" | "but" | "instead"
+                | "i" | "you" | "they" | "can" | "is" | "was" | "will" | "should"))
+        {
+            return None;
+        }
+        let verb = work_terms(task).into_iter().next()?;
+        let prep = if verb == "look" { " at" } else { "" };
+        Some(format!("{verb}{prep} {object}"))
+    }
+
+    fn private_inspection_answer(
+        &self, speaker: &str, audience: &BTreeSet<String>, original: &str,
+    ) -> Option<String> {
+        let [first, middle, last] = self.receipts().last()?.events() else { return None; };
+        let (Effect::Said(request), Effect::CreatorDialogue(change), Effect::Said(reply)) =
+            (first.outcome(), middle.outcome(), last.outcome()) else { return None; };
+        if request.speaker != self.seed.player || request.audience != *audience
+            || reply.speaker != speaker || reply.audience.len() != 1
+            || !reply.audience.contains(&self.seed.player)
+            || !matches!(change.gameplay.as_slice(), [g]
+                if g.title == "Scene conversation" && g.kind == CreatorGameplayKind::Lead)
+        {
+            return None;
+        }
+        Self::clarified_inspection(&request.text, &reply.text, original)
+    }
+
     pub fn is_visual_inspection(task: &str) -> bool {
         matches!(work_terms(Self::agreed_work_action(task)).first().map(String::as_str),
             Some("watch" | "spot" | "look" | "observe" | "inspect" | "check"))
@@ -8180,7 +8236,16 @@ pub(super) fn accept(
         if named_work.is_some_and(|(name, _)| name != actor.name) {
             return Err(Error::Rule);
         }
+        let clarified = (recipe.direct_duty_deferral() && r.player_task.is_none()
+            && r.recipient.is_none() && audience.len() == 1 && audience.contains(speaker)
+            && matches!(r.step.as_str(), "accept" | "decline"))
+            .then(|| engine.private_inspection_answer(speaker, audience, original))
+            .flatten()
+            .filter(|task| r.helper_task.as_ref() == Some(task));
         let helper = job(r.helper_task.as_deref(), false).or_else(|_| {
+            if let Some(task) = &clarified {
+                return Ok(task.clone());
+            }
             if separate_roles && r.recipient.is_none() {
                 if let Some((task, Some(part))) = engine.returned_offer(speaker, audience, original) {
                     if r.helper_task.as_ref() == Some(&task) && r.player_task.as_ref() == Some(&part) {
@@ -8206,7 +8271,8 @@ pub(super) fn accept(
             && r.recipient.is_none() && audience.len() == 1 && !r.paired_gesture
             && r.reference_from.is_none() && r.reference_trial.is_none()
             && matches!(r.step.as_str(), "accept" | "decline")
-            && Engine::individual_inspection(original) == Some(helper.as_str())
+            && (Engine::individual_inspection(original) == Some(helper.as_str())
+                || clarified.as_ref() == Some(&helper))
             && work_terms(line).ends_with(&work_terms(&helper))
         {
             String::new()

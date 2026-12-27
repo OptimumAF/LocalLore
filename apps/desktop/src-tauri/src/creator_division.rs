@@ -208,18 +208,20 @@ fn repair_modifier(
     task: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (verb, adverb) = task.split_once(char::is_whitespace)?;
-    if !adverb.chars().all(|c| c.is_ascii_alphabetic()) { return None; }
+    let (verb, complement) = task.split_once(char::is_whitespace)?;
+    if complement.len() > 75 || !complement.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-') {
+        return None;
+    }
     // The small model sometimes describes the speaker instead of
     // the act. Preserve the modifier and let it inflect the verb.
     // Constrain only the start of the word on the last repair.
     let stem = verb.chars().take(2).filter(char::is_ascii_alphabetic)
         .collect::<String>().to_ascii_lowercase();
-    let pattern = format!("^I {stem}[a-z]{{1,24}} {adverb}[.!]$");
+    let pattern = format!("^I {stem}[a-z]{{1,24}} {complement}[.!]$");
     let schema = json!({"type":"object","additionalProperties":false,
         "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
     let raw = generate(Generation {
-        role: Role::Narrator, schema: Some(schema), max_tokens: 36,
+        role: Role::Narrator, schema: Some(schema), max_tokens: 52,
         prompt: format!("Yesterday, I had to {task}. I finished. Put '{task}' in the past tense after I."),
     }).ok()?;
     spoken_with_minimum(&raw, 3)
@@ -340,7 +342,10 @@ pub(super) fn inspect_alone(
 ) -> Option<(String, &'static str)> {
     // An imperative with no new target cannot settle the speaker's
     // question. Only continue an exchange that this audience heard.
-    let direct = Engine::individual_inspection(draft);
+    let clarified = scene.shared_cue_context.first().and_then(|previous| {
+        Engine::clarified_inspection(previous, scene.shared_previous_reply.as_deref()?, draft)
+    });
+    let direct = Engine::individual_inspection(draft).or(clarified.as_deref());
     let task = direct.or_else(|| {
         let previous = scene.shared_cue_context.first()?;
         let task = Engine::individual_inspection(previous)?;
@@ -354,10 +359,7 @@ pub(super) fn inspect_alone(
     }
     // Don't change the historical parser. An accepted job must still
     // replay, even if the new director would ask for its target.
-    let missing = !words.iter().skip(1).any(|w| !matches!(w.as_str(),
-        "at" | "for" | "it" | "that" | "this" | "them" | "these" | "those"
-        | "there" | "again" | "now" | "please" | "more" | "once"));
-    if missing {
+    if Engine::missing_inspection_target(task) {
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!(
@@ -380,15 +382,21 @@ pub(super) fn inspect_alone(
         return Some((format!("Open scene: {wire}"), "Scene conversation"));
     }
     direct?;
+    let request = if clarified.is_some() {
+        format!("My request: {}. Your question: {}. My answer: {}.",
+            scene.shared_cue_context.first()?, scene.shared_previous_reply.as_deref()?, draft)
+    } else {
+        draft.to_owned()
+    };
     let intent = ask_model(format!(
-        "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
+        "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(request)),
         "intent", &["inspection", "other"], 18, &mut generate)?;
     if intent != "inspection" { return None; }
     // Decide first. Retrying a narrator must never turn a refusal into
     // acceptance, or authorize more than the requested inspection.
     let decision = ask_model(format!(
         "As {}, {} Your friend asks {}. Do you agree to {}? Accept or decline based on your own priorities. No result yet.",
-        scene.speaker, scene.own_persona, json!(draft), task),
+        scene.speaker, scene.own_persona, json!(request), task),
         "decision", &["accept", "decline"], 14, &mut generate)?;
     let (step, title, tense) = match decision.as_str() {
         "accept" => ("accept", "Roles agreed", "I will"),
@@ -5539,6 +5547,12 @@ fn interpret_plan(
             } else {
                 confirm_own_task(speaker, &scene.disposition, task, &mut generate)
             }
+        } else if next == "perform" && retry == 2 && Engine::is_visual_inspection(own_task?) {
+            // After two rejected reports keep the whole object phrase.
+            // In particular a demonstrative can point to a different item.
+            // The model still inflects the verb and the engine must match it.
+            repair_modifier(own_task?, &mut generate)
+                .or_else(|| utter(prompt, &mut generate))
         } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
             let task = own_task?;
             let (_, adverb) = task.split_once(char::is_whitespace)?;

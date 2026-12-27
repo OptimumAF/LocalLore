@@ -639,6 +639,24 @@ pub(super) fn first_person_activity(draft: &str) -> bool {
             "you" | "your" | "we" | "us" | "together" | "they"))
 }
 
+pub(super) fn consider_option(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // Use only the public profile and the new suggestion. A companion
+    // joining the group should not learn a private reason for the change.
+    [
+        "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
+        "Ask about one practical difficulty in my suggestion. One short question.",
+    ].into_iter().find_map(|task| {
+        super::free_voice::draft(&scene.speaker, &scene.own_persona, draft, task, generate)
+            .filter(|line| scene.unsupported_object(draft, line).is_none()
+                && !super::spoken_question::echoes_player(draft, line)
+                && !scene.assigns_self_as_other(line))
+    })
+}
+
 pub(super) fn collective_option(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,

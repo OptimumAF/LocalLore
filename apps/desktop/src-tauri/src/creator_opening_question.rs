@@ -1321,14 +1321,13 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
-/// The speaker's opening can itself ask a question. Repeating the
+/// The shared opening can itself ask a question. Repeating the
 /// question back as evidence would turn an unknown into a fact.
 pub(super) fn unresolved_intent(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    if !scene.opening_belongs_to_speaker { return None; }
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let terms: Vec<_> = tokens(&question).collect();
     if !matches!(terms.first()?, &"where" | &"which" | &"what")
@@ -1351,7 +1350,7 @@ pub(super) fn unresolved_intent(
         });
     let (open, topic) = unresolved.next()?;
     if unresolved.next().is_some() { return None; }
-    let prompt = format!("You are {}. {} An earlier open question: {}. The visitor asks {}. Offer one possibility to try, mentioning {}. Use tentative language. No one has decided or acted. A single short spoken suggestion, not a question.", scene.speaker, scene.own_persona, json!(open), json!(draft), json!(topic));
+    let prompt = format!("You are {}. {} Shared scene: {}. Nobody settled this: {}. They ask {}. Speak one sentence starting with Maybe. Suggest where or how to try {}. Use that topic word. No claims about past actions, no stage directions or questions.", scene.speaker, scene.own_persona, json!(scene.opening_scene), json!(open), json!(draft), json!(topic));
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     let lower = line.to_lowercase();
     if scene.assigns_self_as_other(&line) || line.contains('?')

@@ -143,15 +143,16 @@ export async function initializePlayerPreferences(invoke: Invoke) {
 }
 
 export async function refreshImportedResponses(story: string) {
-    if (!store) return;
+    const previous = store;
+    if (!previous) throw Error("Reopen LocalLore to load the imported story.");
     const { generation, values } = versionedSnapshot(
-        await store.invoke("player_preferences", {
+        await previous.invoke("player_preferences", {
             changes: null,
             seed: null,
             versioned: true,
         }),
     );
-    if (generation !== store.generation)
+    if (store !== previous || generation !== previous.generation)
         throw Error("Reopen LocalLore to refresh the restored profile.");
     const prefixes = ["authored", "authored-model-v2"].map(
         (kind) =>

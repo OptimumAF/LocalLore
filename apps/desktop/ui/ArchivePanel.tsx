@@ -113,7 +113,7 @@ export function ArchivePanel({
                 <>
                     <div className="panel-heading">
                         <h2 id="archive-title">Playable story archive</h2>
-                        <button disabled={a.restoring()} onClick={() => currentPanel() && a.hide()}>
+                        <button disabled={a.awaitingImport()} onClick={() => currentPanel() && a.hide()}>
                             Close playable archive
                         </button>
                     </div>
@@ -401,7 +401,9 @@ export function ArchivePanel({
                                 save will stay as it is. Choose another file above,
                                 or use a different library to play this snapshot.
                             </p>
-                            {onOpenExistingStory && (
+                            {a.needsReopen(p.story_id) ? (
+                                <p role="alert">Restart LocalLore to read this campaign’s saved dialogue.</p>
+                            ) : onOpenExistingStory && (
                                 <button
                                     type="button"
                                     className="shell-secondary"
@@ -505,8 +507,8 @@ export function ArchivePanel({
             )}
             {(s.result?.status === "imported" ||
                 s.result?.status === "restored") &&
-                !s.restoreNeedsReopen &&
-                s.result.root && (
+                s.result.root &&
+                !a.needsReopen(s.result.root.story) && (
                     <button
                         type="button"
                         className={player ? "shell-primary" : undefined}

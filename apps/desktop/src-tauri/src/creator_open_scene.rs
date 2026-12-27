@@ -2439,8 +2439,11 @@ pub(super) fn assess_attempt(
     // A real action in the first sentence can be followed by a possible
     // use. Asking about that use is not evidence of an effect. Keep the
     // two clauses in different roles when asking for an assessment.
-    let proposed_use = !tentative && question.split_whitespace().next().is_some_and(|word|
-        matches!(word.to_ascii_lowercase().as_str(), "could" | "might" | "would" | "should"));
+    let query = named_parties::tokens(question);
+    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
+    let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
+        && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
+    let proposed_use = !tentative && (proposal || asks_method);
     let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten()
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
@@ -2452,7 +2455,7 @@ pub(super) fn assess_attempt(
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
-    if proposed_use && advice.is_none() {
+    if !tentative && proposal && advice.is_none() {
         // Invite a check of the possible use. Asking for a check allows
         // uncertainty without assigning the player another task.
         let prompt = format!(
@@ -2474,7 +2477,10 @@ pub(super) fn assess_attempt(
             }
         }
     }
-    let advice = advice.or_else(|| proposed_use.then(|| format!(
+    let advice = advice.or_else(|| (!tentative && asks_method).then(|| format!(
+        "As {}, answer my question: {}? What I have done so far: {}. Give one practical suggestion in a short sentence, including a specific means or action. No recap and no invented result.",
+        scene.speaker, question.trim(), json!(lead),
+    ))).or_else(|| proposed_use.then(|| format!(
         "I have done just this: {}. My question: {}? Propose a simple test I could try next to find out the answer, using this material. Give a single short instruction to me starting with Try.",
         json!(lead), question.trim()
     )));

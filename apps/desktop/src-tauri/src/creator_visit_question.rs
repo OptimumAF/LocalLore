@@ -213,12 +213,42 @@ pub(super) fn indirect_topic(speaker: &str, draft: &str) -> Option<String> {
     target(speaker, ["him", "her", "them"].into_iter(), draft).map(|(_, topic)| topic)
 }
 
+// A companion can bring up a new idea with an explicitly selected listener.
+// Never use this reading to add a listener, quote the earlier private visit
+// or turn the player's separate promise into an observation.
+fn offered_idea<'a>(
+    scene: &'a WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(&'a str, String)> {
+    let [listener] = scene.visit_listeners.as_slice() else { return None };
+    let clause = draft.split(['.', '!', '?']).next()?;
+    let words = named_parties::tokens(clause);
+    let name = named_parties::tokens(listener);
+    let at = words.iter().position(|w| name.first() == Some(w))?;
+    let (address, subject) = words.split_at(at);
+    let topic = subject.strip_prefix(name.as_slice()).unwrap_or(&subject[1..]);
+    if address.is_empty() || topic.len() < 3 || draft.contains(['“', '"', ';'])
+        || !address.iter().any(|s| matches!(s.as_str(), "tell" | "explain" | "share" | "pitch"))
+        || named_parties::tokens(draft).iter().any(|s| matches!(s.as_str(),
+            "not" | "don" | "never" | "wait" | "later" | "before" | "after" | "unless" | "if" | "when" |
+            "saw" | "heard" | "agreed" | "promised" | "decided" | "private" | "secret"))
+    {
+        return None;
+    }
+    let kind = super::division::ask_model(
+        format!("Is the visitor asking you to share a suggestion with a listener now (idea), report something you saw (memory), or neither (other)? A plan is an idea. Never share if told to wait. Visitor: {}", json!(draft)),
+        "decision", &["idea", "memory", "other"], 16, generate,
+    )?;
+    (kind == "idea").then(|| (listener.as_str(), topic.join(" ")))
+}
+
 pub(super) fn speak(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (listener, topic) = target(
+    let request = target(
         &scene.speaker,
         scene.present_helpers.iter().map(String::as_str),
         draft,
@@ -228,7 +258,9 @@ pub(super) fn speak(
         let [chosen] = scene.visit_listeners.as_slice() else { return None };
         let topic = indirect_topic(&scene.speaker, draft)?;
         Some((chosen.as_str(), topic))
-    })?;
+    });
+    let pitch = request.is_none();
+    let (listener, topic) = request.or_else(|| offered_idea(scene, draft, &mut generate))?;
     if !scene.visit_listeners.iter().any(|n| n == listener) {
         return None;
     }
@@ -262,7 +294,7 @@ pub(super) fn speak(
     }
     let offered = preference(&topic);
     let subject = offered.clone().unwrap_or_else(|| direct.join(" "));
-    let collective = direct.contains(&"we");
+    let collective = !pitch && direct.contains(&"we");
     // A modal request already supplies the content of the question.
     // Keep the addressee and conditional intact while letting the visitor
     // phrase the rest, instead of pulling in an unrelated scene agenda.
@@ -288,12 +320,20 @@ pub(super) fn speak(
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
+    // A generic agreement question can drop the actual method. Prefer
+    // preserving the concrete subject, not just a framing word like 'idea'.
+    let focus = direct.iter().rev().copied().filter(|w| w.len() >= 4 &&
+        !matches!(*w, "what" | "about" | "that" | "through" | "idea" | "think" | "your" | "with" | "from")).take(2).collect::<Vec<_>>();
     let solo = !collective && offered.is_none() && modal.is_none();
     for attempt in 0..2 {
         // A first-person joint decision in the instructions can leak
         // into a question about one witness's sightline. Keep that
         // instruction for collective decisions only.
-        let prompt = if solo && attempt == 0 {
+        let prompt = if pitch && attempt == 0 {
+            format!("An idea to try: {topic}. Ask me for my opinion of the idea. Make it a short question using the full phrase and no answers.")
+        } else if pitch {
+            format!("Your friend's suggestion: {topic}. Ask them if the idea would work. Mention the actual method. Just the question, no names.")
+        } else if solo && attempt == 0 {
             format!("Ask a person {topic}. Address them as you. Write just the question, without their name.")
         } else if solo {
             format!("Your visitor wants to know {subject}. Ask the person directly, in the second person. Use the same subject and ask just one question.")
@@ -352,11 +392,12 @@ pub(super) fn speak(
                 .filter(|w| matches!(w.as_str(), "think" | "thinks"))
                 .count()
                 > 1
+            || (pitch && !focus.is_empty() && !words.iter().any(|w| focus.contains(&w.as_str())))
             || (collective
                 && !(words.iter().any(|s| s == "we" || s == "us")
                     && (!direct.contains(&"should")
                         || words.iter().any(|w| w == "should" || w == "could"))))
-            || (!collective && !words.iter().any(|s| s == "you" || s == "your")
+            || (!pitch && !collective && !words.iter().any(|s| s == "you" || s == "your")
                 && (!solo || direct.iter().any(|s| matches!(*s, "he" | "she" | "they" | "you"))
                     || words.iter().any(|s| matches!(s.as_str(), "we" | "he" | "she" | "they" | "i"))
                     || words.first().map(String::as_str) != direct.first().copied()))
@@ -420,6 +461,14 @@ pub(super) fn respond(
         .filter(|(_, name)| scene.speaker.eq_ignore_ascii_case(name.trim())
             || scene.speaker.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
         .map_or(body, |(question, _)| question));
+    // Tokenization splits an interrogative contraction at the apostrophe.
+    // Keep the rest of the question, including any new subject.
+    let terms = match terms.as_slice() {
+        [wh, s, rest @ ..] if s == "s" && matches!(wh.as_str(), "what" | "how" | "which")
+            && body.contains(['\'', '’']) => std::iter::once(wh.clone())
+                .chain(rest.iter().cloned()).collect(),
+        _ => terms,
+    };
     let subject = named_parties::tokens(question);
     // This is the first turn since the visitor's question. The listener
     // can say what they need now, but has not yet answered the visitor.

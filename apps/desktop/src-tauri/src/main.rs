@@ -791,7 +791,29 @@ fn main() {
             app.manage(Arc::new(
                 comparison_run_native_harness::NativeComparisonHarness::default(),
             ));
-            let path = player_data_dir(app.handle())?.join("stories-v1.sqlite");
+            let path = match player_data_dir(app.handle()) {
+                Ok(root) => root.join("stories-v1.sqlite"),
+                Err(error) => {
+                    #[cfg(all(windows, not(feature = "dev-harness")))]
+                    {
+                        eprintln!("LocalLore could not locate the player profile: {error}");
+                        let invalid = error.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::InvalidInput);
+                        show_windows_reader_error(
+                            windows::core::w!("LocalLore could not find the player profile"),
+                            if invalid {
+                                windows::core::w!("Check the --player-profile launch option. Use the original profile name with 1 to 40 English letters, digits, hyphens or underscores. A different name opens a different Library.")
+                            } else {
+                                windows::core::w!("Check that the game and user folders are accessible. Keep the original files in place and see Quick start.md in the install folder for help.")
+                            },
+                        );
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
+                    #[cfg(any(not(windows), feature = "dev-harness"))]
+                    return Err(error.into());
+                }
+            };
             #[cfg(feature = "dev-harness")]
             let path = if harness::active() {
                 std::path::PathBuf::from(
@@ -806,10 +828,28 @@ fn main() {
                 Ok(ownership) => ownership,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     eprintln!("This LocalLore profile is already open. Return to its window or open a different profile.");
+                    #[cfg(all(windows, not(feature = "dev-harness")))]
+                    show_windows_reader_error(
+                        windows::core::w!("LocalLore is already using this profile"),
+                        windows::core::w!("Return to the open game. If you just closed it, wait a moment for saving to finish, then try again.\n\nKeep the lock and save files in place."),
+                    );
                     app.handle().exit(0);
                     return Ok(());
                 }
-                Err(error) => return Err(error.into()),
+                Err(error) => {
+                    #[cfg(all(windows, not(feature = "dev-harness")))]
+                    {
+                        eprintln!("LocalLore could not secure the save folder: {error}");
+                        show_windows_reader_error(
+                            windows::core::w!("LocalLore could not open the save folder"),
+                            windows::core::w!("Check that you have free disk space and can write to the save folder, then try again.\n\nKeep the lock and save files in place. If this continues, see Quick start.md in the install folder for help."),
+                        );
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
+                    #[cfg(any(not(windows), feature = "dev-harness"))]
+                    return Err(error.into());
+                }
             };
             app.manage(ownership);
             #[cfg(feature = "dev-harness")]

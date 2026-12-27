@@ -1357,7 +1357,7 @@ pub(super) fn unresolved_intent(
     // A visible action by the speaker supplies a possible prop, never
     // permission to move it or a reason to claim a result.
     let mut words = beat.strip_prefix(name)?.strip_prefix(' ')?.split_whitespace();
-    words.next()?;
+    if !words.next()?.ends_with('s') { return None; }
     let object = words.take_while(|w| !matches!(*w, "in" | "on" | "by" | "under" | "with" | "from" | "at"))
         .collect::<Vec<_>>().join(" ");
     let material = object.to_lowercase();
@@ -1373,13 +1373,16 @@ pub(super) fn unresolved_intent(
             scene.speaker, json!(open), json!(draft), object, task, topic, object
         );
         let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+        // Keep the proposed experiment. A narrator sometimes appends
+        // a second sentence asserting the outcome in advance.
+        let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
         let lower = line.to_lowercase();
-        (!scene.assigns_self_as_other(&line) && !line.contains(name)
+        (!scene.assigns_self_as_other(line) && !line.contains(name)
             && tokens(&lower).any(|w| w.trim_end_matches('s') == anchor)
             && tokens(&lower).any(|w| w == topic)
-            && tokens(&lower).any(|w| matches!(w, "might" | "could" | "maybe" | "perhaps"))
-            && !super::spoken_question::names_another_place(scene, draft, &line))
-            .then_some(line)
+            && tokens(&lower).any(|w| matches!(w, "might" | "can" | "could" | "maybe" | "perhaps" | "would"))
+            && !super::spoken_question::names_another_place(scene, draft, line))
+            .then(|| line.to_owned())
     })?;
     let wire = json!({"act":"respond","original":draft,"line":line});
     Some((format!("Open scene: {wire}"), "Discuss an open question"))

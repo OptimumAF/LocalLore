@@ -1930,6 +1930,7 @@ pub(super) fn audience_account(
     }
     let subject = scene.shared_cue_context.first()?;
     let visual = has("saw") || has("see");
+    let mut resolved_who = false;
     let witnesses = if visual {
         let (action, people) = scene.last_saw_with.as_ref()?;
         let details = named_parties::tokens(action);
@@ -1943,7 +1944,24 @@ pub(super) fn audience_account(
             if !matches!(object, [owner, kind] if owner == "my"
                 && matches!(kind.as_str(), "gesture" | "movement" | "action"))
             {
-                return None;
+                // An embedded first-person clause can point at the action
+                // without naming it. Resolve only absent a new topic.
+                if !has("who") || !object.iter().any(|w| w == "i")
+                    || object.is_empty() || object.len() > 5
+                    || object.iter().any(|w| w.len() > 4 && w != "doing")
+                {
+                    return None;
+                }
+                // Resolve this once against the witnessed movement, not
+                // against the unrelated question that came after it.
+                let reference = ask_model(
+                    format!("A visitor has just shown you a movement. They now ask: {}. Are they asking WHO observed their movement (witness), or about some other time or topic (other)?", json!(question)),
+                    "reference", &["witness", "other"], 16, generate,
+                )?;
+                if reference != "witness" {
+                    return None;
+                }
+                resolved_who = true;
             }
         }
         people
@@ -2009,12 +2027,14 @@ pub(super) fn audience_account(
     } else {
         return None;
     };
-    let intent = ask_model(
-        format!("Last turn: {}. Follow-up: {}. Is this asking WHO witnessed that last action or conversation (audience), WHAT was said or done (content), or another subject (other)?", json!(subject), json!(question)),
-        "intent", &["audience", "content", "other"], 16, generate,
-    )?;
-    if intent != "audience" {
-        return None;
+    if !resolved_who {
+        let intent = ask_model(
+            format!("Last turn: {}. Follow-up: {}. Is this asking WHO witnessed that last action or conversation (audience), WHAT was said or done (content), or another subject (other)?", json!(subject), json!(question)),
+            "intent", &["audience", "content", "other"], 16, generate,
+        )?;
+        if intent != "audience" {
+            return None;
+        }
     }
     let names = witnesses.join(", ");
     let prompts = match (visual, witnesses.is_empty()) {

@@ -516,6 +516,34 @@ impl Engine {
         matches_subject.then(|| Self::as_observed(motion))
     }
 
+    // In a side-by-side display the second object can share the
+    // first verb. Require parallel spatial complements, never a
+    // second action or an outcome. Only an explicit wire can opt in.
+    pub fn paired_display(original: &str) -> Option<String> {
+        let (setup, question) = original.trim().split_once('.')?;
+        let (first, second) = setup.split_once(" and ")?;
+        let direction = |s: &str| matches!(s,
+            "towards" | "toward" | "away" | "under" | "over" | "above" | "below" |
+            "beside" | "against" | "near" | "behind" | "left" | "right" | "up" | "down");
+        let left = first.split_whitespace().collect::<Vec<_>>();
+        let right = second.split_whitespace().collect::<Vec<_>>();
+        let complement = |terms: &[&str]| match terms {
+            [d] | [d, _] | [d, "the" | "a" | "from" | "to", _]
+            | [d, "from" | "to", "the" | "a", _] => direction(d),
+            _ => false,
+        };
+        if !matches!(&left[..], [_, _, "one", _, tail @ ..] if complement(tail))
+            || !matches!(&right[..], ["the", "other", tail @ ..] if complement(tail))
+        {
+            return None;
+        }
+        // Reuse the same present-tense and uncertainty checks for each
+        // half. Preserve the actual coordination in the observed account.
+        Self::demonstrated_part(&format!("{first}.{question}"))?;
+        Self::demonstrated_part(&format!("I {} {second}.{question}", left[1]))?;
+        Some(Self::as_observed(setup.strip_prefix("I ")?))
+    }
+
     fn as_observed(motion: &str) -> String {
         let description = motion.split_whitespace().map(|word|
             if word.eq_ignore_ascii_case("my") { "your" } else { word }
@@ -1522,7 +1550,8 @@ pub(in crate::engine) fn shown_pose(
     // This opt-in reading is never inferred while replaying plain dialogue.
     if recipe.qualified_gestures() && proposal.shown_pose.is_some()
         && (Engine::bounded_motion_for(original, recipe.qualified_motion_recall()) == proposal.shown_pose
-            || Engine::coordinated_gesture(original) == proposal.shown_pose)
+            || Engine::coordinated_gesture(original) == proposal.shown_pose
+            || Engine::paired_display(original) == proposal.shown_pose)
     {
         return proposal.shown_pose;
     }
@@ -2278,10 +2307,17 @@ pub(in crate::engine) fn accept(
         && Engine::recorded_pose(&p.original, recipe).is_none()
         && Engine::recorded_player_motion(&p.original, recipe).is_none()
     {
-        let (_, who, suggestion) = engine.shared_personal_words(audience).ok_or(Error::Rule)?;
-        let motion = Engine::suggested_movement(&p.original, &suggestion).ok_or(Error::Rule)?;
+        let motion = if let Some(display) = Engine::paired_display(&p.original)
+            .filter(|m| recipe.qualified_gestures() && Some(m) == p.shown_pose.as_ref())
+        {
+            display
+        } else {
+            let (_, who, suggestion) = engine.shared_personal_words(audience).ok_or(Error::Rule)?;
+            if actor.name != who { return Err(Error::Rule); }
+            Engine::suggested_movement(&p.original, &suggestion).ok_or(Error::Rule)?
+        };
         let lower = motion.to_lowercase();
-        if actor.name != who || engine.state.items.keys().any(|item| lower.contains(&item.to_lowercase())) {
+        if engine.state.items.keys().any(|item| lower.contains(&item.to_lowercase())) {
             return Err(Error::Rule);
         }
     }

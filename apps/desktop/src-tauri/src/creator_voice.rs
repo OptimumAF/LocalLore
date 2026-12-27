@@ -1637,6 +1637,24 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && !preview.witnessed_reply && preview.last_effect.is_none())
                 && speech_only;
             if speech_only && original.as_ref().is_none_or(|p| !p.practical && !p.witnessed_reply && !p.earns_ending && !p.runs_trial) {
+                // A question can ask for a preference about two things
+                // just shown. A speech-only preference would lose the act.
+                if let Some(motion) = locallore::engine::Engine::paired_display(&draft) {
+                    if let Some(text) = spoken_question::answer_demonstration(&scene, &draft, &motion, |r| attempt.generate(r)) {
+                        let label = "Compare positions";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_record(&session, &scope, revision, &speaker,
+                            &listeners, &text, Some(reading)).is_some_and(|e|
+                                e.title == "Scene conversation" || e.demonstration.as_deref() == Some(&motion))
+                        {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                            };
+                        }
+                    }
+                }
                 if scene.report_reply.is_none() && scene.inquiry.is_none() && scene.surface_contact.is_none()
                     && scene.position_question.is_none() && !recruit
                 {

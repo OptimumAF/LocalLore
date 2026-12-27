@@ -23,11 +23,13 @@ locallore-steam-workshop-client.exe resolve-installed --account STEAMID64 ITEM_I
 locallore-steam-workshop-client.exe download --account STEAMID64 ITEM_ID --wait-seconds 30
 ```
 
-Every command writes one JSON object with `version`, `appId`, and `status`. The exit value is 0 for success, 2 for an invalid invocation, and 1 for an unavailable or failed operation. The offline `probe` checks download event filtering and installed readiness without initializing Steam.
+Every command writes one JSON object with `version`, `appId`, and `status`. The exit value is 0 for success, 2 for an invalid invocation, and 1 for an unavailable or failed operation. The offline `probe` checks download event filtering and uses a synthetic install lookup to exercise state changes without initializing Steam.
 
 - `list-subscribed` lists up to 100 decimal published item IDs and reports if the result was truncated.
 - `inspect` shows readiness and progress for a known subscription without marking it used.
-- `resolve-installed` also asks Steam to confirm the install and mark the item used. It returns size and update time for a current installation.
+- `resolve-installed` also asks Steam to confirm the install and mark the item used. It checks readiness before and after the lookup. A change to an unsupported or stale state returns `install_not_ready` instead of size and update time.
 - `download` requests normal-priority delivery and waits up to 120 seconds. Only the completion event for the expected app and item ends the wait. A timeout leaves the Steam download active. Inspect readiness before opening local content.
+
+An `installed` flag describes files on disk. `currentInstall` also requires a subscribed, locally enabled, nonlegacy item with no outstanding update, pending download or active transfer. Check `disabledLocally` if an installed item stops being current. A download callback reports the transfer result. The game still validates the actual title before opening it.
 
 The output omits account identifiers and local filesystem paths. Hosted subscription, download, update, and unsubscribe acceptance still requires an entitled Steam trial. LocalLore opens cached stories through its separately validated title import, and campaign saves remain local.

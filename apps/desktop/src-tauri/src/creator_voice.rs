@@ -434,11 +434,12 @@ pub(crate) async fn creator_turn_voice_for_player(
         if let (Some(opening), Some(profile)) = (context.first_turn_opening().filter(|_| direction.is_none()), attempt.profile()) {
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
             let suggestion = choice_question::opening_advice(
+                |line| context.ungrounded_prop(line).is_none()
+                    && !context.addresses_self(line) && context.blocks_proposal(line).is_none(),
                 opening, context.speaker(), &context.speaking_style(), context.player_words(),
                 |request| attempt.generate(request),
             );
-            if let Some(text) = suggestion.filter(|line| context.ungrounded_prop(line).is_none()
-                && !context.addresses_self(line) && context.blocks_proposal(line).is_none())
+            if let Some(text) = suggestion
                 .and_then(|line| read_reply(&json!({"text":line}).to_string(), &context))
             {
                 if !lease.valid(epoch) || !attempt.current()
@@ -2383,9 +2384,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 {
                     if let Some(answer) = scene.opening_evidence.as_deref()
                         .and_then(|opening| choice_question::opening_advice(
+                            |line| scene.unsupported_object(&draft, line).is_none(),
                             opening, &scene.speaker, &scene.own_persona, &draft,
                             |request| attempt.generate(request)))
-                        .filter(|line| scene.unsupported_object(&draft, line).is_none())
                         .and_then(|line| preference(line, None))
                     {
                         return if current() { answer } else { fallback(Fallback::Stale) };

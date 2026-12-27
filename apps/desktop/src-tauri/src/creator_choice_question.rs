@@ -941,6 +941,7 @@ fn uses_instrument(name: &str, line: &str) -> bool {
 /// are discussing. Keep it attached rather than inviting the model to
 /// arrange the object and that feature side by side.
 fn visible_feature(
+    supported: &impl Fn(&str) -> bool,
     context: &str,
     name: &str,
     speaker: &str,
@@ -983,6 +984,8 @@ fn visible_feature(
         if line.len() <= 150 && anchors.take(2).count() == 2
             && reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare"))
             && spoken_question::displayable_speech(&line, persona)
+            // A rejected noun in one attempt must not discard the evidence.
+            && supported(&line)
         {
             return Some(line);
         }
@@ -993,6 +996,7 @@ fn visible_feature(
 /// A plain question may already be saved when its voice is retried.
 /// Derive advice from the same opening without resubmitting the turn.
 pub(super) fn opening_advice(
+    supported: impl Fn(&str) -> bool,
     context: &str,
     speaker: &str,
     persona: &str,
@@ -1013,9 +1017,23 @@ pub(super) fn opening_advice(
     if !purpose {
         return None;
     }
-    let at = question_words.iter().position(|word| word == "use")?;
-    let object = question_words[at + 1..].iter().find(|word|
-        word.len() > 3 && opening_words.contains(word))?;
+    // The instrument can be named indirectly by asking about something
+    // on it. Require a single shared referent before asking about intent.
+    let object = if let Some(at) = question_words.iter().position(|word| word == "use") {
+        question_words[at + 1..].iter().find(|word|
+            word.len() > 3 && opening_words.contains(word))?
+    } else {
+        let mut objects = question_words.windows(3).filter(|w| {
+            matches!(w[0].as_str(), "on" | "inside" | "under" | "along" | "across")
+                && matches!(w[1].as_str(), "this" | "the" | "that" | "these" | "those")
+                && opening_words.contains(&w[2])
+        });
+        let object = &objects.next()?[2];
+        if objects.next().is_some() {
+            return None;
+        }
+        object
+    };
     // Keep the object's own description. The detail can refer to the
     // object indirectly while the reader still needs the named topic.
     let start = opening_words.iter().position(|word| word == object)?;
@@ -1031,7 +1049,7 @@ pub(super) fn opening_advice(
     if intent != "advice" {
         return None;
     }
-    visible_feature(setting, &name, speaker, persona, draft, &mut generate)
+    visible_feature(&supported, setting, &name, speaker, persona, draft, &mut generate)
 }
 
 /// A suggestion about evidence needs the clue as well as the object's
@@ -1524,7 +1542,8 @@ pub(super) fn answer(
         // answer an entirely different problem in the same opening.
         let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
         let suggestion = if let (Some(name), Some(setting)) = (instrument, shared_setting.as_deref()) {
-            visible_feature(setting, name, &scene.speaker, &scene.own_persona, draft, &mut generate)
+            visible_feature(&|line| scene.unsupported_object(draft, line).is_none(),
+                setting, name, &scene.speaker, &scene.own_persona, draft, &mut generate)
         } else if grounded && advice && alternatives.is_none()
             && instrument.is_none() && applied && (has("choose") || has("decide"))
         {

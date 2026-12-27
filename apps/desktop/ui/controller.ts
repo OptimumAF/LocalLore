@@ -169,6 +169,7 @@ export class Controller {
     private unresolved: Operation | null = null;
     private outstanding = new Set<Promise<void>>();
     private exportEpoch = 0;
+    private exportSelectionEpoch = 0;
     constructor(
         readonly gateway: Gateway,
         readonly errors = new ErrorBuffer(),
@@ -598,18 +599,24 @@ export class Controller {
         }
     }
     selectExportFile(selectedFile: string) {
+        const e = this.state.exports;
         if (
-            this.state.exports.preview?.files.some(
-                (f) => f.path === selectedFile,
-            )
+            selectedFile === e.selectedFile ||
+            !e.preview?.files.some((f) => f.path === selectedFile)
         )
-            this.exportPatch({ selectedFile, opened: null });
+            return;
+        this.exportSelectionEpoch++;
+        this.exportPatch({ selectedFile, opened: null, error: null, notice: "" });
     }
     async openExport() {
         const e = this.state.exports;
         if (!e.preview || !e.savedLocation || e.busy) return;
         const seq = this.exportEpoch;
-        this.exportPatch({ busy: true, error: null });
+        const selection = this.exportSelectionEpoch;
+        // A → B → A is a new selection even when the token and name match.
+        const currentRead = () =>
+            seq === this.exportEpoch && selection === this.exportSelectionEpoch;
+        this.exportPatch({ busy: true, error: null, opened: null, notice: "" });
         try {
             const value = (await this.native("inspection_open", {
                 token: e.preview.token,
@@ -629,15 +636,16 @@ export class Controller {
                 value.path !== e.selectedFile
             )
                 throw new Error("Wire");
-            if (seq === this.exportEpoch)
+            if (currentRead())
                 this.exportPatch({
                     opened: value,
                     notice: "Verified saved files opened read-only in this app.",
                 });
         } catch (error) {
-            if (seq === this.exportEpoch)
+            if (currentRead())
                 this.exportPatch({ error: category(error), opened: null });
         } finally {
+            // A changed selection still waits for the single native read to drain.
             if (seq === this.exportEpoch) this.exportPatch({ busy: false });
         }
     }

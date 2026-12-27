@@ -52,6 +52,7 @@ export interface EvaluationState {
     curatedCatalog: CuratedCatalog | null;
     curatedStatus: CuratedStatus | null;
     curatedEvidence: CuratedEvidence | null;
+    curatedEvidenceError: string | null;
     curatedBusy: boolean;
     curatedError: string | null;
     curatedCase: string | null;
@@ -80,6 +81,7 @@ export class EvaluationController {
         curatedCatalog: null,
         curatedStatus: null,
         curatedEvidence: null,
+        curatedEvidenceError: null,
         curatedBusy: false,
         curatedError: null,
         curatedCase: null,
@@ -125,6 +127,7 @@ export class EvaluationController {
             curatedReference: null,
             curatedStatus: null,
             curatedEvidence: null,
+            curatedEvidenceError: null,
             curatedBusy: false,
             curatedError: null,
             curatedCase: null,
@@ -410,6 +413,7 @@ export class EvaluationController {
             curatedBusy: true,
             curatedError: null,
             curatedEvidence: null,
+            curatedEvidenceError: null,
             curatedCase: null,
             curatedTurn: null,
             curatedStatus: null,
@@ -569,13 +573,14 @@ export class EvaluationController {
                 curatedCase: id,
                 curatedTurn: null,
                 curatedEvidence: null,
+                curatedEvidenceError: null,
             });
         }
     }
     curatedSelectTurn(id: string) {
         if (id === "" || this.curatedSelected()?.turns.some((t) => t.id === id)) {
             this.evidenceEpoch++;
-            this.patch({ curatedTurn: id || null, curatedEvidence: null });
+            this.patch({ curatedTurn: id || null, curatedEvidence: null, curatedEvidenceError: null });
         }
     }
     curatedSelected() {
@@ -608,7 +613,7 @@ export class EvaluationController {
                 : view;
         const epoch = this.epoch,
             sequence = ++this.evidenceEpoch;
-        this.patch({ curatedEvidence: null, curatedError: null });
+        this.patch({ curatedEvidence: null, curatedEvidenceError: null });
         if (epoch !== this.epoch || sequence !== this.evidenceEpoch) return;
         try {
             const evidence = decodeCuratedEvidence(
@@ -631,7 +636,7 @@ export class EvaluationController {
                 this.patch({ curatedEvidence: evidence });
         } catch (error) {
             if (epoch === this.epoch && sequence === this.evidenceEpoch)
-                this.curatedFailure(error);
+                this.patch({ curatedEvidenceError: this.errorCode(error) });
         }
     }
 }

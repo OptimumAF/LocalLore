@@ -515,6 +515,64 @@ assert.equal(cu.get().curatedReference.run, id);
 assert.equal(cu.get().curatedCase, "spent-potion");
 assert.equal(cu.get().curatedEvidence, null);
 assert.equal(cu.get().curatedTurn, null);
+// A retained checkpoint can remain readable after a later operation failed.
+// Its failure belongs to the run, whereas a bad evidence page belongs to one turn.
+const failedRun = structuredClone(curatedStatus);
+failedRun.phase = "error";
+failedRun.error = "EvaluationIo";
+failedRun.completed = false;
+failedRun.snapshot.completed = false;
+failedRun.snapshot.report.completed = false;
+const feedback = new EvaluationController(async (name, args) => {
+    if (name === "evaluation_catalog") return catalog;
+    if (args.action === "catalog") return curatedCatalog;
+    if (args.action === "open") return failedRun;
+    if (args.action === "evidence") return badEvidence ?? evidence;
+    throw Error("unexpected synthetic action");
+});
+const feedbackHtml = () => renderToStaticMarkup(
+    createElement(EvaluationPanel, {
+        controller: feedback,
+        context: "curated|lab|omniscient",
+        allowed: true,
+    }),
+);
+feedback.contextChanged("curated|lab|omniscient", true);
+await feedback.show();
+await feedback.curatedShow();
+await feedback.curatedOpen(id);
+assert(feedbackHtml().includes("EvaluationIo"));
+feedback.curatedSelectTurn("gift-0");
+await feedback.curatedInspect();
+assert(feedback.get().curatedEvidence);
+const afterRead = feedbackHtml();
+badEvidence = structuredClone(evidence);
+badEvidence.evidence.revision = 2;
+await feedback.curatedInspect();
+const afterFailure = feedbackHtml();
+assert(afterFailure.includes("EvaluationInvalidReply"));
+assert(afterFailure.includes("spent-potion / gift-0"));
+assert.equal(feedback.get().curatedEvidence, null);
+feedback.curatedSelectTurn("");
+assert(!feedbackHtml().includes("EvaluationInvalidReply"), "unselected turn still displayed its old failure");
+assert(afterRead.includes("EvaluationIo"), "inspecting a retained turn hid the run failure");
+assert(afterFailure.includes("EvaluationIo"));
+assert(feedbackHtml().includes("EvaluationIo"));
+feedback.curatedSelectTurn("gift-0");
+await feedback.curatedInspect();
+feedback.curatedSelectCase("spent-potion");
+assert.equal(feedback.get().curatedEvidenceError, null);
+badEvidence = null;
+feedback.curatedSelectTurn("gift-0");
+await feedback.curatedInspect();
+assert(feedback.get().curatedEvidence);
+assert(!feedbackHtml().includes("EvaluationInvalidReply"));
+assert(feedbackHtml().includes("EvaluationIo"));
+feedback.contextChanged("curated|play|player", false);
+assert.equal(feedback.get().curatedEvidence, null);
+assert.equal(feedback.get().curatedEvidenceError, null);
+assert.equal(feedback.get().curatedStatus, null);
+
 await cu.curatedOpen(id);
 cu.curatedSelectTurn("gift-0");
 for (const mutate of [
@@ -529,7 +587,7 @@ for (const mutate of [
     mutate(badEvidence);
     await cu.curatedInspect();
     assert.equal(cu.get().curatedEvidence, null);
-    assert.equal(cu.get().curatedError, "EvaluationInvalidReply");
+    assert.equal(cu.get().curatedEvidenceError, "EvaluationInvalidReply");
 }
 badEvidence = null;
 let releaseEvidence;
@@ -545,6 +603,7 @@ assert.equal(retiredSnapshots[0].shown, false);
 assert.equal(retiredSnapshots[0].curatedStatus, null);
 assert.equal(retiredSnapshots[0].curatedReference, null);
 assert.equal(retiredSnapshots[0].curatedEvidence, null);
+assert.equal(retiredSnapshots[0].curatedEvidenceError, null);
 releaseEvidence(evidence);
 await oldEvidence;
 assert.equal(cu.get().curatedEvidence, null);

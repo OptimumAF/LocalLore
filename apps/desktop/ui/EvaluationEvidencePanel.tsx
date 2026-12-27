@@ -441,7 +441,10 @@ export function EvaluationEvidencePanel({
                     </details>
                 </>
             )}
-            {s.curatedError && (
+            {status?.error && (
+                <p role="alert">Run {status.run_id} stopped with {status.error}.</p>
+            )}
+            {s.curatedError && s.curatedError !== status?.error && (
                 <p role="alert">
                     {s.curatedError}. No script substitution or report deletion.
                     {s.curatedError === "UnknownEvaluationRun" && !s.pendingClient &&
@@ -569,6 +572,12 @@ export function EvaluationEvidencePanel({
                                             ? nativeFailure(report.provenance, report.cases.indexOf(selected), turn)
                                             : undefined,
                                     )}
+                                </p>
+                            )}
+                            {turn && s.curatedEvidenceError && (
+                                <p role="alert">
+                                    Could not inspect {selected.id} / {turn.id} ({s.curatedEvidenceError}).
+                                    The saved report is still open. Retry the inspection below.
                                 </p>
                             )}
                             {turn && !canInspect && (

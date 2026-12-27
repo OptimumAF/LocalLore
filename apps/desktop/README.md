@@ -360,6 +360,9 @@ saved checkpoints. One turn can fail multiple checks across several stages.
 Choose a stage’s first failure to focus the expected and actual values and
 select the associated turn when it exists. For a check with no saved turn,
 the previous inspection clears and the comparison remains visible.
+If an inspection fails, its message identifies the story and turn. Switching
+turns or stories clears that message. A run failure stays with the open run
+while you review its saved checkpoints.
 
 A complete checkpoint set can contain a story that stopped early. Select
 the story to see its recorded turn count. **Not run** lists only the turns

@@ -3368,9 +3368,6 @@ impl Engine {
         {
             return false;
         }
-        if self.has_timing_question(role, speaker, audience) {
-            return true;
-        }
         if self.state().actors.get(speaker).is_none_or(|actor| actor.name != role.helper) {
             return false;
         }
@@ -3386,6 +3383,11 @@ impl Engine {
                 && e.witnesses().contains(speaker) && e.witnesses().contains(&self.seed.player))
             {
                 return false;
+            }
+            // The player may have completed their part before the detour.
+            // Only an explicit cue can now answer the timing question.
+            if self.timing_question_in(receipt, role, speaker, audience) {
+                return true;
             }
             if events.iter().any(|event| event.sequence() == role.source
                 && matches!(event.outcome(), Effect::CreatorDialogue(turn)
@@ -3503,7 +3505,13 @@ impl Engine {
     fn has_timing_question(
         &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
     ) -> bool {
-        let Some(last) = self.receipts().last() else { return false; };
+        self.receipts().last().is_some_and(|last|
+            self.timing_question_in(last, role, speaker, audience))
+    }
+
+    fn timing_question_in(
+        &self, last: &Receipt, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
+    ) -> bool {
         let Some(question) = last.events().last() else { return false; };
         let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
         question.sequence() > role.source && audience.is_subset(question.witnesses())

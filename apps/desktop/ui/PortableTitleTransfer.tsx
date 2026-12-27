@@ -14,8 +14,10 @@ import {
     previewCreatorDraft,
     publishCreatorTitle,
     recoverCreatorTitlesForCreation,
+    rememberWorkshopSource,
     requiresTitleImportCopyConfirmation,
     syncCreatorAssignment,
+    workshopItemsFor,
     type CreatorDraft,
     type CreatorTitle,
 } from "./creator-library";
@@ -26,7 +28,11 @@ import { emptyCreatorRules, normalizeCreatorRules } from "./creator-rules";
 
 type Definition = Omit<CreatorDraft, "id">;
 type SelectedTitle = { definition: Definition; key: string };
-type TitleImportReview = SelectedTitle & { separateCopy: boolean };
+type TitleImportReview = SelectedTitle & {
+    separateCopy: boolean;
+    workshopItem?: string;
+    installed?: CreatorTitle;
+};
 type CachedItem = { id: string; title?: string; edition?: string; editionNumber?: number | null; error?: string };
 type CachePage = { items: CachedItem[]; more: boolean };
 
@@ -311,6 +317,29 @@ function installedEditions(selection: SelectedTitle) {
     return relatedTitles(selection).map(title => title.publication!.edition);
 }
 
+function workshopNotice({ workshopItem, definition, installed }: TitleImportReview) {
+    if (!workshopItem) return;
+    const titleId = definition.publication?.titleId;
+    const otherItems = new Set<string>();
+    let changedIdentity = false;
+    for (const title of creatorLibrary.get().titles) {
+        if (title.rehearsalFor) continue;
+        for (const item of workshopItemsFor(title.id)) {
+            if (item === workshopItem) {
+                if (title.publication?.titleId !== titleId) changedIdentity = true;
+            } else if (titleId && title.publication?.titleId === titleId) {
+                otherItems.add(item);
+            }
+        }
+    }
+    return [
+        `Workshop item ${workshopItem}.`,
+        changedIdentity && "This item previously supplied a different title ID in My Titles.",
+        otherItems.size && `Other Workshop items use this title ID: ${[...otherItems].join(", ")}. Check the source and credits.`,
+        installed && "This exact title is already installed. You can remember this item for reporting on this device without adding a second copy.",
+    ].filter(Boolean).join(" ");
+}
+
 // Compare title definitions only, independently of the campaign history.
 function sameTitleFields(left: unknown, right: unknown) {
     const canonical = (value: unknown) => JSON.stringify(value, (_, field) =>
@@ -540,15 +569,20 @@ export function PortableTitleImport({
             await recoverCreatorTitlesForCreation(picked.key);
             setFailure(undefined);
             const existing = await existingTitle(picked);
-            if (existing) {
+            if (existing && (!workshop || workshopItemsFor(existing.id).includes(workshop.id))) {
                 const label = titleWithCopy(existing, creatorLibrary.get().titles);
-                setNotice(label + " is already in My Titles.");
+                setNotice((workshop ? `Workshop item ${workshop.id} · ` : "") + label + " is already in My Titles.");
                 nextFocus.current = "open";
                 setReady({ title: existing, label });
                 return;
             }
             nextFocus.current = "review";
-            setSelection({ ...picked, separateCopy: requiresTitleImportCopyConfirmation({ ...picked.definition, id: picked.key }) });
+            setSelection({
+                ...picked,
+                workshopItem: workshop?.id,
+                installed: existing,
+                separateCopy: !existing && requiresTitleImportCopyConfirmation({ ...picked.definition, id: picked.key }),
+            });
         } catch (error) {
             const message = presentFailure(error, "import");
             if (workshop) {
@@ -585,6 +619,7 @@ export function PortableTitleImport({
         try {
             await recoverCreatorTitlesForCreation(key);
             let title = await existingTitle(selection);
+            if (selection.installed && title?.id !== selection.installed.id) throw Error("Conflict");
             const separateCopy = !title && requiresTitleImportCopyConfirmation({ ...definition, id: key });
             if (separateCopy && !selection.separateCopy) {
                 // If the edition appeared after the preview, ask again before installing.
@@ -592,19 +627,28 @@ export function PortableTitleImport({
                 nextFocus.current = "review";
                 return;
             }
+            if (title && selection.workshopItem) {
+                await rememberWorkshopSource(title, selection.workshopItem);
+            }
             if (!title) {
                 const draft = normalizedDraft({ ...definition, id: key });
                 const review = await previewCreatorDraft(draft);
-                title = await publishCreatorTitle(draft, review, { source: "import", separateCopyConfirmed: selection.separateCopy });
+                title = await publishCreatorTitle(draft, review, {
+                    source: "import",
+                    separateCopyConfirmed: selection.separateCopy,
+                    workshopItem: selection.workshopItem,
+                });
             }
             const label = titleWithCopy(title, creatorLibrary.get().titles);
             setSelection(undefined);
-            setNotice(separateCopy
+            setNotice(selection.installed
+                ? `Remembered Workshop item ${selection.workshopItem} for ${label}.`
+                : separateCopy
                 ? `Added ${label} as a separate copy. Existing campaigns keep their own copy.`
                 : `${label} is ready to play in My Titles.`);
             nextFocus.current = "open";
             setReady({ title, label });
-            onImported?.(title);
+            if (!selection.installed) onImported?.(title);
         } catch (error) {
             if (error instanceof Error && error.message === "EditionCopyConfirmationRequired") {
                 setSelection({ ...selection, separateCopy: true });
@@ -617,7 +661,8 @@ export function PortableTitleImport({
         }
     }
 
-    const latestEdition = selection ? Math.max(0, ...installedEditions(selection)) : 0;
+    const latestEdition = selection && !selection.installed ? Math.max(0, ...installedEditions(selection)) : 0;
+    const sourceNotice = selection && workshopNotice(selection);
     const editionNotice = selection?.separateCopy
         ? hasInstalledEdition(selection)
             ? "An installed title uses the same title ID and edition. Add this file as a separate copy to keep both. Existing campaigns stay with their original copy. Open the added copy in My Titles to start its own campaign."
@@ -632,22 +677,29 @@ export function PortableTitleImport({
                 <>
                     <ImportPreview
                         definition={selection.definition}
-                        titleLabel={titleWithCopy({ ...selection.definition, id: selection.key }, creatorLibrary.get().titles)}
+                        titleLabel={titleWithCopy(selection.installed ?? { ...selection.definition, id: selection.key }, creatorLibrary.get().titles)}
                         heading={reviewHeading}
-                        editionNotice={editionNotice ? editionNoticeId : undefined}
+                        editionNotice={sourceNotice || editionNotice ? editionNoticeId : undefined}
                     />
+                    {(sourceNotice || editionNotice) && (
+                        <div id={editionNoticeId}>
+                            {sourceNotice && <p>{sourceNotice}</p>}
+                            {editionNotice && <p>{editionNotice}</p>}
+                        </div>
+                    )}
                     <EditionComparison key={selection.key} selection={selection} latest={latestEdition} />
-                    {editionNotice && <p id={editionNoticeId}>{editionNotice}</p>}
                     <div className="portable-title-actions">
                         <button
                             type="button"
                             className="shell-secondary"
                             ref={confirmImport}
-                            aria-describedby={editionNotice ? editionNoticeId : undefined}
+                            aria-describedby={sourceNotice || editionNotice ? editionNoticeId : undefined}
                             onClick={() => void importSelected()}
                             disabled={pending}
                         >
-                            {pending ? "Importing title" : selection.separateCopy ? "Add as separate copy" : "Add to My Titles"}
+                            {selection.installed
+                                ? pending ? "Saving source" : "Remember Workshop item"
+                                : pending ? "Importing title" : selection.separateCopy ? "Add as separate copy" : "Add to My Titles"}
                         </button>
                         <button
                             type="button"

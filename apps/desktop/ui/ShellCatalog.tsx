@@ -3,7 +3,7 @@ import { TitleReport } from "./TitleReport";
 import { editionLabel, ListingMetadata, sharesListingName, storyFocus, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { creatorCast } from "./creator-play";
 import { creatorOpenings, creatorSessionOpening } from "./authored-sessions";
-import type { CreatorDraft, CreatorTitle } from "./creator-library";
+import { workshopItemsFor, type CreatorDraft, type CreatorTitle } from "./creator-library";
 import { isAdventureStory } from "./model";
 import { CastDirectory, sceneCast } from "./CastDirectory";
 import { titleCover } from "./title-art";
@@ -1606,6 +1606,7 @@ export function AuthoredDetails({
     const alternatives = creatorOpenings(title);
     const stats = title.creator_rules?.stats ?? [];
     const official = officialListing(title);
+    const workshopItems = workshopItemsFor(title.id);
     const byline = [
         titleSource(title),
         title.publication && `Edition ${title.publication.edition}`,
@@ -1697,13 +1698,19 @@ export function AuthoredDetails({
                         </div>
                     </dl>
                     {transfer}
-                    <TitleReport
-                        key={title.id}
-                        title={title.title}
-                        packageTitleId={title.publication?.titleId}
-                        publicEdition={title.publication?.edition}
-                        localReference={title.id}
-                    />
+                    {workshopItems.length > 0 && (
+                        <p>Workshop items recorded for this copy on this device: {workshopItems.join(", ")}.</p>
+                    )}
+                    {(workshopItems.length ? workshopItems : [undefined]).map(item => (
+                        <TitleReport
+                            key={`${title.id}:${item ?? "local"}`}
+                            title={title.title}
+                            packageTitleId={title.publication?.titleId}
+                            publicEdition={title.publication?.edition}
+                            localReference={title.id}
+                            item={item}
+                        />
+                    ))}
                 </div>
             </section>
             <OtherSessions

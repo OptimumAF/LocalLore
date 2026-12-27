@@ -2961,9 +2961,22 @@ pub(super) fn pending_answer(
         let spoken = Engine::reciprocal_task(task);
         let task_for_voice = spoken.as_deref().unwrap_or(task);
         let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task_for_voice), json!(draft));
-        let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task_for_voice} now. Reply with the question only.");
-        for prompt in [prompt, repair] {
-            let Some(line) = utter(prompt, &mut generate) else { continue };
+        // A grammatical substitution request can return just the modal verb.
+        // Ground a second attempt in the actual duty. The engine checks the
+        // task and perspective again before accepting a later short assent.
+        let repair = format!("Write one question. Use all these words in order: {task_for_voice}. End with now?");
+        for pass in 0..2 {
+            let line = if pass == 0 {
+                utter(prompt.clone(), &mut generate)
+            } else {
+                let schema = json!({"type":"object","properties":{"reply":{"type":"string",
+                    "pattern":"^(Should|Shall|Can|May) I [^?!.]{4,100}[?]$"}},
+                    "required":["reply"],"additionalProperties":false});
+                let raw = generate(Generation { role: Role::Narrator, prompt: repair.clone(),
+                    schema: Some(schema), max_tokens: 94 }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            };
+            let Some(line) = line else { continue };
             if Engine::checks_task_timing(task, &line) && !scene.assigns_self_as_other(&line)
             {
                 let label = "Check when to start";

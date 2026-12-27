@@ -7270,10 +7270,10 @@ pub(super) fn accept(
             turn.reply = Some(line.to_owned());
             return Ok(turn);
         }
-        let role = Some(role)
-            .filter(|role| Engine::pauses_agreed_task(role, original)
-                || engine.defers_restart(role, speaker, audience, original))
-            .ok_or(Error::Rule)?;
+        if !Engine::pauses_agreed_task(&role, original)
+            && !engine.defers_restart(&role, speaker, audience, original) {
+            return Err(Error::Rule);
+        }
         if engine.duty_event_gate(role.source, speaker).is_some() {
             return Err(Error::Rule);
         }

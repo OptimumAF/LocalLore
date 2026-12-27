@@ -3269,6 +3269,37 @@ impl Engine {
         {
             return false;
         }
+        self.has_timing_question(role, speaker, audience)
+    }
+
+    pub(crate) fn defers_restart(
+        &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> bool {
+        if audience.len() != 1 || !audience.contains(speaker)
+            || draft.contains(['?', '"', '“', '”', ';'])
+        {
+            return false;
+        }
+        // No answers the timing question only. A reason can follow it.
+        // Leave a later instruction or a measured wait to the full reader.
+        let raw = normalized(draft);
+        let raw = raw.trim();
+        let first = raw.split(['.', '!', '\n']).next().unwrap_or("").trim();
+        let Some(tail) = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' '])) else { return false; };
+        let tail = tail.trim_start_matches([',', ' ']);
+        if !matches!(tail, "" | "thanks" | "not yet" | "let's wait" | "let us wait" | "please wait")
+            || raw.split(['.', '!', '
+']).skip(1).flat_map(str::split_whitespace).any(|w|
+                matches!(w, "instead" | "now" | "wait" | "until" | "after" | "cancel"))
+        {
+            return false;
+        }
+        self.has_timing_question(role, speaker, audience)
+    }
+
+    fn has_timing_question(
+        &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
+    ) -> bool {
         let Some(last) = self.receipts().last() else { return false; };
         let Some(question) = last.events().last() else { return false; };
         let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
@@ -7062,7 +7093,8 @@ pub(super) fn accept(
             return Err(Error::Rule);
         }
         let role = engine.deferrable_duty(speaker, audience)
-            .filter(|role| Some(role.source) == r.source && Engine::pauses_agreed_task(role, original))
+            .filter(|role| Some(role.source) == r.source && (Engine::pauses_agreed_task(role, original)
+                || engine.defers_restart(role, speaker, audience, original)))
             .ok_or(Error::Rule)?;
         if engine.duty_event_gate(role.source, speaker).is_some() {
             return Err(Error::Rule);

@@ -2850,7 +2850,7 @@ pub(super) fn pending_answer(
         }
         return None;
     }
-    if Engine::pauses_agreed_task(role, draft) {
+    if scene.deferred_restart || Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
         let label = "Pause the agreed work";

@@ -3376,6 +3376,10 @@ impl Engine {
     pub fn dismisses_pair(role: &WorkDivisionView, draft: &str) -> bool {
         let text = normalized(draft);
         let text = text.trim().trim_end_matches(['.', '!']);
+        let text = text.split_once(',').and_then(|(lead, rest)| {
+            Self::simple_acknowledgment(lead, &role.helper)
+                .then(|| rest.trim().strip_prefix("but ").unwrap_or(rest.trim()))
+        }).unwrap_or(text);
         let order = match text.split_once(',') {
             Some((order, tag)) if matches!(tag.trim().split_whitespace().collect::<Vec<_>>().as_slice(),
                 ["is", "that", "clear?" | "understood?"]) => order.trim(),
@@ -3389,6 +3393,7 @@ impl Engine {
         let terms = terms.strip_prefix(&["please"]).unwrap_or(&terms);
         let target = match terms {
             ["cancel", target @ ..] | ["call", target @ .., "off"] => target,
+            ["forget", target @ ..] if target.len() == 2 => target,
             _ => return false,
         };
         matches!(target, ["it" | "that"] | ["the" | "our", "plan" | "agreement"])
@@ -3397,7 +3402,7 @@ impl Engine {
     // Only cross a complete social acknowledgment. A thank-you can
     // introduce a refusal or an entirely new instruction, so a positive
     // prefix or a generated answer alone cannot keep a cue live.
-    pub(crate) fn simple_acknowledgment(draft: &str, speaker: &str) -> bool {
+    pub fn simple_acknowledgment(draft: &str, speaker: &str) -> bool {
         let lower = normalized(draft);
         let name = normalized(speaker);
         let first = name.split_whitespace().next().unwrap_or("");

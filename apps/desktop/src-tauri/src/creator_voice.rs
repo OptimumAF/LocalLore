@@ -2060,9 +2060,27 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 let (_, question) = draft.trim_end().rsplit_once(['.', '!', ';', '\n'])?;
                 opening_question::orientation(&scene, question.trim())
             });
+            let acknowledgment = || {
+                if !speech_only || !locallore::engine::Engine::simple_acknowledgment(&draft, &scene.speaker) {
+                    return None;
+                }
+                let prompt = format!(
+                    "You are {}. {} They thanked you. Accept their thanks warmly in a few words. \
+                     Speak as yourself. No question, new plans, or promises.",
+                    scene.speaker, scene.own_persona
+                );
+                let line = division::utter_with_minimum(prompt, 2, &mut |r| attempt.generate(r))?;
+                if line.contains('?') || line.eq_ignore_ascii_case(&draft)
+                    || line.split_whitespace().count() > 18 || scene.assigns_self_as_other(&line)
+                {
+                    return None;
+                }
+                let wire = json!({"act":"respond","original":draft,"line":line});
+                Some((format!("Open scene: {wire}"), "Acknowledge thanks"))
+            };
             let discussion = orientation.and_then(|answer|
                 opening_question::line_for(answer, &scene, &draft, |r| attempt.generate(r))
-            ).or_else(|| speech_only.then(||
+            ).or_else(acknowledgment).or_else(|| speech_only.then(||
                 opening_question::unresolved_intent(&scene, &draft, |r| attempt.generate(r))
                     .or_else(|| opening_question::nearby_actor(&scene, &draft, |r| attempt.generate(r)))
                     .or_else(|| opening_question::interval_question(&scene, &draft, |r| attempt.generate(r)))

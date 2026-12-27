@@ -90,6 +90,23 @@ function presentFailure(failure: unknown, action: "import" | "export") {
           : "The title couldn't be exported. Try again.";
 }
 
+// A replacement can fail validation before the host compares edition keys.
+// Keep transient picker and library failures retryable on the same preview.
+function invalidatesWorkshopPreview(code: string) {
+    return (
+        code === "WorkshopEditionChanged" ||
+        code === "WorkshopDownloadUnavailable" ||
+        code === "InvalidTitleFile" ||
+        code === "TitleFileTooLarge" ||
+        code === "UnsupportedTitleVersion" ||
+        code === "InvalidTitleDefinition" ||
+        code === "InvalidTitlePortrait" ||
+        code === "InvalidTitleSceneImage" ||
+        code === "InvalidTitleRules" ||
+        code.startsWith("TitleField: ")
+    );
+}
+
 function reportImportFailure(failure: unknown) {
     const code = failure instanceof Error ? failure.message : failure;
     // Field diagnostics can quote an unknown key supplied by the file.
@@ -526,8 +543,8 @@ export function PortableTitleImport({
             const message = presentFailure(error, "import");
             if (workshop) {
                 const code = error instanceof Error ? error.message : error;
-                if (code === "WorkshopEditionChanged" || code === "WorkshopDownloadUnavailable") {
-                    // The host rejected this exact preview. Keep other downloads
+                if (typeof code === "string" && invalidatesWorkshopPreview(code)) {
+                    // The selected download is no longer valid. Keep other downloads
                     // and the item's reporting route, but require a fresh scan.
                     setDownloads(page => page && ({
                         ...page,

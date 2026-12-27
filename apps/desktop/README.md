@@ -175,6 +175,13 @@ unresolved across selection changes: read status in the original selection or
 explicitly acknowledge the uncertainty. Acknowledgement neither cancels nor
 undoes saved work; native storage still enforces Busy.
 
+In a saved Domain 1 story, choose the **Player** lens in **Story Lab**.
+Under **Verified memory packets**, read a packet's entries and open
+**Actor recap for this page**. Each actor ID groups the actions, statements
+and beliefs the player could see on this page. **View** opens the original
+event, including its original timeline when it predates a fork. Changing
+pages replaces the recap. Refresh to check the selected history again.
+
 In V2 Play, expand **Memory coverage on this turn** under the accepted
 player receipt when a context record is present. It uses the receipt alone,
 even if debugger metadata was off. The compiler can accept a player memory

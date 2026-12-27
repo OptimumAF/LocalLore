@@ -1,0 +1,319 @@
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { ownedChromiumOptions } from "./owned-chromium.mjs";
+
+// Production panel, controller and strict decoders, synthetic observer-scoped IPC.
+const bundle = await build({
+    stdin: {
+        resolveDir: fileURLToPath(new URL(".", import.meta.url)),
+        loader: "tsx",
+        contents: `
+            import { createRoot } from "react-dom/client";
+            import { MemoryInspectionController } from "./ui/memory-inspection-controller";
+            import { MemoryInspectionPanel } from "./ui/MemoryInspectionPanel";
+            let pending;
+            const c = new MemoryInspectionController((...args) => {
+                pending = window.invokeFixture(...args);
+                return pending;
+            });
+            const root = createRoot(document.getElementById("root"));
+            window.change = context => {
+                c.contextChanged(context);
+                root.render(<MemoryInspectionPanel inspection={c} context={context} />);
+            };
+            window.settled = () => pending;
+        `,
+    },
+    bundle: true,
+    jsx: "automatic",
+    write: false,
+});
+
+const scope = { story: "test-story", branch: "corrected" };
+const context = {
+    session: "session-a",
+    scope,
+    expected_head: 4,
+    player: "alex",
+    observer: "alex",
+    view: "lab",
+    epoch: 1,
+    persistent: true,
+    domainVersion: 1,
+    lab: true,
+};
+const parent = { story: scope.story, branch: "original" };
+const packet = {
+    kind: "packet",
+    index: 0,
+    version: 2,
+    method: "deterministic-event-extractive-v2",
+    from_exclusive: 0,
+    through_revision: 3,
+    receipt_count: 3,
+    closure: { kind: "open_tail" },
+    entry_count: 3,
+    source_event_count: 3,
+};
+const source = { scope: parent, sequence: 1 };
+const binding = "3".repeat(64);
+const snapshot = {
+    version: 1,
+    session: context.session,
+    scope,
+    head: 4,
+    observer: "alex",
+    privacy: "player_visible",
+    binding,
+};
+const header = {
+    ...snapshot,
+    kind: "memory_inspection",
+    coverage: {
+        status: "verified",
+        verified_head: 4,
+        covered_through: 3,
+        raw_delta_after: 3,
+        fallback: null,
+    },
+};
+const observed = (scope, sequence, origin, outcome) => ({
+    kind: "entry",
+    packet_index: 0,
+    index: sequence - 1,
+    value: {
+        class: "observation",
+        origin,
+        source: { scope, sequence },
+        event: {
+            version: 1,
+            scope,
+            sequence,
+            turn: "t" + sequence,
+            rules: "fantasy_v1",
+            seed: "synthetic",
+            story_time: 5,
+            participants: ["alex", "mira"],
+            witnesses: ["alex"],
+            outcome,
+        },
+    },
+});
+const rows = [
+    observed(parent, 1, "statement", {
+        effect: "said",
+        speaker: "mira",
+        text: "<img> the quay is open",
+        audience: ["alex"],
+        source: 1,
+    }),
+    observed(scope, 2, "belief", {
+        effect: "believed",
+        believer: "alex",
+        proposition: "Nobody saw the boat.",
+        source_claim: null,
+        source: { kind: "event", value: 1 },
+        confidence: "uncertain",
+    }),
+    observed(scope, 3, "canonical_observation", {
+        effect: "given",
+        from: "mira",
+        to: "alex",
+        item: "coin",
+        quantity: 2,
+    }),
+];
+const browser = await chromium.launch(await ownedChromiumOptions(chromium));
+try {
+    for (const width of [1280, 390]) {
+        const page = await browser.newPage({
+            viewport: { width, height: 860 },
+        });
+        page.setDefaultTimeout(5000);
+        await page.route("**/*", (route) =>
+            route.fulfill({
+                contentType: "text/html",
+                body: '<div id="root"></div>',
+            }),
+        );
+        await page.goto("https://locallore.invalid/");
+        await page.addScriptTag({ content: bundle.outputFiles[0].text });
+        const calls = [];
+        let delay = false;
+        let wrongObserver = false;
+        let corrected = false;
+        let release;
+        await page.exposeFunction("invokeFixture", async (command, args) => {
+            assert.equal(command, "memory_inspection");
+            const query = JSON.parse(args.request);
+            calls.push(query);
+            const now = {
+                ...header,
+                binding: corrected ? "d".repeat(64) : binding,
+            };
+            const visible = structuredClone(rows);
+            if (corrected)
+                visible[0].value.event.outcome.text =
+                    "A corrected recorded line.";
+            if (wrongObserver) visible[0].value.event.witnesses = ["mira"];
+            if (args.action === "packets")
+                return {
+                    ...now,
+                    view: "packets",
+                    packet_index: null,
+                    total: 1,
+                    rows: [packet],
+                    next_cursor: null,
+                };
+            if (args.action === "entries")
+                return {
+                    ...now,
+                    view: "entries",
+                    packet_index: 0,
+                    total: 3,
+                    rows: query.cursor ? visible.slice(2) : visible.slice(0, 2),
+                    next_cursor: query.cursor
+                        ? null
+                        : "mp1:2:" + "b".repeat(64),
+                };
+            assert.equal(args.action, "source");
+            const result = {
+                kind: "memory_source",
+                ...snapshot,
+                packet_index: 0,
+                source,
+                matched: true,
+                page: {
+                    version: 2,
+                    scope,
+                    head: 4,
+                    revision: 3,
+                    story_time: 5,
+                    observer: { kind: "player" },
+                    view: "history",
+                    privacy: "player_visible",
+                    status: "supported",
+                    total: 1,
+                    next_cursor: null,
+                    unsupported: [],
+                    rows: [
+                        {
+                            kind: "event",
+                            key: "event-original-1",
+                            event: {
+                                sequence: 1,
+                                scope: parent,
+                                turn: "t1",
+                                story_time: 5,
+                                participants: ["alex", "mira"],
+                                witnesses: ["alex"],
+                                consequence: rows[0].value.event.outcome,
+                            },
+                            origin: "recorded_observation",
+                        },
+                    ],
+                },
+            };
+            return delay
+                ? new Promise((resolve) => {
+                      release = () => resolve(result);
+                  })
+                : result;
+        });
+        await page.evaluate((ctx) => window.change(ctx), context);
+        const click = (name) =>
+            page.getByRole("button", { name }).first().click();
+        const read = async () => {
+            await click("Read packets / refresh");
+            await click("Read packet 1 entries");
+            await page
+                .locator('[aria-label="Extractive packet entries"]')
+                .waitFor();
+        };
+        await read();
+        const recap = page.locator("details.actor-recap");
+        assert.equal(await recap.count(), 1, "rendered the player-only recap");
+        await recap.locator("summary").click();
+        assert.equal(calls.length, 2, "grouping does not initiate IPC");
+        const first = await recap.innerText();
+        assert.match(first, /Player-visible/);
+        assert.match(first, /2 of 3/);
+        assert.match(first, /revision 3 of 4/);
+        const actor = (id) =>
+            recap.getByRole("region", { name: "Recorded activity for " + id });
+        const alex = await actor("alex").innerText(),
+            mira = await actor("mira").innerText();
+        assert.doesNotMatch(alex, /quay is open/);
+        assert.doesNotMatch(mira, /Nobody saw/);
+        assert.match(mira, /Statement/);
+        assert.match(alex, /Belief/);
+        assert.match(first, /original.*event 1/);
+        assert.match(first, /Statement.*<img> the quay is open/);
+        assert.match(first, /Belief.*uncertain.*Nobody saw the boat/);
+        assert.equal(await recap.locator("img").count(), 0);
+        assert(
+            await recap.evaluate(
+                (node) => node.scrollWidth <= node.clientWidth + 1,
+            ),
+        );
+        await click("Next entry page");
+        await recap.getByText(/Gave 2/).waitFor();
+        const next = await recap.innerText();
+        assert.doesNotMatch(next, /quay is open|Nobody saw/);
+        assert.match(next, /Received 2/);
+        assert.match(await actor("alex").innerText(), /Received 2/);
+        assert.match(await actor("mira").innerText(), /Gave 2/);
+        assert.match(next, /1 of 3/);
+        await read();
+        await recap.locator("summary").click();
+        await recap.getByRole("button", { name: /original.*event 1/ }).click();
+        assert.deepEqual(calls.at(-1).source, source);
+        assert.equal(calls.at(-1).binding, binding);
+        assert.deepEqual(calls.at(-1).observer, { kind: "player" });
+        await page
+            .locator('[aria-label="Actual shared history source"]')
+            .waitFor();
+        assert.equal(
+            calls.length,
+            6,
+            "only explicit page reads and one citation were dispatched",
+        );
+        corrected = true;
+        await read();
+        await recap.locator("summary").click();
+        const revised = await recap.innerText();
+        assert.doesNotMatch(revised, /the quay is open/);
+        assert.match(revised, /corrected recorded line/);
+        wrongObserver = true;
+        await click("Read packets / refresh");
+        await click("Read packet 1 entries");
+        await page.getByRole("alert").waitFor();
+        assert.equal(await recap.count(), 0);
+        wrongObserver = false;
+        corrected = false;
+        await read();
+        await recap.locator("summary").click();
+        delay = true;
+        await recap.getByRole("button", { name: /original.*event 1/ }).click();
+        await page.evaluate(
+            (ctx) => window.change({ ...ctx, observer: "mira", lab: false }),
+            context,
+        );
+        await recap.waitFor({ state: "detached" });
+        release();
+        await page.evaluate(async () => {
+            await window.settled();
+            await new Promise((done) => requestAnimationFrame(done));
+        });
+        assert.doesNotMatch(
+            await page.locator("body").innerText(),
+            /the quay is open|Nobody saw the boat/,
+        );
+        await page.close();
+        console.log("PASS: focused actor recap at", width);
+    }
+} finally {
+    await browser.close();
+}

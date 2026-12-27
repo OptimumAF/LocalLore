@@ -3044,17 +3044,22 @@ pub(super) fn pending_answer(
         for pass in 0..3 {
             let line = if pass == 0 {
                 utter_with_minimum(prompt.clone(), 2, &mut generate)
+            } else if pass == 1 {
+                // A reason to pause is not necessarily a release condition.
+                // If the full turn led to an invented trigger, ground the
+                // repair in the two people and their outstanding agreement.
+                let repair = format!(
+                    "You are {}. The person you are speaking to controls when you start. They asked you to pause. In one very short first-person promise, say you will wait for them. Address them directly. Do not add a condition or a reason.",
+                    scene.speaker
+                );
+                utter_with_minimum(repair, 2, &mut generate)
             } else {
                 let schema = json!({"type":"object","properties":{"reply":{"type":"string",
                     "pattern":r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$"}},
                     "required":["reply"],"additionalProperties":false});
                 let raw = generate(Generation {
                     role: Role::Narrator,
-                    prompt: if pass == 1 { prompt.clone() } else {
-                        // A named bystander in the explanation is not the
-                        // person who volunteered to do the player's part.
-                        format!("Reply directly to the person asking you to wait. They say: {}. Agree briefly in your own voice to wait for them. No other information.", json!(draft))
-                    },
+                    prompt: "Your partner wants a pause. Acknowledge them directly in two to four words. No explanation.".into(),
                     schema: Some(schema), max_tokens: 94,
                 }).ok()?;
                 spoken_with_minimum(&raw, 2)

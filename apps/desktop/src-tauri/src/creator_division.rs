@@ -1992,44 +1992,10 @@ pub(super) fn audience_account(
     let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
     let terms = named_parties::tokens(question);
     let has = |s: &str| terms.iter().any(|w| w == s);
-    if terms.len() > 20 {
+    if terms.len() > 20 || !(has("who") || has("did") || has("was")) {
         return None;
     }
     let subject = scene.shared_cue_context.first()?;
-    // A listener may be asked to recount the proposal without having
-    // answered it. The host takes this from the player's actual Said event
-    // and stops at the first turn outside the current audience's knowledge.
-    if scene.shared_previous_reply.is_none() && scene.last_heard_with.is_none()
-        && !has("who") && has("what") && (has("hear") || has("heard"))
-        && (has("me") || has("my") || has("i")) && scene.division.is_none()
-    {
-        let intent = ask_model(
-            format!("A visitor said {} in your hearing. Their follow-up is {}. Are they asking you to recall their proposed idea (proposal), asking about a sound (sound), or changing the subject (other)?", json!(subject), json!(question)),
-            "topic", &["proposal", "sound", "other"], 16, generate,
-        )?;
-        if intent != "proposal" { return None; }
-        let prompts = [
-            format!("You are {}. {} A visitor asks {}. You heard them propose this: {}. Tell the visitor in one sentence what you heard them suggest. Address them as you. Keep it a proposal. No decision or result.",scene.speaker,scene.own_persona,json!(question),json!(subject)),
-            format!("You heard this suggestion: {}. Retell it to the person who made it, in one sentence in the second person. Include both the object and the proposed use. They want to know what you heard, not your opinion.",json!(subject)),
-        ];
-        for prompt in prompts {
-            let Some(line) = utter(prompt, generate) else { continue; };
-            let words = named_parties::tokens(&line);
-            if !words.iter().any(|w| matches!(w.as_str(), "you" | "your"))
-                || words.iter().any(|w| matches!(w.as_str(), "accepted" | "agreed" | "decided" | "promised"))
-                || !shares_subject(&line, subject)
-                || line.ends_with('?')
-                || scene.assigns_self_as_other(&line)
-                || scene.unsupported_object(subject, &line).is_some()
-                || !spoken_question::displayable_speech(&line, &scene.own_persona)
-            {
-                continue;
-            }
-            return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
-        }
-        return None;
-    }
-    if !(has("who") || has("did") || has("was")) { return None; }
     let visual = has("saw") || has("see");
     let mut resolved_who = false;
     let witnesses = if visual {

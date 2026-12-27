@@ -942,8 +942,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if (scene.private_work_reply || scene.last_heard_with.is_some() || scene.last_saw_with.is_some()
-                || listeners.is_empty() && !scene.shared_cue_context.is_empty() && scene.shared_previous_reply.is_none())
+            if (scene.private_work_reply || scene.last_heard_with.is_some() || scene.last_saw_with.is_some())
                 && original.as_ref().is_none_or(|p|
                 !p.earns_ending && !p.runs_trial && !p.practical)
             {

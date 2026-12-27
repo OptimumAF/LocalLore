@@ -1794,6 +1794,7 @@ impl Engine {
                         condition = Some(event.join(" "));
                         true
                     }
+                    [prep, target] if prep == "for" && target == "me" => true,
                     [prep, ..] if prep == "for" => rest
                         .iter()
                         .any(|term| matches!(term.as_str(), "cue" | "signal" | "moment")),
@@ -2475,6 +2476,79 @@ impl Engine {
                 "agreed" | "that works" | "let's do that" | "go ahead" | "your way works"
             ))
         .then_some(task)
+    }
+
+    /// An answer can refer to the immediately preceding pair of private
+    /// utterances. Only the player's own request supplies the helper's task.
+    /// The response must volunteer that same task. This is a new proposal,
+    /// never a source for a performance or permission to act on other people.
+    pub(crate) fn returned_offer(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(String, Option<String>)> {
+        if audience.len() != 1 || !audience.contains(speaker) || draft.contains(['?', '"', '“', '”']) {
+            return None;
+        }
+        let mut clauses = draft.split(['.', '!', '\n']).map(str::trim).filter(|s| !s.is_empty());
+        let yes = normalized(clauses.next()?);
+        if !matches!(yes.trim().replace(',', "").as_str(), "please do" | "yes please" | "go ahead" | "please go ahead") {
+            return None;
+        }
+        let player = match clauses.next() {
+            None => None,
+            Some(line) => {
+                let lower = line.to_ascii_lowercase();
+                let prefix = ["i'll ", "i’ll ", "i will "].into_iter().find(|p| lower.starts_with(p))?;
+                let part = line.get(prefix.len()..)?.trim();
+                if clauses.next().is_some() || task_span(draft, Some(part), true).is_err() {
+                    return None;
+                }
+                Some(part.to_owned())
+            }
+        };
+        let receipt = self.receipts().last()?;
+        let [first, _, last] = receipt.events() else { return None };
+        let (Effect::Said(ask), Effect::Said(reply)) = (first.outcome(), last.outcome()) else {
+            return None;
+        };
+        if ask.speaker != self.seed.player || ask.audience != *audience || reply.speaker != speaker
+            || reply.audience.len() != 1 || !reply.audience.contains(&self.seed.player)
+        {
+            return None;
+        }
+        let ask = ask.text.trim().strip_suffix('?')?;
+        let question = ask.rsplit(['.', '!', '\n']).next()?.trim();
+        let (modal, body) = question.split_once(' ')?;
+        let (you, job) = body.trim_start().split_once(' ')?;
+        let job = job.trim();
+        if !matches!(modal.to_ascii_lowercase().as_str(), "will" | "can" | "would" | "could")
+            || !you.eq_ignore_ascii_case("you") || words(job).count() < 2
+        {
+            return None;
+        }
+        let offer = reply.text.trim_end_matches(['.', '!']).rsplit(['.', '!', '\n']).next()?.trim();
+        let offer = normalized(offer);
+        let offer = offer.strip_prefix("yes, ").unwrap_or(&offer);
+        let exact = normalized(job);
+        let (lead, tail) = offer.split_once(&exact)?;
+        // Reuse the commitment check but require a direct first-person
+        // offer. Do not infer a task from something being discussed.
+        if !commits(offer, true) || !matches!(lead, "let me " | "i'll " | "i will " | "i can ")
+            || !(tail.is_empty() || tail.starts_with(" for "))
+        {
+            return None;
+        }
+        if [ask, reply.text.as_str(), draft].iter().any(|s| {
+            let lower = normalized(s);
+            lower.contains("n't") || lower.contains(['"', '“', '”', ';', '?'])
+                || words(&lower).any(|w| matches!(w.as_str(),
+                    "if" | "unless" | "never" | "not" | "only" | "instead" | "pretend" | "or" | "otherwise"))
+        }) {
+            return None;
+        }
+        Some((job.to_owned(), player))
     }
 
     /// The named performer owns the proposed job. The listener can take
@@ -8042,6 +8116,13 @@ pub(super) fn accept(
             return Err(Error::Rule);
         }
         let helper = job(r.helper_task.as_deref(), false).or_else(|_| {
+            if separate_roles && r.recipient.is_none() {
+                if let Some((task, Some(part))) = engine.returned_offer(speaker, audience, original) {
+                    if r.helper_task.as_ref() == Some(&task) && r.player_task.as_ref() == Some(&part) {
+                        return Ok(task);
+                    }
+                }
+            }
             // A derived request has exactly one valid recipient, action and
             // retained player task. Recompute all three on validation and replay.
             let plan = engine

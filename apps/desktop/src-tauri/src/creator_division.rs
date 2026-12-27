@@ -1914,7 +1914,15 @@ pub(super) fn audience_account(
         if !terms.iter().any(|t| t.len() > 3 && details.contains(t))
             && !has("that") && !has("it")
         {
-            return None;
+            // A reference to the movement itself need not repeat its verb.
+            // Exclude other people's actions and specific events. The
+            // director still checks the complete question against the turn.
+            let object = terms.split(|w| w == "saw" || w == "see").nth(1)?;
+            if !matches!(object, [owner, kind] if owner == "my"
+                && matches!(kind.as_str(), "gesture" | "movement" | "action"))
+            {
+                return None;
+            }
         }
         people
     } else if (has("hear") || has("heard")) && !has("you") {

@@ -481,6 +481,27 @@ fn pose(sentence: &str) -> Option<String> {
     Some(format!("you had your {first} {relation} your {second}"))
 }
 
+// A model-proposed gesture may use a personal surface as the landmark
+// instead of the subject. Only attest the path of the movement. The
+// model still has to identify a performed action, and this wire grants
+// no custody, use of equipment, contact or success.
+fn personal_landmark(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, article, object, prep, landmark @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if excluded_pose_verb(verb)
+        || !verb.chars().all(char::is_alphabetic)
+        || !matches!(article.as_str(), "a" | "an" | "the" | "my")
+        || !object.chars().all(char::is_alphabetic)
+        || !matches!(prep.as_str(), "over" | "above" | "under" | "around" | "across" | "beside")
+    {
+        return None;
+    }
+    let surface = owned_surface(landmark)?;
+    Some(format!("you moved something {prep} your {surface}"))
+}
+
 fn excluded_pose_verb(verb: &str) -> bool {
     matches!(
         verb,
@@ -1570,6 +1591,7 @@ impl Engine {
             // Preserve the original source if an older turn had another pose.
             .or_else(|| allow_count.then(|| physical_clauses(text, |s| personal_beat(&action_tokens(s)?, true))).flatten())
             .or_else(|| allow_count.then(|| physical_clauses(text, shaped_pose)).flatten())
+            .or_else(|| allow_count.then(|| physical_clauses(text, personal_landmark)).flatten())
     }
 
     pub fn proposed_body_gesture(text: &str) -> Option<String> {

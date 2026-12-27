@@ -2632,7 +2632,7 @@ pub(super) fn check_perception(
             && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
         {
             let prompts = [
-                format!("A visitor is doing this: {}. Compare that action with the reverse. Give ONE practical instruction to repeat it differently using the very same object, under 15 words.", json!(draft)),
+                format!("A friend asks: {} Give a practical way to check this. Suggest comparing with and without the movement, using the same object. One instruction starting with Try.", json!(draft)),
                 format!("My move: {motion}. My question: {query} Suggest one change I could make to my gesture. Start with Try. Include the thing I moved."),
             ];
             for prompt in prompts {

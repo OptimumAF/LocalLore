@@ -2005,8 +2005,8 @@ pub(super) fn audience_account(
             "Describe a private conversation in first person. Who heard you? Only the person you are addressing. Write one short line with I, only and you.".into(),
         ],
         (true, false) => [
-            format!("Witnesses to the gesture: {names} and I. Who saw it? Reply in one short sentence. Include both I and the names."),
-            format!("I saw the gesture. So did {names}. Tell the person who asked who saw the gesture. Use both I and the names, one sentence."),
+            format!("Someone asks who saw them move. Both {names} and I saw it. Tell them who saw their movement in one simple sentence using saw and I."),
+            format!("We saw the gesture together. Tell a friend who we are. Include {names} and yourself. Just one sentence."),
         ],
         (false, false) => {
             let act = "heard the idea";
@@ -2021,8 +2021,7 @@ pub(super) fn audience_account(
         let words = named_parties::tokens(&line);
         let contains = |word: &str| words.iter().any(|w| w.eq_ignore_ascii_case(word));
         let named = |p: &String| p.split_whitespace().next().is_some_and(contains);
-        if !contains("I") || (visual && !witnesses.is_empty() && words.iter().filter(|s| s.as_str() == "i").count() > 1)
-            || !spoken_question::displayable_speech(&line, &scene.own_persona)
+        if !contains("I") || !spoken_question::displayable_speech(&line, &scene.own_persona)
             || !witnesses.iter().all(named)
             || scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
                 .any(|p| named(p) && !witnesses.contains(p))

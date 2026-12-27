@@ -198,7 +198,7 @@ function titleMetadataSearch(title: CreatorTitle | CreatorDraft) {
     return [
         publication && editionLabel(publication.edition),
         listing?.genre, listing?.creator, publication?.creatorId,
-        listing?.language, listing?.advisories,
+        listing?.language, listing?.advisories, publication?.credits,
         ...storyFocus(title),
     ];
 }

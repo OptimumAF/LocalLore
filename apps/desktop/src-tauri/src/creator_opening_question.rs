@@ -1330,8 +1330,8 @@ pub(super) fn unresolved_intent(
 ) -> Option<(String, &'static str)> {
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let terms: Vec<_> = tokens(&question).collect();
-    if !matches!(terms.first()?, &"where" | &"which" | &"what")
-        || !terms.iter().any(|w| matches!(*w, "meant" | "supposed" | "intended" | "could"))
+    if !matches!(terms.first()?, &"where" | &"which")
+        || !terms.iter().any(|w| matches!(*w, "meant" | "supposed" | "intended"))
     {
         return None;
     }
@@ -1352,28 +1352,30 @@ pub(super) fn unresolved_intent(
     let (open, topic) = unresolved.next()?;
     if unresolved.next().is_some() { return None; }
     let before = opening.split_once(open)?.0;
-    let context: String = opening_sentences(before).last()?.chars().take(240).collect();
     let name = scene.speaker.split_whitespace().next()?;
-    let detail = context.strip_prefix(name).unwrap_or(&context).trim();
-    let evidence = detail.to_lowercase();
-    let original = open.to_lowercase();
+    let beat = opening_sentences(before).last()?;
+    // A visible action by the speaker supplies a possible prop, never
+    // permission to move it or a reason to claim a result.
+    let mut words = beat.strip_prefix(name)?.strip_prefix(' ')?.split_whitespace();
+    words.next()?;
+    let object = words.take_while(|w| !matches!(*w, "in" | "on" | "by" | "under" | "with" | "from" | "at"))
+        .collect::<Vec<_>>().join(" ");
+    let material = object.to_lowercase();
+    let anchor = tokens(&material).last()?.trim_end_matches('s');
+    if anchor.len() < 3 || connective(anchor) { return None; }
     let line = [
-        "Suggest a specific physical arrangement.",
-        "Suggest a test we could do right now.",
+        "Pick one side or position to try.",
+        "Suggest a physical test using the material.",
     ].into_iter().find_map(|task| {
         let prompt = format!(
-            "You are {}. {}\nVisitor asks {}. Our puzzle: {}. {} \
-             You have this material: {}. Use it to represent {}. \
-             Give one first-person suggestion about what we could do with it. Mention both.",
-            scene.speaker, scene.own_persona, json!(draft), json!(open), task, json!(detail), json!(topic)
+            "You are {}. Shared puzzle: {}. Visitor asks {}. You have {}. {} \
+             Make a suggestion about where we could put {} using {}. Mention both in a short sentence.",
+            scene.speaker, json!(open), json!(draft), object, task, topic, object
         );
         let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
         let lower = line.to_lowercase();
-        // Repeating the question with a modal verb provides no new information.
-        let anchored = tokens(&lower).any(|w| w.len() >= 4 && !connective(w)
-            && !terms.contains(&w) && !tokens(&original).any(|old| old == w)
-            && tokens(&evidence).any(|detail| detail == w));
-        (anchored && !scene.assigns_self_as_other(&line) && !line.contains(name)
+        (!scene.assigns_self_as_other(&line) && !line.contains(name)
+            && tokens(&lower).any(|w| w.trim_end_matches('s') == anchor)
             && tokens(&lower).any(|w| w == topic)
             && tokens(&lower).any(|w| matches!(w, "might" | "could" | "maybe" | "perhaps"))
             && !super::spoken_question::names_another_place(scene, draft, &line))

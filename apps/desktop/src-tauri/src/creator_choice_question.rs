@@ -973,8 +973,8 @@ fn visible_feature(
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
     for prompt in [
         format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-        format!("Look at the {name} we have. {detail} Give one brief piece of advice to compare the specific detail with what the witness saw. Mention the {name}."),
-        format!("Question: {} Only shared evidence: {name}. {detail} What would you ask them to compare? Give one short suggestion.", json!(request)),
+        format!("We have the {name}. {detail} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature."),
+        format!("You are {speaker}. {detail} Ask them if they saw the same thing. Refer to the exact detail on the {name}. One sentence under 15 words."),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
@@ -986,9 +986,9 @@ fn visible_feature(
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
-        if reply.windows(2).any(|p| p[1] == "your" && matches!(p[0].as_str(), "show" | "use" | "take"))
-            && !uses_instrument(name, &line)
-        {
+        // Possessive references may quietly introduce a different prop.
+        // A suggestion about this object cannot assume the listener owns it.
+        if reply.contains(&"your".to_owned()) && !named_parties::tokens(request).contains(&"your".to_owned()) {
             continue;
         }
         // A direction to *show that* something matches presupposes

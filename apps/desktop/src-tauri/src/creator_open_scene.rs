@@ -2450,8 +2450,8 @@ pub(super) fn assess_attempt(
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     let advice = (!tentative && prediction).then(|| format!(
-        "I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.",
-        json!(attempt), question.trim()
+        "Speak as {}. My setup is already in place: {}. I ask: {}? Suggest one thing to check now to find out. Leave my setup alone. One short spoken sentence. No verdict yet.",
+        scene.speaker, json!(lead), question.trim()
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
@@ -2542,7 +2542,7 @@ pub(super) fn assess_attempt(
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: if prediction {
-                format!("You are {}. What the visitor did: {}. What they want to find out: {}? Suggest a direct comparison with and without the material. Begin with Compare. Plain speech, one sentence.",scene.speaker,json!(attempt),question.trim())
+                format!("You are {}. Already done: {}. Open question: {}? What could we compare to tell the difference? Speak to me in one short sentence. Don't repeat the setup or give a result.",scene.speaker,json!(lead),question.trim())
             } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,

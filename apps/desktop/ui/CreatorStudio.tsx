@@ -158,6 +158,17 @@ function PreviewCard({
     onSelectOpening: (id: string) => void;
 }) {
     const openings = draft.creator_rules?.alternate_openings ?? [];
+    const otherSpeakers = [
+        ...(draft.supportingCharacter ? [draft.supportingCharacter] : []),
+        ...(draft.ensemble ?? []),
+    ];
+    const speakerNames = [
+        draft.characterName,
+        ...otherSpeakers.map(({ name }) => name),
+    ];
+    const worldAudience = draft.sharedWorld
+        ? ["you", ...speakerNames]
+        : ["you", draft.characterName];
     return (
         <section className="creator-preview" aria-label="Title preview">
             <div className="creator-preview-heading">
@@ -200,7 +211,9 @@ function PreviewCard({
                         Publish adds this title to My Titles on this device.
                         Open its title details and choose Export title file to
                         share the cast, openings, artwork, and rules. Each
-                        reader starts their own story.
+                        reader starts their own story. Private character
+                        knowledge is part of the title file. Include only
+                        fictional information you want to share.
                     </p>
                 </details>
                 <details className="creator-preview-context">
@@ -221,39 +234,46 @@ function PreviewCard({
                             {draft.world}
                             {draft.supportingCharacter && (
                                 <small className="creator-world-audience">
-                                    Known to you and {draft.characterName}
-                                    {draft.sharedWorld
-                                        ? " and " +
-                                          draft.supportingCharacter.name
-                                        : ""}
+                                    Known to{" "}
+                                    {new Intl.ListFormat("en").format(
+                                        worldAudience,
+                                    )}
                                     .
                                 </small>
                             )}
                         </dd>
                     </dl>
                 </details>
-                {draft.supportingCharacter && (
-                    <details className="creator-preview-context">
-                        <summary>Supporting character and second place</summary>
+                {otherSpeakers.map((person) => (
+                    <details
+                        key={person.name}
+                        className="creator-preview-context"
+                    >
+                        <summary>
+                            {person.name} · {person.place}
+                        </summary>
+                        {person.portrait && (
+                            <Portrait
+                                source={person.portrait}
+                                name={person.name}
+                                className="creator-avatar"
+                                alt={`Portrait of ${person.name}`}
+                            />
+                        )}
                         <dl>
-                            <dt>{draft.supportingCharacter.name}</dt>
-                            <dd>{draft.supportingCharacter.persona}</dd>
-                            {draft.supportingCharacter.confidence && (
+                            <dt>Persona</dt>
+                            <dd>{person.persona}</dd>
+                            {person.confidence && (
                                 <>
-                                    <dt>
-                                        Shared with you by{" "}
-                                        {draft.supportingCharacter.name}
-                                    </dt>
-                                    <dd>
-                                        {draft.supportingCharacter.confidence}
-                                    </dd>
+                                    <dt>Shared with you by {person.name}</dt>
+                                    <dd>{person.confidence}</dd>
                                 </>
                             )}
-                            <dt>{draft.supportingCharacter.place}</dt>
-                            <dd>{draft.supportingCharacter.opening}</dd>
+                            <dt>{person.place}</dt>
+                            <dd>{person.opening}</dd>
                         </dl>
                     </details>
-                )}
+                ))}
                 {!!draft.castDirectory?.length && (
                     <details className="creator-preview-context">
                         <summary>Cast directory</summary>
@@ -282,8 +302,7 @@ function PreviewCard({
                 <CreatorRulesPreview
                     rules={draft.creator_rules}
                     sceneImages={draft.sceneImages}
-                    leadName={draft.characterName}
-                    supportingName={draft.supportingCharacter?.name}
+                    speakerNames={speakerNames}
                 />
             )}
         </section>

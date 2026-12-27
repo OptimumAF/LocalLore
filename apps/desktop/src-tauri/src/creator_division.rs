@@ -3152,7 +3152,7 @@ fn agreement_reply(
     draft: &str,
     profile: &str,
     line: &str,
-    preview: impl Fn(&str, &str) -> Option<String>,
+    mut preview: impl FnMut(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
     let text = format!(
         "Open scene: {}",
@@ -4370,14 +4370,14 @@ fn interpret_plan(
         // Ask about the original task when the handoff is direct, private
         // and addressed to this speaker. Amended terms stay open.
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-        let spoken = Engine::reciprocal_task(task);
-        let own = spoken.as_deref().unwrap_or(task);
+        let shifted = Engine::reciprocal_task(task);
+        let own = shifted.as_deref().unwrap_or(task);
         if scene.co_listeners.is_empty() && !hazard && !quoted_cue {
             let prompt = format!("You were going to {own}. Ask your partner if you should do exactly that now. Use the entire task in one question in the first person.");
             let retry = format!("Change this statement into a question by replacing will with should. Statement: I will {own} now. Reply with the question only.");
             for prompt in [prompt, retry] {
                 if let Some(line) = utter(prompt, &mut generate).filter(|s| Engine::checks_task_timing(task, s)) {
-                    if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
+                    if let Some(answer) = agreement_reply(draft, profile, &line, &mut preview) {
                         return Some(answer);
                     }
                 }

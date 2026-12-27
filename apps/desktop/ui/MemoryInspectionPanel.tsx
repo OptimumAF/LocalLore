@@ -1,6 +1,10 @@
 import { useSyncExternalStore } from "react";
 import type { MemoryInspectionController } from "./memory-inspection-controller";
-import type { MemoryInspectionContext } from "./memory-inspection-model";
+import {
+    memorySourceIdentity,
+    type MemoryInspectionContext,
+} from "./memory-inspection-model";
+import type { RowV2 } from "./v2-view-model";
 
 import { MemoryActorRecap } from "./MemoryActorRecap";
 import { MemoryRangeRecap } from "./MemoryRangeRecap";
@@ -11,6 +15,18 @@ const inert = {
     overflowWrap: "anywhere" as const,
     maxWidth: "100%",
 };
+
+function HistoryRow({ row }: { row: RowV2 }) {
+    return (
+        <pre
+            tabIndex={0}
+            style={{ ...inert, maxHeight: "20rem", overflow: "auto" }}
+        >
+            {JSON.stringify(row, null, 2)}
+        </pre>
+    );
+}
+
 export function MemoryInspectionPanel({
     inspection: c,
     context,
@@ -22,6 +38,16 @@ export function MemoryInspectionPanel({
     if (!context || !c.matchesContext(context)) return null;
     const coverage = state.packets?.coverage,
         selected = state.selected;
+    // Search can also return sequence hits in other scopes or nested data.
+    // The checked reply guarantees at least one event with the full identity.
+    const reply = state.source;
+    const citation = reply && memorySourceIdentity(reply.source);
+    const cited = reply?.page.rows.find(
+        (row) =>
+            row.kind === "event" &&
+            memorySourceIdentity(row.event) === citation,
+    );
+    const related = reply?.page.rows.filter((row) => row !== cited) ?? [];
     return (
         <section
             aria-labelledby="memory-inspection-title"
@@ -254,52 +280,56 @@ export function MemoryInspectionPanel({
                     </button>
                 </div>
             )}
-            {state.source && (
-                <div aria-label="Actual shared history source">
+            {reply && cited?.kind === "event" && (
+                <section
+                    key={citation}
+                    aria-label="Actual shared history source"
+                >
                     <h3>Original scope and event</h3>
                     <p>
-                        {state.source.source.scope.story} /{" "}
-                        {state.source.source.scope.branch} · event{" "}
-                        {state.source.source.sequence}. Exact scope and sequence
-                        matched an actual returned event.
+                        {reply.source.scope.story} / {reply.source.scope.branch}{" "}
+                        · event {reply.source.sequence}. Exact scope and
+                        sequence matched an actual returned event.
                     </p>
                     <p>
                         Selected story {context.scope.story} /{" "}
-                        {context.scope.branch}. Selected head{" "}
-                        {state.source.head}; inspected completed revision{" "}
-                        {state.source.page.revision}. Observer: Player (
-                        {state.source.observer}).
+                        {context.scope.branch}. Selected head {reply.head};
+                        inspected completed revision {reply.page.revision}.
+                        Observer: Player ({reply.observer}).
                     </p>
-                    <ol>
-                        {state.source.page.rows.map((row, index) => (
-                            <li key={`${row.kind}-${index}`}>
-                                {row.kind === "event" &&
-                                    row.event.consequence.effect === "said" && (
-                                        <p>
-                                            Recorded statement:{" "}
-                                            <q>{row.event.consequence.text}</q>
-                                        </p>
-                                    )}
-                                <pre
-                                    tabIndex={0}
-                                    style={{
-                                        ...inert,
-                                        maxHeight: "20rem",
-                                        overflow: "auto",
-                                    }}
-                                >
-                                    {JSON.stringify(row, null, 2)}
-                                </pre>
-                            </li>
-                        ))}
-                    </ol>
-                    {state.source.page.next_cursor && (
+                    {cited.event.consequence.effect === "said" && (
+                        <p>
+                            Recorded statement by{" "}
+                            <bdi>{cited.event.consequence.speaker}</bdi>:{" "}
+                            <q style={inert}>{cited.event.consequence.text}</q>
+                        </p>
+                    )}
+                    <HistoryRow row={cited} />
+                    {related.length > 0 && (
+                        <details>
+                            <summary>
+                                Other history search results ({related.length})
+                            </summary>
+                            <p>
+                                These rows also matched the search. Only the
+                                event above supports this citation.
+                            </p>
+                            <ol>
+                                {related.map((row, index) => (
+                                    <li key={index}>
+                                        <HistoryRow row={row} />
+                                    </li>
+                                ))}
+                            </ol>
+                        </details>
+                    )}
+                    {reply.page.next_cursor && (
                         <p>
                             More eligible matching rows exist. This source read
                             shows the first bounded page.
                         </p>
                     )}
-                </div>
+                </section>
             )}
             <p>
                 Job status is separate and is not inferred from these packets.

@@ -768,7 +768,14 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if use_dialogue_retry && context.missing_account() {
+                if let Some(topic) = context.missing_action_subject().filter(|_| use_dialogue_retry && !context.shared_audience()) {
+                    // The question supplies a topic, never the missing event.
+                    // Keep the actor explicit even on the second wording attempt.
+                    request.prompt = format!(
+                        "You have no information about the {}. Say so in one short sentence. Use the noun {}. No speculation or explanation.",
+                        topic, topic
+                    );
+                } else if use_dialogue_retry && context.missing_account() {
                     // Never repair a missing observation with a recap of the
                     // world. A nearby actor may have missed the entire turn.
                     request.prompt = "A friend wants you to describe their action. You have no firsthand knowledge. Tell them what you cannot say about their action. Keep it short, no reasons, no other people. Address them as you.".into();

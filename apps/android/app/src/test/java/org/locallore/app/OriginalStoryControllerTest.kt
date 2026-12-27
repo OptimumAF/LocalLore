@@ -34,6 +34,57 @@ class OriginalStoryControllerTest {
             return SavedSnapshot(0,"Iris",emptyList(),"synthetic",1,emptyList(),SavedStory("original-$creationId","main",review.title,0))
         }
     }
+    @Test fun replacementRequiresOneLiveDecisionAndKeepsTheDraftUntilConsent()=runTest {
+        val port = Port(proposal)
+        lateinit var state: OriginalStoryUiState
+        var generations = 0
+        port.generate = {
+            generations++
+            OriginalGenerated("job-1", port.input, proposal, "scripted")
+        }
+        val controller = OriginalStoryController(port, this, { state = it }) {}
+        controller.open(OriginalCapabilities(true, "scripted"))
+        controller.edit(state, input, null, "Keep my orchard")
+        controller.generate(state)
+        advanceUntilIdle()
+        controller.edit(state, OriginalStoryEdit.Text(OriginalTextField.FACT_TEXT, "Synthetic revised gate."))
+        controller.review(state)
+        advanceUntilIdle()
+        val reviewed = state
+        val review = checkNotNull(reviewed.review)
+        val cancelled = OriginalDraftReplacement(reviewed)
+        cancelled.keep()
+        cancelled.accept(state, controller::generate)
+        advanceUntilIdle()
+        assertSame(reviewed, state)
+        assertSame(review, state.review)
+        assertEquals("Synthetic revised gate.", state.proposal!!.facts.single().text)
+        assertTrue(port.cancelled.isEmpty())
+
+        val retained = OriginalDraftReplacement(reviewed)
+        controller.edit(state, OriginalStoryEdit.Text(OriginalTextField.TITLE, "Updated orchard"))
+        retained.accept(state, controller::generate)
+        retained.accept(reviewed, controller::generate)
+        advanceUntilIdle()
+        assertEquals(1, generations)
+        assertTrue(port.cancelled.isEmpty())
+        assertEquals("Synthetic revised gate.", state.proposal!!.facts.single().text)
+
+        val fresh = OriginalDraftReplacement(state)
+        fresh.accept(state, controller::generate)
+        fresh.accept(state, controller::generate)
+        advanceUntilIdle()
+        assertEquals(2, generations)
+        assertEquals(listOf("job-1"), port.cancelled)
+        assertEquals("Updated orchard", state.title)
+        assertEquals(proposal, state.proposal)
+        assertNull(state.review)
+        controller.confirm(reviewed, review)
+        advanceUntilIdle()
+        assertTrue(port.creates.isEmpty())
+        controller.dispose()
+    }
+
     @Test fun editingRevokesConsentAndOnlyExactFreshReviewCreatesOnce()=runTest {
         val port=Port(proposal); lateinit var s: OriginalStoryUiState; val closed=mutableListOf<StoryCreationClose>()
         val c=OriginalStoryController(port,this,{s=it},closed::add)

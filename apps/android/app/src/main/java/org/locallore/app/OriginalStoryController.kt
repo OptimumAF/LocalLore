@@ -17,6 +17,20 @@ internal data class OriginalStoryUiState(val input: OriginalInput = OriginalInpu
     val busy: Boolean = false, val creating: Boolean = false, val closing: Boolean = false, val notice: String? = null,
     val editorEpoch: Any = Any(), val reviewProblem: OriginalReviewProblem? = null)
 
+/** One decision for this presentation only. Cancelled or retained buttons cannot replace a later edit. */
+internal class OriginalDraftReplacement(private val draft: OriginalStoryUiState) {
+    private var resolved = false
+
+    fun keep() { resolved = true }
+
+    fun accept(current: OriginalStoryUiState, generate: (OriginalStoryUiState) -> Unit) {
+        if (resolved) return
+        resolved = true
+        if (draft === current && draft.proposal != null && !draft.busy && !draft.creating && !draft.closing)
+            generate(draft)
+    }
+}
+
 /** Drafts are inert author intent. Only an exact, explicitly reviewed native capability can create. */
 internal class OriginalStoryController(private val gateway: OriginalStoryGateway, private val scope: CoroutineScope,
     private val publish: (OriginalStoryUiState) -> Unit, private val closed: (StoryCreationClose) -> Unit) {

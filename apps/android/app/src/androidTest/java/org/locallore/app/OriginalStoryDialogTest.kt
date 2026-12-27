@@ -54,6 +54,42 @@ class OriginalStoryDialogTest {
             compose.runOnIdle { assertEquals(1,port.generates); assertTrue(port.creates.isEmpty()); assertNull(state().review) }
         }
     }
+    @Test fun regenerationKeepsTheEditedWorldUntilExplicitReplacement() {
+        val port = Port()
+        form(port) { _, state ->
+            compose.onNodeWithTag("original-premise").performScrollTo()
+                .performTextReplacement("A clockmaker enters a frozen orchard.")
+            val generate = compose.onNodeWithTag("original-generate")
+            generate.performScrollTo().performClick()
+            compose.waitUntil(5000) { !state().busy && state().proposal != null }
+            compose.onNodeWithTag("original-fact-0").performScrollTo()
+                .performTextReplacement("The gate is locked.")
+            compose.onNodeWithTag("original-review").performScrollTo().performClick()
+            compose.waitUntil(5000) { state().review != null && !state().busy }
+            val reviewed = state()
+            generate.performScrollTo().performClick()
+            val stale = checkNotNull(compose.onNodeWithTag("original-replace-draft")
+                .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            compose.onNodeWithTag("original-keep-draft").performClick()
+            compose.onNodeWithTag("original-create").performScrollTo().assertIsEnabled()
+            generate.performScrollTo().performClick()
+            compose.runOnIdle {
+                stale()
+                assertSame(reviewed, state())
+                assertEquals("The gate is locked.", state().proposal!!.facts.single().text)
+                assertEquals(1, port.generates)
+            }
+            compose.onNodeWithTag("original-replace-draft").performClick()
+            compose.waitUntil(5000) { !state().busy && port.generates == 2 }
+            compose.onNodeWithTag("original-create").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(port.world, state().proposal)
+                assertNull(state().review)
+                assertTrue(port.creates.isEmpty())
+            }
+        }
+    }
+
     @Test fun editsInvalidateReviewAndStaleCreateCannotBorrowNewConsent() {
         val port=Port()
         form(port) { controller,state ->

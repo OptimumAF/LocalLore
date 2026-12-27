@@ -412,8 +412,10 @@ visible. Simulated delay is not a performance measurement.
 In **Write an original story**, check the guidance beside **Generate draft**
 or **Review changes**. It identifies a field to fix or shows the total size
 including formatting. Starting inputs must fit in 4096 UTF-8 bytes and the
-starting world in 8192. Review leaves the draft editable. Only **Create**
-saves the reviewed world.
+starting world in 8192. Review leaves the draft editable. After generation,
+**Regenerate from these inputs** asks before starting over. Choose **Keep draft**
+or use Back to preserve your edits and review. **Replace draft** uses your cast
+as hints and starts a new generation. Review the replacement before choosing **Create**.
 
 Transcript navigation is scoped to the current story and timeline. New replies
 follow when you had reached the previous transcript end; reading earlier history

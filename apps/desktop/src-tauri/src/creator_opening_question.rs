@@ -1321,6 +1321,115 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// A requirement in shared world information can answer a practical
+/// question even when the visitor points back to a thing by pronoun.
+/// This is advice only. Do not turn it into permission or performance.
+pub(super) fn requirement(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = tokens(&question).collect();
+    if !matches!(words.first()?, &"what" | &"whose" | &"which" | &"who")
+        || !words
+            .iter()
+            .any(|w| matches!(*w, "need" | "needed" | "required" | "requires" | "must"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "and" | "or" | "not" | "already"))
+        || scene.report_reply.is_some()
+        || scene.division.is_some()
+        || scene.surface_contact.is_some()
+        || scene.inquiry.is_some()
+    {
+        return None;
+    }
+    let topic = |w: &str| {
+        w.len() > 3
+            && !connective(w)
+            && !matches!(
+                w,
+                "whose"
+                    | "what"
+                    | "which"
+                    | "before"
+                    | "must"
+                    | "need"
+                    | "with"
+                    | "that"
+                    | "they"
+                    | "would"
+                    | "could"
+                    | "required"
+            )
+    };
+    let opening = scene
+        .opening_evidence
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    let anaphora = words
+        .iter()
+        .any(|w| matches!(*w, "it" | "this" | "them" | "that"))
+        && !scene.recent.is_empty();
+    let mut facts = scene
+        .evidence
+        .iter()
+        .flat_map(|entry| opening_sentences(entry))
+        .filter(|s| {
+            let lower = s.to_lowercase();
+            let evidence: Vec<_> = tokens(&lower).collect();
+            if !evidence.contains(&"must")
+                || s.contains([':', ';', '\n'])
+                || evidence
+                    .iter()
+                    .any(|w| matches!(*w, "i" | "you" | "we" | "my"))
+            {
+                return false;
+            }
+            evidence.iter().any(|w| {
+                topic(w)
+                    && (words
+                        .iter()
+                        .any(|q| *q == *w || q.strip_suffix('s') == Some(*w))
+                        || anaphora && tokens(&opening).any(|o| o == *w))
+            })
+        });
+    let fact = facts.next()?;
+    if facts.any(|s| s != fact) {
+        return None;
+    }
+    let plain = fact.to_lowercase();
+    let original: Vec<_> = tokens(&plain).collect();
+    // The model sometimes prefaces a correct requirement with an echo or
+    // an unsupported reason. Keep only a complete grounded sentence. Do
+    // not drop the actor, scope, negation or condition from the rule.
+    let line = [
+        format!(
+            "You are {}. Setting: {}. Last exchange: {}. They ask {}. Rule: {}. If relevant, repeat the applicable rule in full and exactly as written. Use must. If unrelated say unknown. Never say it has been done.",
+            scene.speaker, json!(scene.here), json!(scene.recent.last()), json!(draft),json!(fact)
+        ),
+        format!("A colleague asks {}. Give them a reminder using this rule: {}. State it in full as one sentence, keeping every word in order. If irrelevant say unknown.",json!(draft),json!(fact)),
+    ].into_iter().find_map(|prompt| {
+        let reply=super::division::utter_with_minimum(prompt,4,&mut generate)?;
+        let answer = opening_sentences(&reply).find(|sentence| {
+            let lower=sentence.to_lowercase();
+            let response: Vec<_>=tokens(&lower).collect();
+            let response = response.strip_suffix(&["it"]).filter(|s|*s==original).unwrap_or(&response);
+            response.strip_suffix(original.as_slice()).is_some_and(|preface| {
+                preface.is_empty() || matches!(preface, ["remember"|"well"|"here"|"first"])
+            })
+        })?;
+        Some(answer.to_owned())
+    })?;
+    let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
+    Some((
+        format!("Open scene: {wire}"),
+        "Explain a shared requirement",
+    ))
+}
+
 /// A paraphrase may identify one shared action without establishing all
 /// the question's premises. Let the speaker describe just their own part
 /// rather than agreeing with the player's verb or guessing another actor.

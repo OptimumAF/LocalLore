@@ -2706,7 +2706,9 @@ pub(super) fn agreed_part(
         ["what", "did", "you", modifiers @ .., "do"]
         | ["what", "have", "you", modifiers @ .., "done"]
         if modifiers.iter().all(|w| matches!(*w, "just" | "actually" | "really")));
-    if progress_question(&words) || own_action {
+    if progress_question(&words) || own_action
+        || Engine::directed_orientation(question, &role.helper_task, true)
+    {
         if role.step != "perform" { return None; }
     } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;
@@ -2776,7 +2778,9 @@ pub(super) fn job_status(
             }
         }
     }
-    let implicit = progress_question(&words) || matches!(past_predicate(&words), Some("do" | "done"))
+    let implicit = progress_question(&words)
+        || Engine::directed_orientation(question, &role.helper_task, true)
+        || matches!(past_predicate(&words), Some("do" | "done"))
         && words.first().is_some_and(|w| w == "what")
         && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
     let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };

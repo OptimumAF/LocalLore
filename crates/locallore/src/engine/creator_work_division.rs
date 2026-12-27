@@ -1939,6 +1939,34 @@ impl Engine {
 
     // A short object reference may identify an existing duty. The caller
     // still checks that no other pending witnessed duty matches the same cue.
+    /// A short reference to a facing can identify agreed work. For
+    /// execution the destination must still match, and matches_work_cue
+    /// checks the audience and competing agreements. Direction questions
+    /// ask about the current duty only and can never trigger it.
+    pub fn directed_orientation(draft: &str, task: &str, question: bool) -> bool {
+        let task = work_terms(Self::agreed_work_action(task));
+        let target = task.iter().map(String::as_str).collect::<Vec<_>>();
+        let [verb, object @ .., prep, side] = target.as_slice() else { return false; };
+        let orientation = |v: &str| matches!(v, "turn" | "rotate" | "face" | "orient" | "point");
+        let toward = |terms: &[&str]| matches!(terms, ["toward" | "towards", "me"] | ["my", "way"]);
+        if !orientation(verb) || !toward(&[prep, side]) || object.is_empty()
+            || object.iter().any(|w| matches!(*w, "or" | "and" | "if" | "after" | "before" | "when"))
+        {
+            return false;
+        }
+        let terms = words(draft).collect::<Vec<_>>();
+        let parts = terms.iter().map(String::as_str).collect::<Vec<_>>();
+        if question {
+            return matches!(parts.as_slice(),
+                ["which" | "what", "way" | "direction", "did", "you", action, "it"]
+                | ["where", "did", "you", action, "it"] if orientation(action));
+        }
+        let cue = parts.strip_prefix(&["yes"]).unwrap_or(&parts);
+        let cue = cue.strip_prefix(&["please"]).unwrap_or(cue);
+        let cue = cue.strip_suffix(&["now"]).unwrap_or(cue);
+        matches!(cue, [requested, "it", direction @ ..] if orientation(requested) && toward(direction))
+    }
+
     pub fn explicit_referenced_work_cue(draft: &str, task: &str) -> bool {
         if draft.contains(['?', '"', '“', '”'])
             || words(draft).any(|term| {
@@ -1958,31 +1986,10 @@ impl Engine {
         {
             return false;
         }
-        // An object pronoun and a destination can refer to the
-        // agreed orientation. Match the whole instruction, including
-        // the side it should face. The short-cue caller still checks
-        // the audience and rejects competing assignments.
-        let action = Self::agreed_work_action(task);
-        let task = work_terms(action);
-        let orientation = |v: &str| matches!(v, "turn" | "rotate" | "face" | "orient");
-        let toward = |terms: &[&str]| matches!(terms, ["toward" | "towards", "me"] | ["my", "way"]);
-        let target = task.iter().map(String::as_str).collect::<Vec<_>>();
-        if let [verb, object @ .., prep, side] = target.as_slice() {
-            if orientation(verb) && toward(&[prep, side]) && !object.is_empty()
-                && !object.iter().any(|w| matches!(*w, "or" | "and" | "if" | "after" | "before" | "when"))
-            {
-                let terms = words(draft).collect::<Vec<_>>();
-                let parts = terms.iter().map(String::as_str).collect::<Vec<_>>();
-                let cue = parts.strip_prefix(&["yes"]).unwrap_or(&parts);
-                let cue = cue.strip_prefix(&["please"]).unwrap_or(cue);
-                let cue = cue.strip_suffix(&["now"]).unwrap_or(cue);
-                if let [requested, "it", direction @ ..] = cue {
-                    if orientation(requested) && toward(direction) {
-                        return true;
-                    }
-                }
-            }
+        if Self::directed_orientation(draft, task, false) {
+            return true;
         }
+        let task = work_terms(Self::agreed_work_action(task));
         let Some((_, subject)) = task.split_first() else {
             return false;
         };

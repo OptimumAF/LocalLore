@@ -7991,3 +7991,24 @@ pub(super) fn accept(
     };
     Ok(turn)
 }
+
+// A speaker can restate the timing they gave. Only the tense can change.
+// The condition, its participants and their order must survive intact.
+impl Engine {
+    pub fn preserves_wait_reason(original: &str, reply: &str) -> bool {
+        fn terms(text: &str) -> Vec<String> {
+            text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+                .map(str::to_lowercase).collect()
+        }
+        let old = terms(original);
+        let new = terms(reply);
+        let Some(start) = old.iter().position(|w| matches!(w.as_str(), "wait" | "waiting")) else { return false };
+        let Some(end) = new.iter().position(|w| w == "waiting") else { return false };
+        old.first().is_some_and(|w| w == "i")
+            && !old[..start].iter().any(|w| matches!(w.as_str(), "not" | "never" | "t"))
+            && new.first().is_some_and(|w| w == "i")
+            && new[..end].iter().all(|w| matches!(w.as_str(), "i" | "m" | "am" | "still"))
+            && old.len() > start + 1
+            && new[end + 1..] == old[start + 1..]
+    }
+}

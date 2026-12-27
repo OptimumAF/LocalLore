@@ -965,20 +965,22 @@ fn visible_feature(
     let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
     for prompt in [
-        format!("We have the {name}. {detail} They ask: {} Suggest showing that detail and asking them one specific thing about what they see. Write the suggestion in one short sentence.", json!(request)),
-        format!("Here is what we can see: {detail} How could we use this detail on the {name} to help someone decide? Offer one check we can try together."),
+        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
+        format!("We have the {name}. {detail} Suggest pointing to the detail on the {name} and asking what they saw. Give one instruction of 14 words."),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
             max_tokens: 105,
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-                "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,172}[.]$"}
+                "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,211}[.]$"}
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
-        if anchors.take(2).count() == 2 && spoken_question::displayable_speech(&line, persona) {
+        if line.len() <= 184 && anchors.take(2).count() == 2
+            && spoken_question::displayable_speech(&line, persona)
+        {
             return Some(line);
         }
     }

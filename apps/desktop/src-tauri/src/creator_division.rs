@@ -513,38 +513,33 @@ pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
     false
 }
 
-/// A question followed by a change of mind is one turn. Only the
-/// uncommitted proposal may be withdrawn here. Existing jobs, conditions
-/// and fresh instructions go through the usual agreement checks.
-// Only the private recipient of a recorded call-off receives this context.
-// Keep the speaker's reply conversational, without reissuing the agreement.
+// The visitor cancelled this task. A bare cue is not renewed consent.
+// Keep the target out of the question so the speaker cannot reassign it.
 pub(super) fn revisit_withdrawal(
     scene: &WayfindingScene,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let role = scene.division.as_ref()?;
-    let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
-    let own = Engine::reciprocal_task(task);
-    let part = own.as_deref().unwrap_or(task);
-    let context = format!("Your partner called off the plan. You said {}. They now say {}. Nothing has happened.", json!(role.answer), json!(draft));
+    if !scene.withdrawn_work_cue {
+        return None;
+    }
+    let fact = format!("The visitor called off your plan and now says {}. Nobody has acted.", json!(draft));
     for prompt in [
-        format!("You are {}. {} {context} Remind them they cancelled, then ask what they want instead. Speak directly to them, two short sentences, no action.", scene.speaker, scene.disposition),
-        format!("{context} Ask your partner whether they still want you to {}. Keep the exact task. One short question only.", json!(part)),
+        format!("You are {}. {} {fact} Ask the visitor what you should do instead now that they cancelled the plan. Address them as you. One question.", scene.speaker, scene.disposition),
+        "Ask the person who cancelled our plan what they want to do instead. Mention the cancellation in one direct question.".to_owned(),
     ] {
-        let Some(line) = utter(prompt, generate) else { continue; };
+        let Some(line) = free_voice::single_question(prompt, generate) else { continue; };
         let lower = line.to_lowercase();
-        if line.ends_with('?') && line.matches('?').count() == 1
-            && !line.contains(['*', '[', ']'])
-            && (lower.contains("called off") || lower.contains("cancel")
-                || lower.contains(&part.to_lowercase()))
-        {
+        if lower.contains("you") && (lower.contains("cancel") || lower.contains("called off")) {
             return Some(line);
         }
     }
     None
 }
 
+/// A question followed by a change of mind is one turn. Only the
+/// uncommitted proposal may be withdrawn here. Existing jobs, conditions
+/// and fresh instructions go through the usual agreement checks.
 pub(super) fn reconsidered(
     scene: &WayfindingScene,
     draft: &str,

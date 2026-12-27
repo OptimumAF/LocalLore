@@ -3394,6 +3394,30 @@ impl Engine {
         matches!(target, ["it" | "that"] | ["the" | "our", "plan" | "agreement"])
     }
 
+    // Only cross a complete social acknowledgment. A thank-you can
+    // introduce a refusal or an entirely new instruction, so a positive
+    // prefix or a generated answer alone cannot keep a cue live.
+    pub(crate) fn simple_acknowledgment(draft: &str, speaker: &str) -> bool {
+        let lower = normalized(draft);
+        let name = normalized(speaker);
+        let first = name.split_whitespace().next().unwrap_or("");
+        let mut thanks = false;
+        for clause in lower.split([',', '.', '!', '—']) {
+            let clause = clause.trim();
+            if clause.is_empty() || clause == first || clause == name {
+                continue;
+            }
+            let words: Vec<_> = clause.split_whitespace().collect();
+            match words.as_slice() {
+                ["thanks"] | ["many", "thanks"] | ["thank", "you"]
+                | ["i", "appreciate", "it" | "that"] => thanks = true,
+                ["that" | "this", "helps" | "helped"] => {}
+                _ => return false,
+            }
+        }
+        thanks
+    }
+
     fn live_pair_context(
         &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
     ) -> bool {
@@ -3409,7 +3433,8 @@ impl Engine {
             if entry.sequence() <= role.source || !private_pair(last)
                 || !matches!(ask.outcome(), Effect::Said(q) if q.speaker == self.seed.player
                     && !q.text.contains(['"', '“', '”'])
-                    && super::open_episode::expression::direct_aside(&q.text))
+                    && (super::open_episode::expression::direct_aside(&q.text)
+                        || Self::simple_acknowledgment(&q.text, &role.helper)))
                 || !matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker)
                 || !matches!(entry.outcome(), Effect::CreatorDialogue(turn)
                     if turn.input_kind == Some(CreatorInputKind::Dialogue)

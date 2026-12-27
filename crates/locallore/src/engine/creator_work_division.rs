@@ -3650,7 +3650,12 @@ impl Engine {
         let refusal = first.strip_prefix("no").filter(|s| s.is_empty() || s.starts_with([',', ' ']));
         let tail = refusal.unwrap_or(first).trim_start_matches([',', ' ']);
         let explicit_delay = matches!(tail, "not yet" | "let's wait" | "let us wait" | "please wait");
-        if !(explicit_delay || refusal.is_some() && matches!(tail, "" | "thanks"))
+        // A request to keep the object in its current state declines
+        // this action. It does not mean leaving the job or the scene.
+        let keep_state = refusal.is_some() && !raw.trim_end_matches(['.', '!']).contains(['.', '!', '\n', ';'])
+            && matches!(tail.trim_end_matches(['.', '!']).split_whitespace().collect::<Vec<_>>().as_slice(),
+                ["let's", "leave" | "keep", "it" | "that", _]);
+        if !(explicit_delay || refusal.is_some() && matches!(tail, "" | "thanks") || keep_state)
             || words(&raw[first.len()..]).any(|w|
                 matches!(w.as_str(), "instead" | "now" | "wait" | "until" | "after" | "cancel"))
         {
@@ -3691,6 +3696,20 @@ impl Engine {
                 && audience.is_subset(e.witnesses())
                 && matches!(e.outcome(), Effect::Said(s) if s.speaker == self.seed.player
                     && (self.check_paused_part(role, &s.text, audience)
+                        // An amended pair can leave just the helper's part
+                        // open. Only answer their exact question on this
+                        // private exchange, not an earlier offer or a cue
+                        // someone else reported.
+                        || Self::revises_share_with_cue(role, &s.text)
+                            && audience.len() == 1 && audience.contains(speaker)
+                            && self.state().actors.get(speaker).is_some_and(|a| a.name == role.helper)
+                            && matches!(last.events(), [request, effect, _]
+                                if request.sequence() == e.sequence()
+                                    && last.events().iter().all(|event| event.witnesses().len() == 2
+                                        && event.witnesses().contains(&self.seed.player)
+                                        && event.witnesses().contains(speaker))
+                                    && matches!(effect.outcome(), Effect::CreatorDialogue(d)
+                                        if d.gameplay.len() == 1 && d.gameplay[0].title == "Scene conversation"))
                         // A changed surface doesn't complete the player's share.
                         // A direct handoff followed by the helper's exact timing
                         // question can still authorize just the helper's job.

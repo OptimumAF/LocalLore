@@ -516,6 +516,35 @@ pub(super) fn past_question(draft: &str, speaker: &str) -> bool {
 /// A question followed by a change of mind is one turn. Only the
 /// uncommitted proposal may be withdrawn here. Existing jobs, conditions
 /// and fresh instructions go through the usual agreement checks.
+// Only the private recipient of a recorded call-off receives this context.
+// Keep the speaker's reply conversational, without reissuing the agreement.
+pub(super) fn revisit_withdrawal(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let role = scene.division.as_ref()?;
+    let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    let own = Engine::reciprocal_task(task);
+    let part = own.as_deref().unwrap_or(task);
+    let context = format!("Your partner called off the plan. You said {}. They now say {}. Nothing has happened.", json!(role.answer), json!(draft));
+    for prompt in [
+        format!("You are {}. {} {context} Remind them they cancelled, then ask what they want instead. Speak directly to them, two short sentences, no action.", scene.speaker, scene.disposition),
+        format!("{context} Ask your partner whether they still want you to {}. Keep the exact task. One short question only.", json!(part)),
+    ] {
+        let Some(line) = utter(prompt, generate) else { continue; };
+        let lower = line.to_lowercase();
+        if line.ends_with('?') && line.matches('?').count() == 1
+            && !line.contains(['*', '[', ']'])
+            && (lower.contains("called off") || lower.contains("cancel")
+                || lower.contains(&part.to_lowercase()))
+        {
+            return Some(line);
+        }
+    }
+    None
+}
+
 pub(super) fn reconsidered(
     scene: &WayfindingScene,
     draft: &str,

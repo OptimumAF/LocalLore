@@ -3423,14 +3423,14 @@ impl Engine {
         thanks
     }
 
-    fn live_pair_context(
-        &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
-    ) -> bool {
+    fn pair_context<'a>(
+        &'a self, role: &WorkDivisionView, speaker: &str,
+    ) -> Option<(&'a Receipt, Option<&'a Receipt>)> {
         // Follow only an uninterrupted private thread. A question can have
         // a generated reply or no gameplay step at all. Permission comes
         // from the player's cue and the original receipt, never NPC prose.
         let mut history = self.receipts().iter().rev();
-        let Some(mut last) = history.next() else { return false; };
+        let mut last = history.next()?;
         let private_pair = |receipt: &Receipt| receipt.events().iter().all(|e|
             e.witnesses().len() == 2 && e.witnesses().contains(speaker)
                 && e.witnesses().contains(&self.seed.player));
@@ -3452,10 +3452,44 @@ impl Engine {
             {
                 break;
             }
-            let Some(previous) = history.next() else { return false; };
-            if !private_pair(previous) { return false; }
+            let previous = history.next()?;
+            if !private_pair(previous) { return None; }
             last = previous;
         }
+        Some((last, history.next().filter(|r| private_pair(r))))
+    }
+
+    // An ambiguous cue after a withdrawal can prompt a conversation.
+    // It cannot restore either role or give permission to do the work.
+    pub(crate) fn withdrawn_work_cue(
+        &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> bool {
+        if role.step != "decline" || audience.len() != 1 || !audience.contains(speaker)
+            || self.state.actors.get(speaker).is_none_or(|actor| actor.name != role.helper)
+            || draft.contains(['?', '"', '“', '”', ';', '\n'])
+        {
+            return false;
+        }
+        let text = normalized(draft);
+        let cue = text.trim().trim_end_matches(['.', '!']).replace(',', "");
+        let cue = cue.strip_prefix("please ").unwrap_or(&cue);
+        if !matches!(Self::handoff_tail(cue).map(str::trim), Some("" | "now")) {
+            return false;
+        }
+        self.pair_context(role, speaker).is_some_and(|(last, _)| {
+            last.events().iter().any(|e| e.sequence() == role.source
+                && e.witnesses().len() == 2 && e.witnesses().contains(speaker)
+                && e.witnesses().contains(&self.seed.player)
+                && matches!(e.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|g| g.title == "Task called off"
+                        && g.division.as_ref().is_some_and(|d| d.source == role.source))))
+        })
+    }
+
+    fn live_pair_context(
+        &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
+    ) -> bool {
+        let Some((last, before)) = self.pair_context(role, speaker) else { return false; };
         // Keep the original audience rules for an immediate handoff.
         if last.events().iter().any(|event| {
             event.sequence() == role.source && event.witnesses().contains(&self.seed.player)
@@ -3489,11 +3523,7 @@ impl Engine {
                         if turn.gameplay.len() == 1 && turn.gameplay[0].title == "Scene conversation")
                     && matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker) =>
             {
-                let Some(previous) = history.next() else { return false; };
-                if !private_pair(previous)
-                {
-                    return false;
-                }
+                let Some(previous) = before else { return false; };
                 previous
             }
             _ => last,

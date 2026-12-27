@@ -1097,6 +1097,22 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(if current() { Fallback::Grounded } else { Fallback::Stale });
             }
+            if scene.withdrawn_work_cue {
+                if let Some(line) = division::revisit_withdrawal(&scene, &draft, &mut |r| attempt.generate(r)) {
+                    let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                    let label = "Revisit the cancelled plan";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                        &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation")
+                    {
+                        return CreatorInterpretation::LocalModel {
+                            candidate:CreatorActionCandidate { text, label:label.into() }, model_profile:profile,
+                        };
+                    }
+                }
+            }
             if listeners.is_empty() && scene.division.as_ref().is_some_and(|role|
                 locallore::engine::Engine::dismisses_pair(role, &draft))
             {

@@ -1309,6 +1309,21 @@ pub(super) fn pointed_possession(
         if candidates.next().is_some() || placement_actor_matches(&scene.speaker, actor) {
             return None;
         }
+        // The latest action is selected before the receipt is checked
+        // against the audience. An older public observation must not win
+        // just because a later one was private, or after changing rooms.
+        if scene.observed_action != scene.shared_observation {
+            // Never put the hidden item, speaker or action in this prompt.
+            let prompt = format!("Someone asks {}. You cannot tell which object they mean by 'it'. Ask them to identify the object in one brief question. Name no items or people.", json!(draft));
+            let line = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
+            let plain = line.to_lowercase();
+            if line.ends_with('?') && line.len() <= 100 && !line.contains(['.', '!', ':', ';'])
+                && tokens(&plain).any(|w| matches!(w, "what" | "which"))
+            {
+                return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+            }
+            return None;
+        }
         // A name alone is enough in the previous response only when
         // that same name is independently established by this placement.
         let answer = reply.to_lowercase().replace('’', "'");
@@ -1376,6 +1391,12 @@ pub(super) fn pointed_possession(
                     return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
                 }
             }
+        }
+        let prompt = format!("Source: {}. Whose {}? Reply with the name alone.",json!(sentence),item);
+        let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
+        let named = line.trim_end_matches('.').to_lowercase().replace('’', "'");
+        if named.trim_end_matches("'s") == name {
+            return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
         }
         return None;
     }

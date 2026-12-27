@@ -59,7 +59,9 @@ cursor, workspace mode and operation epoch. Late success and error responses mus
 still match that whole context. Story/lens/head changes synchronously remove old
 rows and selected records. Story/lens changes also reset derived search, inspected
 revision and change-trace parameters; a private Why key does not linger under a
-new lens. Return to play closes the browser, switches mode/observer to Play/Player
+new lens. Switching observers also clears unsent search and revision entries.
+Changing only the page size preserves them. Return to play closes the browser,
+switches mode/observer to Play/Player
 and clears the legacy private inspection. Source navigation checks its captured
 query epoch again after awaiting, including selection and status text.
 A stale current head shows no old results and offers

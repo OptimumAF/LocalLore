@@ -31,7 +31,9 @@ export function caseOutcomes(run: CuratedStatus, row: EvaluationCase) {
         lane: run.lane,
         binding: run.source_binding,
         status: row.status,
-        checks: row.checks.length,
+        checks: row.checks.map(({ id, stage, turn, status }) => ({
+            id, stage, turn, status,
+        })),
         failed: row.checks.filter((item) => item.status === "failed").length,
         turns: row.turns.map((t) => ({
             id: t.id,
@@ -39,7 +41,7 @@ export function caseOutcomes(run: CuratedStatus, row: EvaluationCase) {
             hash: t.canonical_sha256,
             phase: typeof t.phase === "string" && ["committed", "failed", "cancelled"].includes(t.phase)
                 ? t.phase : "unknown",
-            fallback: t.fallback === true,
+            fallback: typeof t.fallback === "boolean" ? t.fallback : null,
         })),
     };
 }

@@ -512,6 +512,60 @@ assert(!JSON.stringify(cu.get().curatedReference).includes(roleText));
 await cu.curatedOpen(token);
 assert.equal(cu.get().curatedStatus.run_id, token);
 assert.equal(cu.get().curatedReference.run, id);
+const comparisonHtml = (controller = cu) => renderToStaticMarkup(
+    createElement(EvaluationPanel, {
+        controller,
+        context: "curated|lab|omniscient",
+        allowed: true,
+    }),
+);
+assert(comparisonHtml().includes("All recorded check statuses match."));
+assert(comparisonHtml().includes("narration source unknown"));
+assert.deepEqual(Object.keys(cu.get().curatedReference.checks[0]).sort(), [
+    "id", "stage", "status", "turn",
+]);
+// Same total failures and state fingerprint, but a different assertion broke.
+const compareRun = structuredClone(curatedStatus);
+const [openCase] = compareRun.snapshot.report.cases;
+const [check] = openCase.checks;
+const other = { ...check, id: "gift-count" };
+openCase.checks.push(other);
+other.status = "passed";
+const compare = new EvaluationController(async (name, args) => {
+    if (name === "evaluation_catalog") return catalog;
+    if (args.action === "catalog") return curatedCatalog;
+    if (args.action === "open") return { ...structuredClone(compareRun), run_id: args.query.runId };
+    throw Error("unexpected comparison action");
+});
+compare.contextChanged("curated|lab|omniscient", true);
+await compare.show();
+await compare.curatedShow();
+await compare.curatedOpen(id);
+compare.keepCuratedReference();
+const openComparison = async () => {
+    await compare.curatedOpen(token);
+    return comparisonHtml(compare);
+};
+other.status = "failed";
+check.status = "passed";
+const difference = await openComparison();
+assert(difference.includes("Check differences (2)"));
+assert(difference.includes("failed → passed"));
+assert(difference.includes("passed → failed"));
+assert(difference.includes("State fingerprint matches"));
+assert(difference.includes("Review gift-count in the open run"));
+other.status = "unsupported";
+openCase.checks.push({ ...check, turn: null, id: "story-wide" });
+const partial = await openComparison();
+assert(partial.includes("passed → unsupported"));
+assert(partial.includes("missing → passed"));
+openCase.checks.push({ ...other });
+assert((await openComparison()).includes("Repeated checks or missing turn references"));
+openCase.checks.pop();
+other.turn = "foreign-turn";
+assert((await openComparison()).includes("Repeated checks or missing turn references"));
+compare.contextChanged("curated|play|player", false);
+assert.equal(compare.get().curatedReference, null);
 assert.equal(cu.get().curatedCase, "spent-potion");
 assert.equal(cu.get().curatedEvidence, null);
 assert.equal(cu.get().curatedTurn, null);

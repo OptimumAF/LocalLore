@@ -2988,43 +2988,30 @@ pub(super) fn opening_claim(
             let (_, actor, request) = request_source(opening, &question, &scene.speaker)?;
             let previous = scene.shared_previous_reply.as_deref()?;
             if !tokens(previous).any(|w| w == actor) { return None; }
-            let task = request.to_lowercase();
-            let verb = task.strip_prefix("let me ").and_then(|s| tokens(s).next())?;
-            let prompt = format!(
-                "You heard {} ask for permission: {}. A visitor asks {}. Name {} and briefly report \
-                 what they asked to do in indirect speech. The request is still open.",
-                actor, json!(request), json!(draft), actor
-            );
-            let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
-            let lower = line.to_lowercase();
-            let mut words = tokens(&lower);
-            if !words.next()?.eq_ignore_ascii_case(actor)
-                || !matches!(words.next()?, "asked" | "wanted" | "requested")
-                || !words.any(|w| w == verb)
-                || !tokens(&lower).all(|w| w.eq_ignore_ascii_case(actor)
-                    || tokens(&task).any(|t| w == t)
-                    || matches!(w, "asked" | "wanted" | "requested" | "to" | "for" | "permission"
-                        | "if" | "they" | "he" | "she" | "could"))
-                || line.contains('?')
-            {
-                return None;
-            }
-            let wire = json!({"act":"respond","original":draft,"line":line});
-            return Some((format!("Open scene: {wire}"), "Recall a request"));
+            (actor, request)
         }
     };
     let lower_claim = claim.to_lowercase();
     let terms: Vec<_> = tokens(&lower_claim).filter(|w| *w != "i").collect();
-    let prompt = format!(
-        "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
-         Report what {} said in one short sentence. Use their name. No other facts.",
-        scene.speaker, json!(draft), actor, json!(claim), actor
-    );
+    let prompt = if lower_claim.starts_with("let me ") {
+        format!(
+            "You are {}. {} asked for permission. Their exact words: {}. \
+             Say who spoke and quote their exact request in one sentence with their name.",
+            scene.speaker, actor, json!(claim)
+        )
+    } else {
+        format!(
+            "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
+             Report what {} said in one short sentence. Use their name. No other facts.",
+            scene.speaker, json!(draft), actor, json!(claim), actor
+        )
+    };
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     let lower = line.to_lowercase();
     let mut words = tokens(&lower);
     let name = actor.to_lowercase();
     let speech = lower.split_once(&name)?.1;
+    let is_request = lower_claim.starts_with("let me ");
     if tokens(speech).any(|w| w == "i" || w == "me")
         && !speech.contains(&format!("'{lower_claim}"))
         && !speech.contains(&format!("“{lower_claim}"))
@@ -3033,9 +3020,10 @@ pub(super) fn opening_claim(
         return None;
     }
     if line.contains('?') || !words.any(|w| w == name)
-        || !matches!(words.next()?, "said" | "says" | "claimed" | "told")
+        || !matches!(words.next()?, "said" | "says" | "claimed" | "told" | "asked")
+        || (is_request && !speech.contains(&lower_claim))
         || !terms.iter().all(|term| words.any(|w| w == *term))
-        || tokens(&lower).any(|w| w != name && !terms.contains(&w)
+        || tokens(&lower).any(|w| w != name && !(is_request && w == "asked") && !terms.contains(&w)
             && !matches!(w, "i" | "heard" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
     {
         return None;

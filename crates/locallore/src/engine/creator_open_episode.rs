@@ -87,6 +87,7 @@ struct Proposed {
     contact_count: Option<u8>,
     contact_report: Option<u64>,
     touch_source: Option<u64>,
+    movement_source: Option<u64>,
     observation_comparison: Option<ObservationComparison>,
     observation_account: Option<ObservationComparison>,
     practical_account: Option<PracticalAccount>,
@@ -1619,6 +1620,42 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    if let Some(reference) = p.movement_source {
+        // A model may point to the source of an indirect question. Resolve
+        // the observation afresh in this branch. No other effect can ride
+        // on this private, read-only answer.
+        let args = serde_json::from_str::<serde_json::Value>(
+            text.strip_prefix(PREFIX).ok_or(Error::Rule)?,
+        ).map_err(|_| Error::Rule)?;
+        if !recipe.observed_action() || p.act != Act::Respond
+            || audience.len() != 1 || !audience.contains(speaker)
+            || args.as_object().is_none_or(|map| map.len() != 4)
+            || !p.original.trim_end().ends_with('?')
+        {
+            return Err(Error::Rule);
+        }
+        let motion = engine.receipts().iter().rev().flat_map(|r| r.events().iter())
+            .find_map(|e| {
+                if e.sequence() != reference || !e.witnesses().contains(speaker)
+                    || !e.witnesses().contains(&engine.seed.player) {
+                    return None;
+                }
+                let Effect::CreatorDialogue(turn) = e.outcome() else { return None; };
+                turn.gameplay.iter().find_map(|g| {
+                    (g.source == reference).then_some(g.demonstration.as_deref()).flatten()
+                })
+            }).ok_or(Error::Rule)?;
+        let prefix = format!("I saw that {motion}. ");
+        let question = line.strip_prefix(&prefix).and_then(|q| q.strip_suffix('?')).ok_or(Error::Rule)?;
+        if question.is_empty() || question.len() > 200 || question.contains(['.', '!', '?', '\n']) {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Lead, "Witness recalls demonstration", line, source, Some(reference));
+        turn.reply = Some(line.to_owned());
+        return Ok(turn);
+    }
     if let Some(reference) = p.touch_source {
         // Only the four fields in the read-only answer are admissible.
         let args = serde_json::from_str::<serde_json::Value>(

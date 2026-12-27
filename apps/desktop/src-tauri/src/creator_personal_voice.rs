@@ -220,6 +220,36 @@ pub(super) fn take_floor(
 
 /// The model can choose how to distinguish movement from intent. It never
 /// receives a private gesture when a new listener joins the conversation.
+// A question can describe a past movement more specifically than it
+// describes an earlier conversation. Let the director distinguish that
+// from a fresh request, advice or a question about somebody else.
+pub(super) fn named_movement(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, u64)> {
+    let question = draft.trim().strip_suffix('?')?;
+    if question.contains(['?', '.', '!', ';', '"', '“', '”', '\n']) { return None; }
+    let terms = super::named_parties::tokens(question);
+    if !terms.iter().any(|s| matches!(s.as_str(), "i" | "me" | "my")) { return None; }
+    let mut sources = scene.shared_demonstrations.iter().filter(|(_, motion)| {
+        let words = super::named_parties::tokens(motion);
+        let matches = words.iter().filter(|w| w.len() >= 4
+            && !matches!(w.as_str(), "your" | "with" | "from" | "that" | "this")
+            && terms.contains(w)).collect::<std::collections::BTreeSet<_>>();
+        matches.len() >= 2
+    });
+    let (source, motion) = sources.next()?;
+    if sources.next().is_some() { return None; }
+    let prompt = format!("A visitor asks {}. You observed {}. Are they asking you to recall that movement (memory), or asking a different question, advice, what to do next, what another person saw or an imagined situation (other)?", json!(draft), json!(motion));
+    if super::division::ask_model(prompt, "topic", &["memory", "other"], 20, generate)? != "memory" {
+        return None;
+    }
+    let line = super::free_voice::gesture(&scene.speaker, &scene.disposition, draft, motion, true, generate)?;
+    let wire = json!({"act":"respond","line":line,"original":draft,"movement_source":source});
+    Some((format!("Open scene: {wire}"), *source))
+}
+
 pub(super) fn group_recall(
     draft: &str,
     movement: Option<&str>,

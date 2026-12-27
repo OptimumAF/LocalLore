@@ -172,10 +172,12 @@ function readRecent(value: string | null): string[] {
 function ShellDialog({
     title,
     onClose,
+    closeDisabled = false,
     children,
 }: {
     title: string;
     onClose: () => void;
+    closeDisabled?: boolean;
     children: ReactNode;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
@@ -201,6 +203,7 @@ function ShellDialog({
                     type="button"
                     className="shell-secondary"
                     onClick={onClose}
+                    disabled={closeDisabled}
                     autoFocus
                 >
                     Close
@@ -368,6 +371,23 @@ function TimelineNameForm({
             <small>Leave the name blank to use the default.</small>
             {feedback && <p role={error ? "alert" : "status"}>{feedback}</p>}
         </section>
+    );
+}
+
+function SaveArchiveDialog({
+    archive,
+    onClose,
+    children,
+}: {
+    archive: ArchiveController;
+    onClose: () => void;
+    children: ReactNode;
+}) {
+    const restoring = useSyncExternalStore(archive.subscribe, archive.restoring);
+    return (
+        <ShellDialog title="Save archives" onClose={onClose} closeDisabled={restoring}>
+            {children}
+        </ShellDialog>
     );
 }
 
@@ -1205,7 +1225,7 @@ export function ProductionShell({
 
     function closeOverlay() {
         if (overlay === "timelines") timeline?.hide();
-        if (overlay === "save-archives") archive?.hide();
+        if (overlay === "save-archives" && archive?.hide() === false) return;
         setOverlay(null);
     }
 
@@ -1922,7 +1942,7 @@ export function ProductionShell({
                 </ShellDialog>
             )}
             {overlay === "save-archives" && archive && !lab && (
-                <ShellDialog title="Save archives" onClose={closeOverlay}>
+                <SaveArchiveDialog archive={archive} onClose={closeOverlay}>
                     <ArchivePanel
                         archive={archive}
                         controller={c}
@@ -1949,7 +1969,7 @@ export function ProductionShell({
                         disabled={!canUseLab || !!s.pending}
                         onExport={() => requestLab(currentTitle ?? true)}
                     />
-                </ShellDialog>
+                </SaveArchiveDialog>
             )}
             {overlay === "timelines" && (
                 <ShellDialog title="Timelines" onClose={closeOverlay}>

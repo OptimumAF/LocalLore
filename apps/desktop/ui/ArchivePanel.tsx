@@ -108,7 +108,7 @@ export function ArchivePanel({
                 <>
                     <div className="panel-heading">
                         <h2 id="archive-title">Playable story archive</h2>
-                        <button onClick={() => currentPanel() && a.hide()}>
+                        <button disabled={a.restoring()} onClick={() => currentPanel() && a.hide()}>
                             Close playable archive
                         </button>
                     </div>
@@ -246,7 +246,9 @@ export function ArchivePanel({
                           ? "Waiting for you to choose a file."
                           : s.status?.phase === "validating" || !s.consent
                             ? "Reviewing archive…"
-                            : "Importing story…"}
+                            : restoreDigest
+                              ? "Restoring your adventure. Keep this window open until confirmation."
+                              : "Importing story…"}
                 </p>
             )}
             {!player && s.status && (

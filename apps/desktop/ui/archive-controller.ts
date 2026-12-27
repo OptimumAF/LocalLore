@@ -99,8 +99,13 @@ export class ArchiveController {
     show() {
         if (this.allowed) this.patch({ shown: true });
     }
+    // A native commit can win a cancellation race. Keep polling until the
+    // receipt has advanced the generation used by the next save.
+    restoring = () => this.state.busy && !!this.state.preview?.restore_file_sha256;
     hide() {
+        if (this.restoring()) return false;
         this.invalidate();
+        return true;
     }
     consent(value: boolean) {
         this.patch({ consent: value });

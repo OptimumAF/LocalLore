@@ -893,6 +893,53 @@ assert.throws(
     /Wire/,
 );
 
+// Closing Save archives must not discard the only receipt that advances
+// the profile's write generation. Cancellation can lose to a native commit.
+const commit = deferred();
+let profileGeneration = 8;
+let restoreReloads = 0;
+const delayedRestore = async (command, args) => {
+    if (command === "player_preferences") {
+        if (args.changes) {
+            if (args.generation !== profileGeneration) throw Error("StaleWriteGeneration");
+            return args.changes;
+        }
+        return { generation: profileGeneration, values: {} };
+    }
+    if (command === "archive_import_preview") return complete(41, restorePreview);
+    if (command === "archive_import") {
+        await commit.promise;
+        profileGeneration++;
+        return complete(42, {
+            version: 1,
+            status: "restored",
+            root: scope,
+            branches: 1,
+            committed_turns: 1,
+            restore_file_sha256: exactFile,
+        });
+    }
+    if (command === "archive_discard") return true;
+    throw Error(command);
+};
+await initializePlayerPreferences(delayedRestore);
+const inFlight = new ArchiveController(delayedRestore, async () => { restoreReloads++; });
+inFlight.contextChanged("picker|library", true);
+inFlight.show();
+await inFlight.previewImport(true);
+inFlight.consent(true);
+const restoringStory = inFlight.confirm();
+assert.equal(inFlight.hide(), false);
+assert.equal(inFlight.get().shown, true);
+assert.equal(inFlight.get().busy, true);
+commit.resolve();
+await restoringStory;
+await writePlayerPreference(draftKey, "After restoring");
+assert.equal(restoreReloads, 1);
+assert.equal(inFlight.get().result.status, "restored");
+assert.equal(inFlight.hide(), true);
+assert.equal(inFlight.get().shown, false);
+
 for (const restoring of [true, false]) {
     for (const stale of [false, true]) {
         const refreshStarted = deferred(),

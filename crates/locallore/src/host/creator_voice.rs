@@ -1446,7 +1446,6 @@ impl CreatorVoiceContext {
         if grounded_only {
             return None;
         }
-        let question = self.player_words.trim();
         if let Some(want) = &self.want {
             return Some(format!(
                 "{} {}",

@@ -864,6 +864,8 @@ pub(crate) async fn creator_turn_voice_for_player(
                     let direction = format!("Ask which {topic} they mean or what they noticed about it. Use the word {topic}. Don't assume you were there.");
                     if let Some(text) = free_voice::follow(context.speaker(), &context.speaking_style(),
                         &cue, &direction, &mut |r| generate(r))
+                        .filter(|s| named_parties::tokens(s).contains(&topic))
+                        .or_else(|| free_voice::ask_which(context.speaker(), &topic, &mut |r| generate(r)))
                         .filter(|s| named_parties::tokens(s).contains(&topic)
                             && context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
                             && !spoken_question::echoes_player(context.player_words(),s)
@@ -950,6 +952,36 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         return CreatorInterpretation::LocalModel {
                             candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
                         };
+                    }
+                }
+            }
+            // A past-tense question about an unshared cue isn't an invitation
+            // to invent a decision. Ask about the player's noun alone. Never
+            // look up what a different audience was doing.
+            if scene.shared_demonstrations.is_empty() && scene.received_motion_source.is_none()
+                && scene.last_imitation.is_none() && scene.signal_direction.is_none()
+                && scene.elsewhere_gesture.is_none() && scene.personal_words.is_none()
+                && scene.division.is_none() && scene.report_reply.is_none()
+                && original.as_ref().is_some_and(|p| !p.practical && !p.earns_ending && !p.runs_trial
+                    && !p.witnessed_reply && p.last_effect.is_none())
+                && draft.trim().strip_suffix('?').is_some_and(|q| !q.contains(['?', '.', ';', '!', '\n']))
+            {
+                let words = named_parties::tokens(&draft);
+                if let Some(topic) = words.last().filter(|t| matches!(t.as_str(), "gesture"|"signal"|"movement")
+                    && words.iter().any(|s|s=="did") && words.iter().any(|s|s=="you")
+                    && !words.iter().any(|s|matches!(s.as_str(),"if"|"and"|"me"|"i"))
+                    && !scene.recent.iter().chain(scene.opening_evidence.iter())
+                        .any(|s| named_parties::tokens(s).contains(t))) {
+                    if let Some(line) = free_voice::ask_which(&scene.speaker, topic, &mut |r| attempt.generate(r))
+                        .filter(|s| scene.unsupported_object(&draft,s).is_none()) {
+                        let text = format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line}));
+                        let label = "Ask which signal";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original:draft.clone(), label:label.into(), model_profile:Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,&text,Some(reading)).as_deref()==Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {candidate:CreatorActionCandidate{text,label:label.into()},model_profile:profile};
+                        }
                     }
                 }
             }

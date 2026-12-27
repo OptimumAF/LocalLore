@@ -232,6 +232,20 @@ pub(super) fn respect_boundary(
         && scene.unsupported_object(draft, line).is_none()).then(|| line.into())
 }
 
+pub(super) fn ask_which(
+    speaker: &str,
+    topic: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let line = follow(speaker, "", &format!("A visitor mentions a {topic}."),
+        &format!("Ask which {topic} they mean. Be brief. Use their noun and make no claim."),
+        generate)?;
+    let words = super::named_parties::tokens(&line);
+    (words.iter().any(|w| w == topic)
+        && !words.iter().any(|w| matches!(w.as_str(), "saw"|"says"|"told"|"decided"|"heard"|"gave"|"agreed")))
+        .then_some(line)
+}
+
 pub(super) fn gesture(
     speaker: &str,
     style: &str,

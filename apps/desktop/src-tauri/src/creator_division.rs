@@ -2966,8 +2966,15 @@ pub(super) fn pending_answer(
             let Some(line) = utter(prompt, &mut generate) else { continue };
             if Engine::checks_task_timing(task, &line) && !scene.assigns_self_as_other(&line)
             {
-                if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
-                    return Some(answer);
+                let label = "Check when to start";
+                let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                    "division":{"source":role.source,"step":"check_timing"}});
+                let text = format!("Open scene: {wire}");
+                if preview(&text, label).as_deref() == Some("Player followed through") {
+                    return Some(CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() },
+                        model_profile: profile.into(),
+                    });
                 }
             }
         }

@@ -3450,10 +3450,11 @@ impl Engine {
         draft: &str,
         audience: &BTreeSet<String>,
     ) -> bool {
+        let action = draft.trim().trim_end_matches(['.', '!']);
         if !Self::simple_pair(role, draft)
-            || draft.trim().trim_end_matches(['.', '!']).contains(['.', '!'])
+            || action.contains(['.', '!', '\n'])
             || Self::directed_work_gesture(role, draft).is_some()
-            || Self::paired_motion(role, draft, true).is_none()
+            || Self::own_motion(role, action).is_none()
         {
             return false;
         }
@@ -3506,12 +3507,16 @@ impl Engine {
     // the audience or turn an unaccepted proposal into a performance.
     fn verbal_handoff(&self, role: &WorkDivisionView, draft: &str) -> Option<String> {
         let action = self.direct_handoff(role, draft)?;
+        Self::own_motion(role, action)
+    }
+
+    fn own_motion(role: &WorkDivisionView, action: &str) -> Option<String> {
         if let Some(motion) = Self::paired_motion(role, action, true) {
             return Some(motion);
         }
         // The player may specify a means in place of the intended effect.
-        // Require the same predicate and target, an actual personal gesture
-        // and a separate explicit cue. Record the means only, never success.
+        // Require the same predicate and target and a personal gesture.
+        // Starting the helper's part still requires independent consent.
         let input = work_terms(action);
         let agreed = work_terms(&role.player_task);
         let [who, verb, object, with, ..] = &input[..] else { return None; };
@@ -3521,7 +3526,7 @@ impl Engine {
         {
             return None;
         }
-        Self::motion_at_landmark(draft)?;
+        Self::motion_at_landmark(&format!("{action}."))?;
         let own = action.split_once(' ')?.1;
         Some(format!("You {}.", Self::reciprocal_task(own)?))
     }
@@ -7237,7 +7242,7 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
-    if r.step == "pause" {
+    if matches!(r.step.as_str(), "pause" | "check_timing") {
         if !recipe.direct_duty_deferral() || r.helper_task.is_some() || r.player_task.is_some()
             || r.recipient.is_some() || r.choice.is_some() || r.reference_from.is_some()
             || r.reference_trial.is_some() || r.honor_visit_terms || r.confirm_mutual_condition
@@ -7245,9 +7250,30 @@ pub(super) fn accept(
             return Err(Error::Rule);
         }
         let role = engine.deferrable_duty(speaker, audience)
-            .filter(|role| Some(role.source) == r.source && (Engine::pauses_agreed_task(role, original)
-                || engine.defers_restart(role, speaker, audience, original)))
-            .ok_or(Error::Rule)?;
+            .filter(|role| Some(role.source) == r.source).ok_or(Error::Rule)?;
+        if r.step == "check_timing" {
+            // The helper can witness the movement without starting their own
+            // part. Keep the original agreement open for the answer.
+            let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+            if !engine.check_paused_part(&role, original, audience)
+                || !Engine::checks_task_timing(task, line)
+                || engine.duty_event_gate(role.source, speaker).is_some() {
+                return Err(Error::Rule);
+            }
+            let motion = Engine::own_motion(&role, original.trim().trim_end_matches(['.', '!']))
+                .ok_or(Error::Rule)?;
+            let mut turn = GameplayTurn::recall(original, recipe);
+            turn.input_kind = CreatorInputKind::Mixed;
+            turn.social_reply = true;
+            turn.record(CreatorGameplayKind::Performed, "Player followed through", &motion, source, r.source);
+            turn.effects.last_mut().ok_or(Error::Rule)?.demonstration = Some(motion);
+            turn.reply = Some(line.to_owned());
+            return Ok(turn);
+        }
+        if !Engine::pauses_agreed_task(&role, original)
+            && !engine.defers_restart(&role, speaker, audience, original) {
+            return Err(Error::Rule);
+        }
         if engine.duty_event_gate(role.source, speaker).is_some() {
             return Err(Error::Rule);
         }

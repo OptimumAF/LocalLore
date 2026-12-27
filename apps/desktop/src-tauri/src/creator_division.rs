@@ -2835,8 +2835,10 @@ pub(super) fn pending_answer(
             });
     }
     if scene.check_paused_part {
-        let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task), json!(draft));
-        let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task} now. Reply with the question only.");
+        let spoken = Engine::reciprocal_task(task);
+        let task_for_voice = spoken.as_deref().unwrap_or(task);
+        let prompt = format!("You are {}. {} You agreed to {}. I asked you to wait. Now I say {}. Ask me whether you should start your part now. One short question, first person, include your task.", scene.speaker, scene.disposition, json!(task_for_voice), json!(draft));
+        let repair = format!("Change this statement into a question by replacing will with should. Statement: I will {task_for_voice} now. Reply with the question only.");
         for prompt in [prompt, repair] {
             let Some(line) = utter(prompt, &mut generate) else { continue };
             if Engine::checks_task_timing(task, &line) && !scene.assigns_self_as_other(&line)
@@ -4364,6 +4366,23 @@ fn interpret_plan(
     if let Some(role) = record.filter(|role| role.helper == scene.speaker
         && Engine::multipart_handoff(role, draft))
     {
+        // A vague confirmation here cannot ground a subsequent “yes”.
+        // Ask about the original task when the handoff is direct, private
+        // and addressed to this speaker. Amended terms stay open.
+        let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+        let spoken = Engine::reciprocal_task(task);
+        let own = spoken.as_deref().unwrap_or(task);
+        if scene.co_listeners.is_empty() && !hazard && !quoted_cue {
+            let prompt = format!("You were going to {own}. Ask your partner if you should do exactly that now. Use the entire task in one question in the first person.");
+            let retry = format!("Change this statement into a question by replacing will with should. Statement: I will {own} now. Reply with the question only.");
+            for prompt in [prompt, retry] {
+                if let Some(line) = utter(prompt, &mut generate).filter(|s| Engine::checks_task_timing(task, s)) {
+                    if let Some(answer) = agreement_reply(draft, profile, &line, &preview) {
+                        return Some(answer);
+                    }
+                }
+            }
+        }
         let prompt = format!(
             "You are {}. You agreed to {} while the visitor would {}. They now say {}. You have not done your part. Check what they want you to do now. Ask one brief practical question about the mismatch in first person, no claims or promises. JSON reply.",
             scene.speaker, json!(role.helper_task), json!(role.player_task), json!(draft)

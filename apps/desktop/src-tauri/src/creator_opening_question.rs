@@ -1367,6 +1367,73 @@ pub(super) fn own_event(
                 "with" | "from" | "for" | "one" | "their" | "his" | "her" | "your"
             )
     };
+    // The speaker may have watched the player do something else with
+    // the same object since the opening. A matching later event gets
+    // first refusal; never let a failed retelling fall back to me.
+    if let Some((input, observation)) = &scene.shared_observation {
+        let plain = input.to_lowercase();
+        let said = observation.to_lowercase();
+        let stem = action.strip_suffix("ed").filter(|w| w.len() >= 3);
+        let overlap =
+            |w: &&str| key(w) && tokens(&plain).any(|t| t == *w) && tokens(&said).any(|t| t == *w);
+        let anchors = rest
+            .iter()
+            .copied()
+            .filter(overlap)
+            .collect::<std::collections::BTreeSet<_>>();
+        if anchors.len() >= 2 && stem.is_some() {
+            let stem = stem?;
+            if !plain.starts_with("i ")
+                || plain.contains(['?', '"', '“', '”', ';'])
+                || tokens(&plain).any(|w| {
+                    matches!(
+                        w,
+                        "might"
+                            | "not"
+                            | "never"
+                            | "if"
+                            | "or"
+                            | "would"
+                            | "could"
+                            | "will"
+                            | "may"
+                            | "want"
+                            | "plan"
+                            | "try"
+                            | "pretend"
+                            | "imagine"
+                    )
+                })
+                || !tokens(&said).any(|w| w == "you" || w == "your")
+                || !tokens(&plain)
+                    .collect::<Vec<_>>()
+                    .windows(2)
+                    .any(|w| matches!(w[0], "i" | "and") && (w[1] == stem || w[1] == *action))
+                || !tokens(&said).any(|w| {
+                    w.strip_prefix(stem)
+                        .is_some_and(|suffix| matches!(suffix, "" | "ing" | "ed" | "s"))
+                })
+                || rest.iter().any(|w| key(w) && !anchors.contains(w))
+            {
+                return None;
+            }
+            let prompt = format!("You are {}. A visitor did this: {}. You told them {}. Now they ask {}. Answer them directly in a single short sentence, starting with You and using the verb {action}. Only mention the observed action.", scene.speaker,json!(input),json!(observation),json!(draft));
+            let line = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
+            let lower = line.to_lowercase();
+            let reply: Vec<_> = tokens(&lower).collect();
+            if !reply.starts_with(&["you", action])
+                || line.contains(['?', ':', ';', '!'])
+                || reply[2..].iter().any(|w| {
+                    !connective(w) && !matches!(*w, "your" | "with") && !anchors.contains(w)
+                })
+                || !anchors.iter().all(|w| reply.contains(w))
+            {
+                return None;
+            }
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), "Recall the player's part"));
+        }
+    }
     let mut facts = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
         let plain = fact.to_lowercase();
         let anchors: std::collections::BTreeSet<_> = tokens(&plain)

@@ -879,6 +879,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             if listeners.is_empty() && draft.trim_end().ends_with('?') {
+                if scene.just_deferred {
+                    if let Some(answer) = division::recall_pause(&scene, &draft, &profile,
+                        &mut |r| attempt.generate(r), |text, label| {
+                            host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
+                                &listeners, text, Some(locallore::contracts::DialogueInterpretation {
+                                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                                }))
+                        })
+                    {
+                        return if current() { answer } else { fallback(Fallback::Stale) };
+                    }
+                }
                 if let Some(answer) = personal_voice::trip_account(
                     &scene, &draft, &profile, |request| attempt.generate(request),
                     |text, label| host.creator_checked_dialogue_record(
@@ -1339,7 +1351,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
             }
             if scene.division.as_ref().is_some_and(|role| {
-                scene.check_paused_part || scene.takes_visit_floor
+                scene.check_paused_part || scene.deferred_restart || scene.takes_visit_floor
                     || division::discussion_of_duty(&draft).is_some()
                     || locallore::engine::Engine::pauses_agreed_task(role, &draft)
                     || locallore::engine::Engine::named_work_activity(role, &draft)

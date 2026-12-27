@@ -1795,6 +1795,56 @@ fn voice_requirement(
     Some(line)
 }
 
+/// Keep the player's proposed fix distinct from the condition it is meant
+/// to satisfy. A suggestion is never a finding, a promise or a grant.
+fn method_check(
+    scene: &WayfindingScene,
+    draft: &str,
+    method: &str,
+    fact: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let rule = fact.to_lowercase();
+    let change = method.to_lowercase();
+    let important = |w: &str| w.len() > 3 && !connective(w)
+        && !matches!(w, "what" | "they" | "must" | "that" | "with" | "from"
+            | "before" | "after" | "each" | "every" | "when" | "this" | "their");
+    let topic = |w: &str| important(w) && !tokens(&rule).any(|r| r.trim_end_matches('s') == w.trim_end_matches('s'));
+    let details = tokens(&change).filter(|w| topic(w)).collect::<Vec<_>>();
+    if details.is_empty() { return None; }
+    let setting = format!(
+        "You are {}. Requirement: {}. My method: {}. I ask {}. Suggest one concrete check I can do next. Mention a detail of my method, not just the rule. No assurance or claim of permission.",
+        scene.speaker, json!(fact), json!(method), json!(draft)
+    );
+    for extra in ["", " Focus on the part I changed. Tell me what to look for."] {
+        let request = Generation {
+            role: Role::Narrator,
+            max_tokens: 72,
+            prompt: format!("{setting}{extra} Short spoken advice."),
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^(Check |Make sure |Look |Try |Test |Ask |See |Confirm |Find out |Verify )[^.!?:;\n]{10,145}[.]$"}},
+                "required":["reply"]})),
+        };
+        let Some(line) = generate(request).ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|value| value["reply"].as_str().map(str::to_owned))
+        else { continue };
+        let lower = line.to_lowercase();
+        let words = tokens(&lower).collect::<Vec<_>>();
+        let refers = |term: &str| words.iter().any(|w| w.trim_end_matches('s') == term.trim_end_matches('s'));
+        if details.iter().any(|w| refers(w))
+            && tokens(&rule).skip_while(|w| *w != "must").any(|w| important(w) && refers(w))
+            && !words.iter().any(|w| matches!(*w, "already" | "guaranteed" | "definitely" | "ignore" | "skip"))
+            && !scene.assigns_self_as_other(&line)
+            && !super::spoken_question::echoes_player(draft, &line)
+            && scene.unsupported_object(method, &line).is_none()
+        {
+            return Some(line);
+        }
+    }
+    None
+}
+
 /// A bare assessment after a visible change has no meaningful nouns
 /// of its own. Match the action against a unique shared requirement,
 /// leaving the action and witnesses to the original resolver.
@@ -1830,6 +1880,9 @@ pub(super) fn assess_change(
     )?;
     if intent != "assessment" {
         return None;
+    }
+    if let Some(advice) = method_check(scene, draft, performed, fact, &mut generate) {
+        return Some(advice);
     }
     // A concrete question can move the play forward even when the
     // change might satisfy the rule. Include the player's method and
@@ -1878,6 +1931,30 @@ pub(super) fn requirement(
 ) -> Option<(String, &'static str)> {
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let words: Vec<_> = tokens(&question).collect();
+    // Only the last turn shared by this audience can supply the missing
+    // method for a follow-up. A change of listener must not reveal it.
+    if matches!(words.first()?, &"what" | &"how" | &"which")
+        && words.contains(&"i") && words.iter().any(|w| matches!(*w, "check" | "test" | "verify"))
+        && !words.iter().any(|w| matches!(*w, "did" | "have" | "already" | "not" | "who"))
+        && scene.division.is_none() && scene.inquiry.is_none() && scene.report_reply.is_none()
+    {
+        if let Some((method, assessment)) = scene.shared_cue_context.first()
+            .and_then(|s| s.split_once('.'))
+            .filter(|(m, q)| m.starts_with("I ") && q.trim().ends_with('?'))
+        {
+            let lower = method.to_lowercase();
+            let method_terms = tokens(&lower).collect::<Vec<_>>();
+            if let Some(fact) = shared_requirement(scene, &method_terms, false) {
+                let prompt = format!("Earlier: {} Now: {}. Does the new question request a way to verify this same method? Choose same or other.", json!((method, assessment)), json!(draft));
+                if super::division::ask_model(prompt, "topic", &["same", "other"], 14, &mut generate).as_deref() == Some("same") {
+                    if let Some(line) = method_check(scene, draft, method, fact, &mut generate) {
+                        let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
+                        return Some((format!("Open scene: {wire}"), "Suggest a check"));
+                    }
+                }
+            }
+        }
+    }
     if !matches!(words.first()?, &"what" | &"whose" | &"which" | &"who")
         || !words
             .iter()

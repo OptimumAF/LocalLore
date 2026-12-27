@@ -975,16 +975,18 @@ fn visible_feature(
     // evidence on retry. The witness can still disagree.
     let shared = named_parties::tokens(context);
     let question = named_parties::tokens(request);
-    for prompt in [
-        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-        format!("We have the {name}. {detail} Suggest asking the witness if they saw this exact detail. Mention the detail itself. One short instruction in 15 words."),
-        format!("Here is the clue: {detail} Ask someone who was there whether they recognize the marking on the {name}. Mention the marking. One brief suggestion."),
+    let suggestion = r"^[^.!?*:\n()]{12,139}[.]$";
+    for (prompt, pattern) in [
+        (format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)), suggestion),
+        (format!("We have the {name}. {detail} Suggest asking the witness if they saw this exact detail. Mention the detail itself. One short instruction in 15 words."), suggestion),
+        (format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+            r"^(Ask |Check |See |Compare |Find out )[^.!?*:\n()]{12,150}[.]$"),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
             max_tokens: 105,
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-                "text":{"type":"string","pattern":r"^[^.!?*:\n()]{12,139}[.]$"}
+                "text":{"type":"string","pattern":pattern}
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };

@@ -2453,7 +2453,7 @@ pub(super) fn assess_attempt(
     // the final instruction often makes the speaker simply affirm it.
     let prediction_goal = if query.len() > 2 { query[2..].join(" ") } else { question.trim().to_owned() };
     let advice = (!tentative && prediction).then(|| format!(
-        "Setup already in place: {}. My question is about the effect: can this {}? Give one short instruction. What should I look or listen for to judge that effect?",
+        "Setup already in place: {}. The aim is to {}. Give one short instruction. What should I look or listen for to judge that effect?",
         json!(attempt), prediction_goal
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
@@ -2527,7 +2527,12 @@ pub(super) fn assess_attempt(
             && !lower.contains("the friend's ")
             && !lower.contains("your friend ")
     };
-    let line = spoken_line(&raw, draft, scene).filter(responds).or_else(|| {
+    // A confident yes or no answers a different question from how
+    // the player could tell. Give the model another chance to propose
+    // an observation, without upgrading a hypothesis to a finding.
+    let line = spoken_line(&raw, draft, scene).filter(responds).filter(|line| {
+        !prediction || !matches!(named_parties::tokens(line).first().map(String::as_str), Some("yes" | "no"))
+    }).or_else(|| {
         // When an assessment abstains, don't invent advice over a
         // possible handoff. Keep the whole draft for work negotiation.
         let terms = named_parties::tokens(question);
@@ -2545,7 +2550,7 @@ pub(super) fn assess_attempt(
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: if prediction {
-                format!("You are {}. Setup: {}. Aim: {}. Suggest a comparison with the original to decide what changed. One short spoken instruction.",scene.speaker,json!(attempt),prediction_goal)
+                format!("I want to {}. What difference should I look or listen for to tell whether it worked? Answer with one short instruction about the thing I want to check.", prediction_goal)
             } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,

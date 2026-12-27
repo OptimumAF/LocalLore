@@ -1794,6 +1794,7 @@ impl Engine {
                         condition = Some(event.join(" "));
                         true
                     }
+                    [prep, target] if prep == "for" && target == "me" => true,
                     [prep, ..] if prep == "for" => rest
                         .iter()
                         .any(|term| matches!(term.as_str(), "cue" | "signal" | "moment")),
@@ -2529,10 +2530,17 @@ impl Engine {
         }
         let offer = reply.text.trim_end_matches(['.', '!']).rsplit(['.', '!', '\n']).next()?.trim();
         let offer = normalized(offer);
-        let proposed = offer.strip_prefix("let me ")?;
+        let offer = offer.strip_prefix("yes, ").unwrap_or(&offer);
         let exact = normalized(job);
-        let tail = proposed.strip_prefix(&exact)?;
-        if !(tail.is_empty() || tail.starts_with(" for ")) || [ask, reply.text.as_str(), draft].iter().any(|s| {
+        let (lead, tail) = offer.split_once(&exact)?;
+        // Reuse the commitment check but require a direct first-person
+        // offer. Do not infer a task from something being discussed.
+        if !commits(offer, true) || !matches!(lead, "let me " | "i'll " | "i will " | "i can ")
+            || !(tail.is_empty() || tail.starts_with(" for "))
+        {
+            return None;
+        }
+        if [ask, reply.text.as_str(), draft].iter().any(|s| {
             let lower = normalized(s);
             lower.contains("n't") || lower.contains(['"', '“', '”', ';', '?'])
                 || words(&lower).any(|w| matches!(w.as_str(),

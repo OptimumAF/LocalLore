@@ -3231,9 +3231,16 @@ pub(super) fn respond_to_motion(
     }
     // Unquoted prose carries the same question as a quoted line. Keep
     // the first-person movement with its author when giving advice.
-    let performed = !proposed_pose && !surface_contact
+    let question = draft.rsplit(['.', '!', ';', '\n']).next().unwrap_or_default();
+    let terms = super::named_parties::tokens(question);
+    // A movement is context, not permission to replace a different question
+    // with a tip about the movement. Keep other questions on their normal path.
+    let advice = !proposed_pose && !surface_contact
+        && matches!(terms.first().map(String::as_str), Some("how" | "what"))
+        && terms.iter().any(|w| matches!(w.as_str(), "would" | "should" | "could" | "might"))
         && locallore::engine::Engine::visible_player_action(draft).as_deref() == Some(motion);
-    let direct_question = (follow_through || performed) && speech == draft && draft.trim_end().ends_with('?')
+    let wording = advice && terms.iter().any(|w| matches!(w.as_str(), "say" | "tell" | "phrase"));
+    let direct_question = (follow_through || advice) && speech == draft && draft.trim_end().ends_with('?')
         && draft.matches('?').count() == 1;
     let mut prompt = if direct_question {
         format!("A friend demonstrates an idea and asks you a question: {}. Answer their last question with a concrete possibility in one short sentence. Speak directly to them as you. They made the movement, you only watched.", json!(draft))
@@ -3272,7 +3279,7 @@ pub(super) fn respond_to_motion(
     for pass in 0..2 {
         // When the model echoed the question or attributed the gesture
         // to itself, separate what the visitor did from what they asked.
-        if pass == 1 && direct_question && performed {
+        if pass == 1 && direct_question && advice && !wording {
             prompt = format!("Someone shows you a gesture and asks for advice: {}. You watched them. Suggest one practical way they could use that gesture. Talk to them as you, keep it a possibility. A single sentence spoken aloud.", json!(draft));
         } else if pass == 1 && direct_question {
             let mut clauses = draft.split_inclusive(['.', '!', ';', '\n']).map(str::trim);
@@ -3286,7 +3293,14 @@ pub(super) fn respond_to_motion(
                 }
             }
         }
-        let generation = if direct_question && performed && pass == 0 {
+        let generation = if direct_question && wording {
+            request(
+                Role::Narrator,
+                format!("A visitor needs a suggestion for what to say: {}. Give a short sentence the visitor could say aloud to make that choice comfortable. Just the words, no quotation marks.",json!(draft)),
+                json!({"reply":{"type":"string","maxLength":162}}),
+                &["reply"],
+            )
+        } else if direct_question && advice && pass == 0 {
             // Ask for advice, not a declaration that the plan has worked.
             request(
                 Role::Narrator,
@@ -3316,12 +3330,12 @@ pub(super) fn respond_to_motion(
         } else {
             spoken_reply(&raw, draft, &scene.speaker)
         };
-        if direct_question && performed {
+        if direct_question && advice {
             // Prefer a concrete suggestion over a generic response. A past
             // report about bystanders can't make the proposed outcome real.
             line = line.filter(|reply| {
                 let terms = super::named_parties::tokens(reply);
-                (pass > 0 || alternative_uses_local_detail(reply, draft))
+                (pass > 0 || wording || alternative_uses_local_detail(reply, draft))
                     && !terms.windows(2).any(|w| w[0] == "my" && w[1] == "friend")
                     && (!terms.windows(2).any(|w| w[0] == "i" && matches!(w[1].as_str(), "watched"|"saw"))
                         || terms.iter().any(|w|matches!(w.as_str(),"could"|"might"|"try")))

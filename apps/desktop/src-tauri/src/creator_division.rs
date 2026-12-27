@@ -189,7 +189,12 @@ fn repair_report(
         "properties":{"reply":{"type":"string","pattern":r"^I [a-z]+ [^.!?\n]{2,130}[.]$"}},"required":["reply"]});
     let raw = generate(Generation {
         role: Role::Narrator, schema: Some(schema), max_tokens: 72,
-        prompt: format!("Rewrite this sentence in simple past tense: {}", json!(format!("I {task}."))),
+        // This repair follows two rejected accounts. Changing a determiner
+        // or possessive can silently move the action to another target.
+        prompt: format!(
+            "Edit only the first verb to put this sentence in simple past tense. Copy everything after that verb exactly, including all articles, pronouns and prepositions. Sentence: {}",
+            json!(format!("I {task}."))
+        ),
     }).ok()?;
     spoken_with_minimum(&raw, 3)
 }
@@ -1327,7 +1332,7 @@ pub(super) fn follow_through(
     } else {
         let task = if coordinated || scene.confirmed_restart {
             let cue = if scene.confirmed_restart {
-                format!("You last said {}. They gave you permission. Only your part is established.", json!(scene.shared_previous_reply))
+                format!("Your promise was {}. They are giving you the agreed cue. Only your part is established.", json!(role.answer))
             } else {
                 "The other person has finished their share.".to_owned()
             };
@@ -1360,7 +1365,7 @@ pub(super) fn follow_through(
             // A second attempt can lose the entire source or prepositional
             // phrase. Keep it in view without supplying the helper's answer.
             if let Some((_, detail)) = task.split_once(' ') {
-                format!("Say what you have just done. Use the present perfect tense. Keep every object and detail including {}. Start with I have. Task: {task}", json!(detail))
+                format!("Say what you just did. Use first person and the past tense. The exact words after the verb are {}. Keep them verbatim. Do not change whose things they are. Task: {task}", json!(detail))
             } else {
                 format!("Change 'I {task}' to the simple past tense. Reply only with that sentence in a JSON reply.")
             },

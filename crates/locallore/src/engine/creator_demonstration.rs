@@ -1652,7 +1652,7 @@ impl Engine {
     /// subject. Don't infer that saying, imagining or planning the act
     /// amounts to a demonstration, or reinterpret a saved single gesture.
     pub fn coordinated_gesture(text: &str) -> Option<String> {
-        physical_clauses(text, |clause| {
+        fn pair(clause: &str, allow_path: bool) -> Option<String> {
             let lower = clause.trim().to_lowercase();
             let (first, second) = lower.split_once(" and ")?;
             if !first.starts_with("i ") || first.contains(',') {
@@ -1661,11 +1661,22 @@ impl Engine {
             let second = second.strip_prefix("then ").unwrap_or(second);
             let second = second.strip_prefix("i ").unwrap_or(second);
             let second = format!("i {second}");
-            let a = Self::visible_player_action(first)?;
-            let b = Self::visible_player_action(&second).or_else(|| traced_path(&second))?;
+            let beat = |part: &str| {
+                Engine::visible_player_action(part)
+                    .or_else(|| if allow_path { traced_path(part) } else { None })
+            };
+            let a = beat(first)?;
+            let b = beat(&second)?;
             let b = b.strip_prefix("you ")?;
             Some(format!("{a} and {b}"))
-        })
+        }
+        // Preserve the first accepted pair in old multi-sentence turns.
+        physical_clauses(text, |c| pair(c, false))
+            .or_else(|| physical_clauses(text, |c| pair(c, true)))
+    }
+
+    pub fn proposed_path(text: &str) -> Option<String> {
+        physical_clauses(text, traced_path)
     }
 
     pub fn visible_player_action(text: &str) -> Option<String> {

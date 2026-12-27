@@ -2809,9 +2809,8 @@ pub(super) fn respond_to_motion(
         }
     } else if proposed_pose {
         let prompt = if locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion) {
-            // Each part already passed the literal movement rules. Asking
-            // whether two actions are *a single* gesture discards the second.
-            format!("Read this roleplay turn: {}. Are the physical actions narrated as happening now (performed), or only discussed, imagined or planned (other)?", json!(draft))
+            // Both parts belong to this player and must be happening now.
+            format!("Read this roleplay turn: {}. Is this entire observation consistent with movements the player makes now: {}? Choose performed for both visible actions, other if either is only discussed, imagined, planned, or performed by somebody else.", json!(draft), json!(motion))
         } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
             locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
         ).filter(|s| s.len() < draft.len() && draft.trim_end_matches(['”', '"', '’']).ends_with('?')) {
@@ -2986,10 +2985,11 @@ pub(super) fn respond_to_motion(
             "Scene conversation",
         ));
     }
-    if proposed_pose && locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion)
+    if proposed_pose && (locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion)
+        || locallore::engine::Engine::proposed_path(draft).as_deref() == Some(motion))
         && (!draft.contains('?') || checks_shown_motion(draft))
     {
-        let prompt = format!("Speak as {}. {} The visitor just showed you a two-part gesture: {}. They say {}. Ask a brief question about how the parts relate to each other. Use one specific detail. Don't assign a meaning to the movement.",scene.speaker,scene.disposition,json!(motion),json!(draft));
+        let prompt = format!("Speak as {}. {} The visitor just showed you this gesture: {}. They say {}. Ask one short question about what you should watch for. Use one specific detail. Don't assign a meaning to the movement.",scene.speaker,scene.disposition,json!(motion),json!(draft));
         if let Some(line) = generate(request(Role::Narrator, prompt,
             json!({"text":{"type":"string","maxLength":152}}), &["text"]))
             .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))

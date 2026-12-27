@@ -1686,9 +1686,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // a request for a new line of dialogue. Let the director assess
             // the whole turn before a speech-only interpretation consumes it.
             let literal_motion = locallore::engine::Engine::visible_player_action(&draft);
-            let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft);
+            let pair = locallore::engine::Engine::coordinated_gesture(&draft);
+            let proposed_motion = locallore::engine::Engine::proposed_player_pose(&draft)
+                .or_else(|| locallore::engine::Engine::proposed_path(&draft));
             let recruit = wayfinding::invites_companion(&scene, &draft);
-            let speech_only = literal_motion.is_none() && proposed_motion.is_none();
+            let speech_only = pair.is_none() && literal_motion.is_none() && proposed_motion.is_none();
             let conversational = original.as_ref().is_some_and(|preview|
                 !preview.earns_ending && !preview.practical && !preview.runs_trial
                     && !preview.witnessed_reply && preview.last_effect.is_none())
@@ -3042,7 +3044,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 return fallback(Fallback::Grounded);
             }
-            let pair = locallore::engine::Engine::coordinated_gesture(&draft);
             let known_motion = scene.surface_contact.clone()
                 .or_else(|| pair.is_none().then_some(literal_motion).flatten());
             let proposed_motion = pair.or(proposed_motion);

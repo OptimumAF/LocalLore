@@ -1223,7 +1223,10 @@ impl Host {
                     && matches!(&r.request().intent,
                     Intent::Dialogue { interpretation: Some(i), .. }
                     | Intent::GroupDialogue { interpretation: Some(i), .. }
-                        if i.label == "Discuss possible terms")
+                        if i.label == "Discuss possible terms"
+                            || (matches!(i.label.as_str(), "Consider the proposal" | "Discuss a possibility")
+                                && draft.trim_end().ends_with('?')
+                                && draft.split_whitespace().any(|s| s.eq_ignore_ascii_case("if"))))
             }),
             last_heard_with: engine.receipts().last().and_then(|r| {
                 let first = r.events().iter().find(|e| matches!(e.outcome(),

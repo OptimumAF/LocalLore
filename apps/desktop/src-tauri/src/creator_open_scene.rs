@@ -1177,7 +1177,7 @@ pub(super) fn discuss_terms(
         // factual questions back through the normal evidence paths.
         let topic = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Identify what the question {} asks about. Is it a fact about the world, a new topic, or the possible arrangement {}? Return topic as fact, different or arrangement.", json!(draft),json!(proposal)),
+            prompt: format!("Proposal: {}. Follow-up: {}. Does the follow-up concern a possible difficulty with the proposal or its terms (arrangement), known evidence (fact), or an unrelated subject (different)?", json!(proposal),json!(draft)),
             schema: Some(json!({"type":"object","properties":{"topic":{"enum":["fact","different","arrangement"]}},
                 "required":["topic"],"additionalProperties":false})),
             max_tokens: 18,
@@ -1189,9 +1189,13 @@ pub(super) fn discuss_terms(
             .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
             .map_or(proposal.as_str(), |(_, request)| request.trim());
         let aim = if who { "Say who you would choose from the proposal and why, without committing them." }
-            else { "Explain one detail of your idea without deciding for anyone else." };
+            else { "Address the concern in this question. Say how the proposal might work or where it would fail, without deciding for anyone else." };
         [
-            format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft)),
+            if !who && question.split_whitespace().any(|w| w.eq_ignore_ascii_case("if")) {
+                format!("Someone asks you: {} Reply with a specific alternative that would work under that condition. One short sentence, in plain everyday words. The idea being questioned was {}.", json!(draft), json!(proposal))
+            } else {
+                format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft))
+            },
             if who {
                 format!("You just said: {}. Your colleague asks {}. Respond with a short proposed role assignment from this idea: {focus} Refer to the person or group directly. One sentence.", json!(reply), json!(draft))
             } else {
@@ -1207,6 +1211,7 @@ pub(super) fn discuss_terms(
         }).ok()?;
         if let Some(line) = spoken_line(&raw, draft, scene)
             .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!'])
+                && !s.split_inclusive(['.', '?', '!']).any(|part| commitment(part, "accept"))
                 && !scene.shared_previous_reply.as_ref().is_some_and(|p| spoken_question::echoes_player(p, s)))
         {
             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));

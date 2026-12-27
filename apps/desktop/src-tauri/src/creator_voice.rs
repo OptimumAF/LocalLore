@@ -1647,6 +1647,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                             return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
                         }
                         let words = wayfinding::tokens(&draft);
+                        // An objection to shared advice can introduce a condition
+                        // without repeating the idea. Only speech may result.
+                        if scene.previous_consultation && words.iter().any(|w| w == "if") {
+                            if let Some(text) = open_scene::discuss_terms(&scene, &draft, false, |r| attempt.generate(r)) {
+                                return Some(text);
+                            }
+                        }
                         if !words.windows(2).any(|w| w[1] == "we"
                             && matches!(w[0].as_str(), "could" | "would" | "might" | "should" | "can"))
                             || !wayfinding::collective_option(&draft, &mut |r| attempt.generate(r))

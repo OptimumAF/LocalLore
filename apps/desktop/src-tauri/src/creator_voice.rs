@@ -1133,7 +1133,8 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 && p.last_effect.is_none())
             {
                 let target_reply = scene.unresolved_inspection.as_ref().is_some_and(|(ask, reply)| {
-                    locallore::engine::Engine::target_still_missing(ask, reply, &draft)
+                    division::withdraws_inspection(&draft)
+                        || locallore::engine::Engine::target_still_missing(ask, reply, &draft)
                         || locallore::engine::Engine::clarified_inspection(ask, reply, &draft).is_some()
                 });
                 if scene.division.is_none() && scene.open_responsibility.is_none()

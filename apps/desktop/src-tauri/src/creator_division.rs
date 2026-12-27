@@ -336,6 +336,14 @@ fn addressed(clause: &str) -> Option<&'static str> {
         .find(|prefix| lower.starts_with(prefix))
 }
 
+// Only pure withdrawals can close a clarification. A second clause
+// containing another proposal must reach the ordinary director intact.
+pub(super) fn withdraws_inspection(draft: &str) -> bool {
+    let lower = draft.to_lowercase().replace('’', "'");
+    let mut clauses = lower.split(['.', '!', ';']).map(str::trim).filter(|s| !s.is_empty()).peekable();
+    clauses.peek().is_some() && clauses.all(Engine::withdraws_proposal)
+}
+
 pub(super) fn inspect_alone(
     scene: &WayfindingScene, draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
@@ -343,15 +351,7 @@ pub(super) fn inspect_alone(
     // An imperative with no new target cannot settle the speaker's
     // question. Only continue an exchange that this audience heard.
     let context = scene.unresolved_inspection.as_ref();
-    if let Some((ask, question)) = context.filter(|_| {
-        !draft.contains('?') && draft.split_whitespace().count() <= 12
-            && draft.split(['.', '!', ';']).any(open_scene::improv::rethinking)
-    }) {
-        let decision = ask_model(format!(
-            "I asked {}. You asked {}. My answer is {}. Is there a new task or action in my answer? Choose withdraw if I just changed my mind. Choose new if I propose or do anything else.",
-            json!(ask), json!(question), json!(draft)
-        ), "intent", &["withdraw", "new"], 24, &mut generate)?;
-        if decision != "withdraw" { return None; }
+    if context.is_some() && withdraws_inspection(draft) {
         let prompt = format!(
             "As {}, reply to {}. They no longer need you to check anything. Respect that decision in a few friendly words, without promises or questions.",
             scene.speaker, json!(draft)
@@ -391,7 +391,7 @@ pub(super) fn inspect_alone(
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: if let Some((ask, reply)) = context.filter(|_| direct.is_none()) {
-                format!("You are {}. They asked {}. You replied {}. They answered {} but did not name a target for your check. Ask what else they want you to check. No promises or new objects.",
+                format!("You are {}. They asked {}. You replied {}. They answered {} but did not name a target for your check. Ask which other thing to check. Do not name any objects. No promises.",
                     scene.speaker, json!(ask), json!(reply), json!(draft))
             } else { format!(
                 "You are {}. {} Your friend asks {}. Ask which thing to examine. Do not volunteer or assume a target.",

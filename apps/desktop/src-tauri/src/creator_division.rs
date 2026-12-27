@@ -338,16 +338,26 @@ pub(super) fn inspect_alone(
     scene: &WayfindingScene, draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let task = Engine::individual_inspection(draft)?;
-    // This candidate creates a durable duty. An adverb or pronoun by
-    // itself does not identify a new target. Keep the replay parser for
-    // older accepted jobs unchanged and ask before recording a new one.
+    // An imperative with no new target cannot settle the speaker's
+    // question. Only continue an exchange that this audience heard.
+    let direct = Engine::individual_inspection(draft);
+    let task = direct.or_else(|| {
+        let previous = scene.shared_cue_context.first()?;
+        let task = Engine::individual_inspection(previous)?;
+        (scene.shared_previous_reply.as_deref()?.ends_with('?')
+            && Engine::visual_duty_reference(draft, task))
+            .then_some(task)
+    })?;
     let words = named_parties::tokens(task);
-    if words.iter().any(|w| w == "then") { return None; }
-    if !words.iter().skip(1).any(|w| !matches!(w.as_str(),
+    if words.iter().any(|w| w == "then") {
+        return None;
+    }
+    // Don't change the historical parser. An accepted job must still
+    // replay, even if the new director would ask for its target.
+    let missing = !words.iter().skip(1).any(|w| !matches!(w.as_str(),
         "at" | "for" | "it" | "that" | "this" | "them" | "these" | "those"
-        | "there" | "again" | "now" | "please" | "more" | "once"))
-    {
+        | "there" | "again" | "now" | "please" | "more" | "once"));
+    if missing {
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!(
@@ -369,6 +379,7 @@ pub(super) fn inspect_alone(
         let wire = json!({"act":"respond","original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), "Scene conversation"));
     }
+    direct?;
     let intent = ask_model(format!(
         "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
         "intent", &["inspection", "other"], 18, &mut generate)?;

@@ -1317,10 +1317,19 @@ pub(super) fn pointed_possession(
         {
             return None;
         }
-        let prompt = format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(source),without_determiner(pointed));
+        // A possessive answer can identify the person, but only the
+        // independent event above proves who actually placed the item.
+        let prompt = format!("Source: {}. Question: {}. Reply with the name alone.", json!(source),json!(draft));
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
-        if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
-            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":actor})));
+        let named = reply.split_once("'s ").or_else(|| reply.split_once("’s ")).map(|(name, _)| name);
+        let answer = if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
+            line.trim_end_matches('.')
+        } else {
+            named.filter(|name| name.eq_ignore_ascii_case(actor))?
+        };
+        if !answer.is_empty() {
+            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":answer})));
+
         }
         return None;
     }
@@ -1353,36 +1362,19 @@ pub(super) fn pointed_possession(
     if let Some((actor, _, description, _)) = association {
         let name = actor.to_lowercase();
         let object = description.split_once(' ')?.1.to_lowercase();
-        let prompts = [
-            format!("Source: {}. Whose {}? Reply with the possessive form of the name and the object.",json!(sentence),item),
-            format!("A friend asks whose {} this is. Evidence: {}. Answer with the name followed by the item.",item,json!(sentence)),
-        ];
-        for (index, prompt) in prompts.into_iter().enumerate() {
-            let reply = if index == 0 {
-                super::division::utter_with_minimum(prompt, 2, &mut generate)
-            } else {
-                // If the narrator omits the object, request a noun phrase.
-                // Both the name and the description still need independent checks.
-                let schema = json!({"type":"object","properties":{"reply":{
-                    "type":"string","pattern":r"^[A-Z][A-Za-z -]{1,35}'s [a-zA-Z -]{3,65}[.]$"
-                }},"required":["reply"],"additionalProperties":false});
-                let raw = generate(Generation {
-                    role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 60,
-                }).ok()?;
-                serde_json::from_str::<Value>(&raw).ok()?["reply"].as_str().map(str::to_string)
-            };
-            let Some(reply) = reply else { continue; };
-            let line = reply.split_inclusive('.').next()?.trim();
-            let plain = line.trim_end_matches('.').to_lowercase().replace('’', "'");
-            let claim = plain.strip_prefix("it's ").or_else(|| plain.strip_prefix("that's "))
-                .or_else(|| plain.strip_prefix("it is ")).unwrap_or(&plain);
-            let names_item = claim.strip_prefix(&format!("{name}'s "))
-                .is_some_and(|thing| thing == item || thing == object);
-            let names_person = claim.strip_suffix(&format!(" belongs to {name}"))
-                .or_else(|| claim.strip_suffix(&format!(" is {name}'s")))
-                .is_some_and(|thing| without_determiner(thing) == item || without_determiner(thing) == object);
-            if names_item || names_person {
-                return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
+        let prompt = format!("Source: {}. Whose {}? Reply with the possessive form of the name and the object.",json!(sentence),item);
+        let reply = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
+        // Small narrators sometimes surround their actual answer with
+        // an explanation. Keep only a complete phrase they generated.
+        for words in [&item, &object] {
+            let phrase = format!("{name}'s {words}");
+            let width = phrase.split_whitespace().count();
+            for group in reply.split_whitespace().collect::<Vec<_>>().windows(width) {
+                let generated = group.join(" ");
+                let line = generated.trim_matches(['"', '“', '”', '‘', '’', '\'', '.']);
+                if line.replace('’', "'").eq_ignore_ascii_case(&phrase) {
+                    return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
+                }
             }
         }
         return None;

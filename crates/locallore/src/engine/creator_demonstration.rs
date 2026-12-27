@@ -749,20 +749,23 @@ fn relative_pose(sentence: &str) -> Option<String> {
 // from or whether it stayed in place. Propose only the coordinated
 // first-person beat. Never inherit a subject through speech or a condition.
 fn body_follow_through(sentence: &str) -> Option<String> {
-    let parts = action_tokens(sentence)?;
-    let [_, setup, article, rest @ ..] = parts.as_slice() else { return None; };
+    // action_tokens intentionally stops before the first conjunction.
+    // Check the entire clause for conditions, then validate both sides.
+    let setup_words = action_tokens(sentence)?;
+    let [_, setup, article, rest @ ..] = setup_words.as_slice() else { return None; };
     if excluded_pose_verb(setup) || !matches!(article.as_str(), "a" | "an" | "the") {
         return None;
     }
-    let at = rest.iter().position(|s| s == "and")?;
-    let [item @ .., prep, owner, site] = &rest[..at] else { return None; };
+    let [item @ .., prep, owner, site] = rest else { return None; };
     if !(1..=3).contains(&item.len()) || owner != "my" || !personal_surface(site)
         || !matches!(prep.as_str(), "in" | "into" | "on" | "over" | "across" | "against" | "around")
         || item.iter().any(|w| !w.chars().all(char::is_alphabetic)) {
         return None;
     }
-    let tail = &rest[at + 1..];
-    let tail = tail.strip_prefix(&["i".into()]).unwrap_or(tail);
+    let words: Vec<_> = words(sentence).collect();
+    let (link, tail) = words.strip_prefix(setup_words.as_slice())?.split_first()?;
+    if link != "and" { return None; }
+    let tail = if tail.first()?.as_str() == "i" { &tail[1..] } else { tail };
     owned_surface(tail.get(1..)?)?;
     movement(&format!("I {}", tail.join(" ")))
 }

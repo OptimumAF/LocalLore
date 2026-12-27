@@ -2021,14 +2021,14 @@ impl Engine {
     }
 
     /// The previous question may still be missing its target. A negative
-    /// answer or an objectless cue supplies no target. Look through one
-    /// such exchange only if both private receipts have the same audience.
+    /// answer followed by a cue supplies no target. Look through a short
+    /// chain only while each exchange asks the same private clarification.
     pub(crate) fn unresolved_inspection(
         &self, speaker: &str, audience: &BTreeSet<String>,
     ) -> Option<(String, String)> {
         if audience.len() != 1 || !audience.contains(speaker) { return None; }
-        let mut follow_up = None;
-        for receipt in self.receipts().iter().rev().take(2) {
+        let mut follow_ups = Vec::new();
+        for receipt in self.receipts().iter().rev().take(4) {
             let [first, middle, last] = receipt.events() else { return None; };
             let (Effect::Said(request), Effect::CreatorDialogue(change), Effect::Said(reply)) =
                 (first.outcome(), middle.outcome(), last.outcome()) else { return None; };
@@ -2044,21 +2044,29 @@ impl Engine {
             }
             if let Some(task) = Self::individual_inspection(&request.text) {
                 if !Self::missing_inspection_target(task)
-                    || follow_up.is_some_and(|line| !Self::target_still_missing(&request.text, &reply.text, line))
+                    || follow_ups.iter().any(|&line| !Self::target_still_missing(&request.text, &reply.text, line))
                 {
                     return None;
                 }
                 return Some((request.text.clone(), reply.text.clone()));
             }
-            follow_up = Some(request.text.as_str());
+            follow_ups.push(request.text.as_str());
         }
         None
     }
 
     pub fn target_still_missing(request: &str, reply: &str, draft: &str) -> bool {
-        Self::individual_inspection(request)
-            .is_some_and(|task| Self::visual_duty_reference(draft, task))
-            || normalized(draft).strip_prefix("not ")
+        // A bare handoff cannot identify a missing object. Match the whole
+        // utterance so a cancellation or a replacement can still take over.
+        let line = normalized(draft.trim().trim_end_matches(['.', '!']));
+        let cue = line.strip_prefix("please ").unwrap_or(&line);
+        Self::individual_inspection(request).is_some_and(|task| {
+            Self::missing_inspection_target(task)
+                && (Self::visual_duty_reference(draft, task)
+                    || Self::handoff_tail(cue).is_some_and(|tail|
+                        matches!(tail.trim(), "" | "now" | "please")))
+        })
+            || line.strip_prefix("not ")
                 .is_some_and(|object| Self::clarified_inspection(request, reply, object).is_some())
     }
 

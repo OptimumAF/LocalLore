@@ -5363,7 +5363,9 @@ fn interpret_plan(
             .then(|| {
                 let task = own_task?;
                 let (verb, target) = task.split_once(' ')?;
-                if !verb.eq_ignore_ascii_case("invite") {
+                // Both forms delegate a request, not the recipient's answer.
+                // Require the named recipient directly before the infinitive.
+                if !verb.eq_ignore_ascii_case("invite") && !verb.eq_ignore_ascii_case("ask") {
                     return None;
                 }
                 let name = record?.recipient.as_deref()?;
@@ -5375,7 +5377,7 @@ fn interpret_plan(
                 })
             })
             .flatten();
-        let personal_request = next == "carry" && !plain
+        let personal_request = invitation.is_none() && next == "carry" && !plain
             && own_task.is_some_and(|task| task.starts_with("ask ") && task.contains(" to "))
             && opening == "Would you";
         let destination = record.filter(|_| next == "carry" && plain)

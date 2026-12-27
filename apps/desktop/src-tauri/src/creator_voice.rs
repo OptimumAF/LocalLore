@@ -1060,6 +1060,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            if revision == 0 && scene.recent.is_empty()
+                && original.as_ref().is_none_or(|p| !p.runs_trial && !p.earns_ending && !p.practical)
+            {
+                if let Some(text) = division::initial_overlap(&scene, &draft, |r| attempt.generate(r)) {
+                    let label = "Ask about a past observation";
+                    let reading = locallore::contracts::DialogueInterpretation {
+                        original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                    };
+                    if current() && host.creator_checked_dialogue_effect(&session, &scope, revision,
+                        &speaker, &listeners, &text, Some(reading)).as_deref() == Some("Scene conversation")
+                    {
+                        return CreatorInterpretation::LocalModel {
+                            candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                        };
+                    }
+                }
+            }
             // Check the complete question before treating a conditional
             // boundary as a division of work or inventing a new prop.
             if spoken_question::framed_alternative(&draft) {

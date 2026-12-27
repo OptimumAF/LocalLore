@@ -547,6 +547,51 @@ pub(super) fn reconsidered(
         })
 }
 
+// A past time reference in the player's half is evidence against treating
+// either half as a new promise. It is not evidence that the scene happened.
+fn past_overlap(draft: &str) -> Option<(&str, &str)> {
+    Engine::simultaneous_work(draft).filter(|(_, player)| {
+        player.split_whitespace().next().is_some_and(|word|
+            matches!(word.to_ascii_lowercase().as_str(), "was" | "had" | "did"))
+    })
+}
+
+pub(super) fn initial_overlap(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let (request, context) = past_overlap(question)?;
+    let subject = request.get(addressed(request)?.len()..)?.trim();
+    let (sense, object) = subject.split_once(' ')?;
+    if !matches!(sense.to_lowercase().as_str(), "see" | "hear" | "feel")
+        || !scene.perception_limits.is_empty() || question.contains(['"', '“', '”', ','])
+    {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    // If the setting actually places the player in that moment,
+    // leave it to the normal witness path.
+    if context.split_whitespace().skip(1).next().is_none_or(|action|
+        opening.to_lowercase().contains(&action.to_lowercase()))
+    {
+        return None;
+    }
+    let prompt = format!("Your partner asks {}. You have no record of that exact moment. Speak in first person. Say whether you can remember perceiving {} at that time. Express uncertainty. No advice or new actions. One short sentence.", json!(draft), json!(object));
+    let line = utter(prompt, &mut generate)?;
+    let lower = line.to_lowercase().replace('’', "'");
+    let topic = object.to_lowercase();
+    let anchor = topic.split_whitespace().max_by_key(|word| word.len())?;
+    if !lower.contains(anchor) || !lower.split_whitespace().any(|w|
+        matches!(w, "not" | "unsure" | "uncertain" | "no") || w.ends_with("n't"))
+        || scene.assigns_self_as_other(&line)
+    {
+        return None;
+    }
+    Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})))
+}
+
 // Two people and two explicit clauses. Let the director judge whether
 // this is a proposal, without making it copy the assignments from memory.
 pub(super) fn paired_request<'a>(draft: &'a str, speaker: &str) -> Option<(&'a str, &'a str)> {
@@ -601,10 +646,7 @@ fn terms(
     // The modal in "could you ... while I was ..." is ambiguous
     // in isolation. A past subordinate clause describes a recollection,
     // never a job the player is offering to take on now.
-    if Engine::simultaneous_work(draft).is_some_and(|(_, player)| {
-        player.split_whitespace().next().is_some_and(|word|
-            matches!(word.to_ascii_lowercase().as_str(), "was" | "had" | "did"))
-    }) {
+    if past_overlap(draft).is_some() {
         return None;
     }
     let action_first = action_and_request(draft);

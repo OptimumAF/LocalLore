@@ -5231,6 +5231,25 @@ fn interpret_plan(
             None
         };
         let subject = spoken_subject.as_deref().unwrap_or(subject);
+        // The invitation itself is the promised act. Its recipient
+        // decides whether to take the role, not whether we should ask.
+        // Keep this at generation time so old transcripts still replay.
+        let invitation = (next == "carry" && !plain)
+            .then(|| {
+                let task = own_task?;
+                let (verb, target) = task.split_once(' ')?;
+                if !verb.eq_ignore_ascii_case("invite") {
+                    return None;
+                }
+                let name = record?.recipient.as_deref()?;
+                [name, name.split_whitespace().next()?].into_iter().find_map(|who| {
+                    target.get(..who.len())?.eq_ignore_ascii_case(who)
+                        .then_some(())?;
+                    let role = target.get(who.len()..)?.strip_prefix(" to ")?;
+                    (!role.is_empty()).then_some(role)
+                })
+            })
+            .flatten();
         let personal_request = next == "carry" && !plain
             && own_task.is_some_and(|task| task.starts_with("ask ") && task.contains(" to "))
             && opening == "Would you";
@@ -5268,6 +5287,12 @@ fn interpret_plan(
         } else if let Some(place) = destination {
             let person = record?.recipient.as_deref()?;
             format!("You are {speaker}. You promised to speak to {person} but they are absent. They are at {place}. In one sentence tell me where we would need to go to ask them. Name the place. No one has gone yet. Do not answer for them.")
+        } else if let Some(role) = invitation {
+            if retry == 0 {
+                format!("As {speaker}, invite the person in front of you to {}. Ask them directly if they want to do it. Use the exact activity and one short question.", json!(role))
+            } else {
+                format!("Ask a friend: Would you like to ...? Complete the question with this action: {}. Return only the direct question.", json!(role))
+            }
         } else if personal_request {
             let opening = if subject.split_whitespace().count() == 1 {
                 "Would you please"
@@ -5373,6 +5398,21 @@ fn interpret_plan(
                 }).ok()?;
                 spoken_with_minimum(&raw, 3)
             }
+        } else if let Some(role) = invitation {
+            // Let the model phrase the invitation freely. If it starts
+            // negotiating a second relay instead, keep the role verbatim
+            // and generate just the direct question around it.
+            if retry == 0 || !role.chars().all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-')) {
+                utter_with_minimum(prompt, 3, &mut generate)
+            } else {
+                let pattern = format!("^[A-Z][a-z]{{1,8}} you [a-z ]{{0,24}}{role}[?]$");
+                let schema = json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
+                let raw = generate(Generation {
+                    role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 60,
+                }).ok()?;
+                spoken_with_minimum(&raw, 3)
+            }
         } else if asked_to_act {
             let motive = if speaker == &scene.speaker {
                 scene.disposition.as_str()
@@ -5470,6 +5510,15 @@ fn interpret_plan(
             let lower = line.to_lowercase();
             if !lower.contains(&place.to_lowercase()) || lower.contains("already")
                 || lower.contains("i asked") || lower.contains("i went") {
+                continue;
+            }
+        }
+        if let Some(role) = invitation {
+            let lower = line.trim_end_matches('?').to_lowercase();
+            if !lower.strip_suffix(&role.to_lowercase()).is_some_and(|head| {
+                head.ends_with(' ') && head.split_whitespace().any(|word| word == "you")
+                    && !head.split_whitespace().any(|word| matches!(word, "me" | "i" | "ask" | "invite" | "not"))
+            }) {
                 continue;
             }
         }

@@ -2644,14 +2644,14 @@ pub(super) fn check_perception(
                 .unwrap_or("");
             let prompts = [
                 format!("Context: {context} Someone asks: {draft} Ask them to check the SAME detail twice, once with the gesture and once without. Use a short everyday sentence."),
-                format!("Scene: {context} A friend tests this idea: {draft} Give one instruction to compare what changes in this scene. Mention the detail they are asking about. One short sentence."),
+                format!("Narrative: {context} The visitor asks: {query} What could they try? Answer the visitor by naming the detail from the narrative in a suggestion. Begin with Try. One short sentence."),
             ];
             for (pass, prompt) in prompts.into_iter().enumerate() {
                 let spoken = if pass == 0 { super::cue_voice::speak("suggestion", prompt, generate) }
                     else { super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) };
                 let Some(line) = spoken else { continue };
                 let words = super::named_parties::tokens(&line);
-                if focus.iter().any(|term| term.len() > 3 && words.contains(term))
+                if focus.iter().chain(super::named_parties::tokens(context).iter()).any(|term| term.len() > 3 && words.contains(term))
                     && displayable_speech(&line, &scene.own_persona)
                     && !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
                     && scene.unsupported_object(draft, &line).is_none()

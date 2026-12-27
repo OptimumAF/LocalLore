@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -28,6 +29,7 @@ const bundle = await build({
     },
     bundle: true,
     jsx: "automatic",
+    define: { "process.env.NODE_ENV": '"production"' },
     write: false,
 });
 
@@ -139,16 +141,30 @@ try {
             }),
         );
         await page.goto("https://locallore.invalid/");
+        await page.addStyleTag({
+            content: await readFile(new URL("./ui/style.css", import.meta.url), "utf8"),
+        });
         await page.addScriptTag({ content: bundle.outputFiles[0].text });
         const calls = [];
-        let delay = false;
+        let holdSource;
         let wrongObserver = false;
         let corrected = false;
         let duplicate = false;
         let incompleteSources = false;
         let onlyOtherBranch = false;
         let clock = false;
-        let release;
+        // The next request confirms that the host boundary was reached before
+        // the test moves the keyboard focus or retires the observer.
+        function pauseNextSource() {
+            let started, release;
+            const pending = new Promise(resolve => { started = resolve; });
+            const resume = new Promise(resolve => { release = resolve; });
+            holdSource = async () => {
+                started();
+                await resume;
+            };
+            return { pending, release };
+        }
         await page.exposeFunction("invokeFixture", async (command, args) => {
             assert.equal(command, "memory_inspection");
             const query = JSON.parse(args.request);
@@ -256,11 +272,12 @@ try {
             if (onlyOtherBranch) result.page.rows = [other];
             else result.page.rows.unshift(other);
             result.page.total = result.page.rows.length;
-            return delay
-                ? new Promise((resolve) => {
-                      release = () => resolve(result);
-                  })
-                : result;
+            if (holdSource) {
+                const pause = holdSource;
+                holdSource = undefined;
+                await pause();
+            }
+            return result;
         });
         await page.evaluate((ctx) => window.change(ctx), context);
         const click = (name) =>
@@ -340,17 +357,30 @@ try {
             "opened recap never follows a cursor by itself",
         );
         // First-page citation while currently reading page two.
-        await range.getByRole("button", { name: /original.*event 1/ }).click();
+        const rangeCitation = range.getByRole("button", { name: /original.*event 1/ });
+        await rangeCitation.focus();
+        await rangeCitation.press("Enter");
         const evidence = page.locator(
             '[aria-label="Actual shared history source"]',
         );
         await evidence.waitFor();
+        const heading = evidence.getByRole("heading", { name: "Original scope and event" });
+        assert.ok(
+            await heading.evaluate(node => document.activeElement === node),
+            "keyboard citation should land on the original source",
+        );
+        assert.ok(await heading.evaluate(node => {
+            const box = node.getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= innerHeight;
+        }));
         assert.match(
             await evidence.innerText(),
             /Recorded statement by mira:.*the quay is open/,
         );
         assert.doesNotMatch(await evidence.innerText(), /Different timeline/);
         const extra = evidence.locator("details");
+        await page.keyboard.press("Tab");
+        assert.equal(await evidence.locator("pre").first().evaluate(node => document.activeElement === node), true);
         await extra.locator("summary").click();
         assert.match(
             await extra.innerText(),
@@ -375,12 +405,26 @@ try {
         assert.equal(calls.at(-1).binding, binding);
         assert.deepEqual(calls.at(-1).observer, { kind: "player" });
         await evidence.waitFor();
+        assert.equal(await heading.evaluate(node => document.activeElement === node), true);
         assert.doesNotMatch(await evidence.innerText(), /Different timeline/);
         assert.equal(
             calls.length,
             7,
             "only explicit page reads and two citations were dispatched",
         );
+        // A pending read must not pull focus back from an intentional move.
+        const waiting = pauseNextSource();
+        const entrySource = page.getByRole("button", { name: /^Read source .*event 1/ }).first();
+        await entrySource.press("Enter");
+        await waiting.pending;
+        assert.equal(await evidence.count(), 0);
+        await rangeHeader.focus();
+        waiting.release();
+        await evidence.waitFor();
+        assert.equal(await rangeHeader.evaluate(node => document.activeElement === node), true);
+        await entrySource.press("Enter");
+        await evidence.waitFor();
+        assert.equal(await heading.evaluate(node => document.activeElement === node), true);
         corrected = true;
         await read();
         await recap.locator("summary").click();
@@ -394,6 +438,7 @@ try {
         assert.equal(await evidence.count(), 0);
         await range.getByRole("button", { name: /original.*event 1/ }).click();
         await evidence.waitFor();
+        assert.equal(await heading.evaluate(node => document.activeElement === node), true);
         assert.equal(calls.at(-1).binding, "d".repeat(64));
         assert.match(await evidence.innerText(), /corrected recorded line/);
         assert.doesNotMatch(
@@ -450,15 +495,16 @@ try {
         onlyOtherBranch = false;
         await read();
         await recap.locator("summary").click();
-        delay = true;
+        const retiredRead = pauseNextSource();
         await recap.getByRole("button", { name: /original.*event 1/ }).click();
+        await retiredRead.pending;
         await page.evaluate(
             (ctx) => window.change({ ...ctx, observer: "mira", lab: false }),
             context,
         );
         await recap.waitFor({ state: "detached" });
         assert.equal(await range.count(), 0);
-        release();
+        retiredRead.release();
         await page.evaluate(async () => {
             await window.settled();
             await new Promise((done) => requestAnimationFrame(done));
@@ -469,7 +515,7 @@ try {
         );
         await page.close();
         console.log(
-            "PASS: focused actor and revision recaps with exact citations at",
+            "PASS: exact citations, keyboard focus, delayed navigation and retired observer at",
             width,
         );
     }

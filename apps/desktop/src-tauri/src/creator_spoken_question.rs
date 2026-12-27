@@ -2809,9 +2809,8 @@ pub(super) fn respond_to_motion(
         }
     } else if proposed_pose {
         let prompt = if locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion) {
-            // Each part already passed the literal movement rules. Asking
-            // whether two actions are *a single* gesture discards the second.
-            format!("Read this roleplay turn: {}. Are the physical actions narrated as happening now (performed), or only discussed, imagined or planned (other)?", json!(draft))
+            // Both parts belong to this player and must be happening now.
+            format!("Read this roleplay turn: {}. Is this entire observation consistent with movements the player makes now: {}? Choose performed for both visible actions, other if either is only discussed, imagined, planned, or performed by somebody else.", json!(draft), json!(motion))
         } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
             locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
         ).filter(|s| s.len() < draft.len() && draft.trim_end_matches(['”', '"', '’']).ends_with('?')) {
@@ -2986,15 +2985,30 @@ pub(super) fn respond_to_motion(
             "Scene conversation",
         ));
     }
-    if proposed_pose && locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion)
+    if proposed_pose && (locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion)
+        || locallore::engine::Engine::proposed_path(draft).as_deref() == Some(motion))
         && (!draft.contains('?') || checks_shown_motion(draft))
     {
-        let prompt = format!("Speak as {}. {} The visitor just showed you a two-part gesture: {}. They say {}. Ask a brief question about how the parts relate to each other. Use one specific detail. Don't assign a meaning to the movement.",scene.speaker,scene.disposition,json!(motion),json!(draft));
-        if let Some(line) = generate(request(Role::Narrator, prompt,
-            json!({"text":{"type":"string","maxLength":152}}), &["text"]))
-            .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
-            .filter(|line|line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
-        {
+        let prompts = [
+            format!("You are {}. {} A visitor showed you a signal. Ask one direct question about a detail of their signal. No preface or explanation. Here is what you saw: {}", scene.speaker, scene.disposition, json!(motion)),
+            format!("What would you ask someone who just did this: {}? Address them as you. Name one body part from the observation in your question.", json!(motion)),
+        ];
+        let mut first = None;
+        for prompt in prompts {
+            let Some(line) = generate(request(Role::Narrator, prompt,
+                json!({"text":{"type":"string","pattern":r"^[^?!.\n]{7,90}[?]$"}}), &["text"]))
+                .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
+                .filter(|line| line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
+            else { continue; };
+            // Prefer the question that actually refers to the demonstration.
+            // Keep natural paraphrases if the second reading adds nothing.
+            if alternative_uses_local_detail(&line, motion) && !line.to_lowercase().contains(motion) {
+                first = Some(line);
+                break;
+            }
+            first.get_or_insert(line);
+        }
+        if let Some(line) = first {
             let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
             return Some((format!("Open scene: {wire}"),"Check the visible gesture","Scene conversation"));
         }

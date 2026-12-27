@@ -1550,6 +1550,7 @@ pub(in crate::engine) fn shown_pose(
     // This opt-in reading is never inferred while replaying plain dialogue.
     if recipe.qualified_gestures() && proposal.shown_pose.is_some()
         && (Engine::bounded_motion_for(original, recipe.qualified_motion_recall()) == proposal.shown_pose
+            || Engine::proposed_path(original) == proposal.shown_pose
             || Engine::coordinated_gesture(original) == proposal.shown_pose
             || Engine::paired_display(original) == proposal.shown_pose
             || Engine::motion_at_landmark(original) == proposal.shown_pose)
@@ -2305,6 +2306,7 @@ pub(in crate::engine) fn accept(
     }
     if p.shown_pose.is_some()
         && !(recipe.qualified_gestures() && (Engine::bounded_motion_for(&p.original, recipe.qualified_motion_recall()) == p.shown_pose
+            || Engine::proposed_path(&p.original) == p.shown_pose
             || Engine::coordinated_gesture(&p.original) == p.shown_pose))
         && !(recipe.positioned_motion() && Engine::proposed_body_gesture(&p.original).as_ref() == p.shown_pose.as_ref())
         && Engine::recorded_pose(&p.original, recipe).is_none()

@@ -2632,11 +2632,11 @@ pub(super) fn check_perception(
             && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
         {
             let prompts = [
-                format!("My experiment: {}. My question: {} Give me one concrete way of comparing the effect with and without that movement. Use only what I'm already using. Tell me what to try, in one short sentence.", json!(motion),json!(query)),
-                format!("A friend tries this: {}. Suggest how to repeat the gesture differently to test this, in under 20 words. Address your friend directly.", json!(draft)),
+                format!("A visitor is doing this: {}. Compare that action with the reverse. Give ONE practical instruction to repeat it differently using the very same object, under 15 words.", json!(draft)),
+                format!("My move: {motion}. My question: {query} Suggest one change I could make to my gesture. Start with Try. Include the thing I moved."),
             ];
             for prompt in prompts {
-                let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) else { continue };
+                let Some(line) = super::cue_voice::speak("suggestion", prompt, generate) else { continue };
                 if !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)
                     && scene.unsupported_object(draft, &line).is_none()
                     && !super::open_scene::commitment(&line, "accept")

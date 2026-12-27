@@ -4,7 +4,7 @@ use super::{free_voice, Fallback, Generation, Role};
 use locallore::engine::{CueReply, ExpressiveCue};
 use serde_json::{json, Value};
 
-fn speak(
+pub(super) fn speak(
     field: &str,
     prompt: String,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,

@@ -679,16 +679,31 @@ pub(super) fn consider_option(
 ) -> Option<String> {
     // Use only the public profile and the new suggestion. A companion
     // joining the group should not learn a private reason for the change.
+    let advice = |line: &String| {
+        scene.unsupported_object(draft, line).is_none()
+            && !line.split_inclusive(['.', '!', '?']).any(|s| super::open_scene::commitment(s, "accept"))
+            && !super::spoken_question::echoes_player(draft, line)
+            && !scene.assigns_self_as_other(line)
+            && super::spoken_question::displayable_speech(line, &scene.own_persona)
+    };
+    if draft.trim_end().ends_with('?') {
+        let prompt = format!(
+            "Someone at the table asks: {draft} As {}, tell the person asking one advantage or drawback of their idea. Answer briefly in the conditional. Nobody has done anything yet. No narration.",
+            scene.speaker
+        );
+        if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)
+            .filter(advice)
+            .filter(|s| s.matches(['.', '?', '!']).count() == 1)
+        {
+            return Some(line);
+        }
+    }
     [
         "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
-        "Weigh the proposed method in your own voice. What is one reason to try it? Leave the other person's decision open. No promises.",
         "Ask about one practical difficulty in my suggestion. One short question.",
     ].into_iter().find_map(|task| {
         super::free_voice::draft(&scene.speaker, &scene.own_persona, draft, task, generate)
-            .filter(|line| scene.unsupported_object(draft, line).is_none()
-                && !line.split_inclusive(['.', '!', '?']).any(|s| super::open_scene::commitment(s, "accept"))
-                && !super::spoken_question::echoes_player(draft, line)
-                && !scene.assigns_self_as_other(line))
+            .filter(advice).filter(|s| s.matches(['.', '?', '!']).count() <= 3)
     })
 }
 

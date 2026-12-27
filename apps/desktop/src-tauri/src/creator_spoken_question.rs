@@ -2632,8 +2632,8 @@ pub(super) fn check_perception(
             && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
         {
             let prompts = [
-                format!("A friend asks: {} Give a practical way to check this. Suggest comparing with and without the movement, using the same object. One instruction starting with Try.", json!(draft)),
-                format!("My move: {motion}. My question: {query} Suggest one change I could make to my gesture. Start with Try. Include the thing I moved."),
+                format!("They ask: {} What can they compare? Ask them to compare the view or sensation before and after removing the effect of their movement. Mention a detail from the question. One instruction of 15 words.", json!(draft)),
+                format!("Here is my experiment: {draft} Tell me to change one thing and check again. Keep the same object. No extra tools. One instruction."),
             ];
             for prompt in prompts {
                 let Some(line) = super::cue_voice::speak("suggestion", prompt, generate) else { continue };

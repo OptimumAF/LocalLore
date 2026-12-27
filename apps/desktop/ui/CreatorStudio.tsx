@@ -294,16 +294,19 @@ function OpeningFields({
     draft,
     openingError,
     change,
+    onCreatorId,
     headingRef,
     onPickPortrait,
 }: {
     draft: CreatorDraft;
     openingError: OpeningError | null;
     change: (fields: Partial<CreatorDraft>) => void;
+    onCreatorId: (creatorId?: string) => void;
     headingRef: Ref<HTMLHeadingElement>;
     onPickPortrait: (file?: File) => void;
 }) {
     const [identityError, setIdentityError] = useState("");
+    const identityRequest = useRef(0);
     function validationProps(name: OpeningFieldName) {
         return {
             name,
@@ -354,20 +357,28 @@ function OpeningFields({
                 <p>An optional public creator ID lets readers match your titles across editions. It is a self-declared credit. Anyone with the file can copy it.</p>
                 <label>Public creator ID
                     <input {...validationProps("creatorId")} value={draft.publication.creatorId ?? ""} maxLength={32}
-                        onChange={(event) => change({ publication: { ...draft.publication!, creatorId: event.target.value.trim() || undefined } })} />
+                        onChange={(event) => {
+                            identityRequest.current++;
+                            setIdentityError("");
+                            onCreatorId(event.target.value.trim() || undefined);
+                        }} />
                 </label>
                 {openingError?.name === "creatorId" && (
                     <p id={openingErrorId} className="creator-message creator-error" role="alert">
                         {openingError.message}
                     </p>
                 )}
-                <button type="button" onClick={async () => {
+                <button type="button" onClick={async (event) => {
+                    const button = event.currentTarget;
+                    const request = ++identityRequest.current;
+                    const current = () => request === identityRequest.current &&
+                        button.isConnected && !button.matches(":disabled");
+                    setIdentityError("");
                     try {
                         const creatorId = await publicStudioCreatorId();
-                        change({ publication: { ...draft.publication!, creatorId } });
-                        setIdentityError("");
+                        if (current()) onCreatorId(creatorId);
                     } catch {
-                        setIdentityError("The creator ID could not be saved. Try again or leave the field empty.");
+                        if (current()) setIdentityError("The creator ID could not be saved. Try again or leave the field empty.");
                     }
                 }}>Use my Studio creator ID</button>
                 {identityError && <p role="alert">{identityError}</p>}
@@ -2087,6 +2098,12 @@ export function CreatorStudio({
                                 draft={draft}
                                 openingError={openingError}
                                 change={change}
+                                onCreatorId={(creatorId) => {
+                                    // A queued preference save can finish after other listing edits.
+                                    const latest = latestDraft.current;
+                                    if (latest.id !== draft.id || !latest.publication) return;
+                                    change({ publication: { ...latest.publication, creatorId } });
+                                }}
                                 headingRef={stepHeading}
                                 onPickPortrait={(file) =>
                                     void pickImage("portrait", file)

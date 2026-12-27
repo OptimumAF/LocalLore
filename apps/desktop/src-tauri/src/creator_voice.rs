@@ -1435,6 +1435,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 scene.check_paused_part || scene.deferred_restart || scene.takes_visit_floor
                     || division::discussion_of_duty(&draft).is_some()
                     || locallore::engine::Engine::pauses_agreed_task(role, &draft)
+                    || locallore::engine::Engine::motion_with_hold(role, &draft).is_some()
                     || locallore::engine::Engine::named_work_activity(role, &draft)
             }) {
                 if let Some(answer) = division::pending_answer(&scene, &draft, &profile,

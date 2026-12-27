@@ -2993,7 +2993,8 @@ pub(super) fn pending_answer(
         }
         return None;
     }
-    if scene.deferred_restart || Engine::pauses_agreed_task(role, draft) {
+    let movement = Engine::motion_with_hold(role, draft);
+    if movement.is_some() || scene.deferred_restart || Engine::pauses_agreed_task(role, draft) {
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
         let label = "Pause the agreed work";
@@ -3018,7 +3019,7 @@ pub(super) fn pending_answer(
             };
             let Some(line) = line.filter(|s| Engine::affirms_wait(draft, s)) else { continue; };
             let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
-                "division":{"source":role.source,"step":"pause"}});
+                "division":{"source":role.source,"step":if movement.is_some() { "hold_motion" } else { "pause" }}});
             let text = format!("Open scene: {wire}");
             if preview(&text, label).as_deref() == Some("Duty on hold") {
                 return Some(CreatorInterpretation::LocalModel {

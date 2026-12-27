@@ -1336,6 +1336,27 @@ impl Engine {
         !Self::asks_to_delay_duty(draft, true) && Self::work_cue(draft, task, true, true, true)
     }
 
+    // Both clauses must stand on their own. Delaying a named job still
+    // requires the same task, and a bystander cannot issue this receipt.
+    pub fn motion_with_hold(role: &WorkDivisionView, draft: &str) -> Option<String> {
+        if !Self::simple_pair(role, draft) || role.cover_line.is_some() {
+            return None;
+        }
+        let (action, instruction) = draft.trim().split_once(['.', '!', ',', '\n'])?;
+        let raw = normalized(instruction);
+        let hold = raw.trim().trim_end_matches(['.', '!']);
+        let hold = hold.strip_prefix("but ").unwrap_or(hold);
+        let hold = hold.strip_prefix("please ").unwrap_or(hold);
+        if hold.contains(['.', '!', ',', '\n']) || !(hold == "wait"
+            || Self::pauses_agreed_task(role, hold)
+            || Self::asks_to_delay_duty(hold, true)
+                && matches!(work_terms(hold).as_slice(), [_, verb, end] | [_, _, verb, end]
+                    if verb == "start" && end == "yet")) {
+            return None;
+        }
+        Self::own_motion(role, action.trim())
+    }
+
     fn asks_to_delay_duty(draft: &str, direct: bool) -> bool {
         const PAUSE: [&str; 6] = [
             "not yet",
@@ -7242,7 +7263,7 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
-    if matches!(r.step.as_str(), "pause" | "check_timing") {
+    if matches!(r.step.as_str(), "pause" | "check_timing" | "hold_motion") {
         if !recipe.direct_duty_deferral() || r.helper_task.is_some() || r.player_task.is_some()
             || r.recipient.is_some() || r.choice.is_some() || r.reference_from.is_some()
             || r.reference_trial.is_some() || r.honor_visit_terms || r.confirm_mutual_condition
@@ -7270,7 +7291,15 @@ pub(super) fn accept(
             turn.reply = Some(line.to_owned());
             return Ok(turn);
         }
-        if !Engine::pauses_agreed_task(&role, original)
+        let movement = if r.step == "hold_motion" {
+            if audience.len() != 1 || !Engine::affirms_wait(original, line) {
+                return Err(Error::Rule);
+            }
+            Some(Engine::motion_with_hold(&role, original).ok_or(Error::Rule)?)
+        } else {
+            None
+        };
+        if movement.is_none() && !Engine::pauses_agreed_task(&role, original)
             && !engine.defers_restart(&role, speaker, audience, original) {
             return Err(Error::Rule);
         }
@@ -7294,9 +7323,13 @@ pub(super) fn accept(
         {
             return Err(Error::Rule);
         }
-        // This receipt describes timing only. Leave the last validated
-        // agreement in place for a later explicit instruction.
+        // Keep the agreement open even when the player has moved.
         let mut turn = GameplayTurn::recall(original, recipe);
+        if let Some(motion) = movement {
+            turn.input_kind = CreatorInputKind::Mixed;
+            turn.record(CreatorGameplayKind::Performed, "Player followed through", &motion, source, r.source);
+            turn.effects.last_mut().ok_or(Error::Rule)?.demonstration = Some(motion);
+        }
         turn.social_reply = true;
         turn.record(CreatorGameplayKind::Lead, "Duty on hold", line, source, Some(role.source));
         turn.reply = Some(line.to_owned());

@@ -360,6 +360,15 @@ function CatalogCard({
     );
 }
 
+type CatalogName = Pick<CreatorDraft, "title" | "publication">;
+
+// An update can arrive before or after an older copy. Both catalogs should
+// show the newest edition first, keeping equal editions in their original order.
+function compareCatalogTitles(left: CatalogName, right: CatalogName) {
+    return left.title.localeCompare(right.title) ||
+        (right.publication?.edition ?? 0) - (left.publication?.edition ?? 0);
+}
+
 function titleCategory(title: CreatorTitle) {
     if (title.kind === "story") return "Interactive story";
     if (title.kind === "character") return "Character conversation";
@@ -843,7 +852,7 @@ export function Discover({
         .map(({ entry, installed, bundled }) => {
             const returnFocusId = `catalog-title-${entry.id}`;
             return {
-                name: entry.title,
+                entry,
                 card: (
                     <CatalogCard
                         key={entry.id}
@@ -867,7 +876,7 @@ export function Discover({
             };
         });
     const titleCards = authored.map((title) => ({
-        name: title.title,
+        entry: title,
         card: (
             <TitleCard
                 key={title.id}
@@ -883,7 +892,7 @@ export function Discover({
         ),
     }));
     const castCards = members.map((member) => ({
-        name: member.name,
+        entry: { title: member.name },
         card: (
             <CatalogCard
                 key={member.id}
@@ -900,14 +909,14 @@ export function Discover({
         ),
     }));
     const results = [
-        ...(showFeatured ? [{ name: lantern.title, card: lanternCard }] : []),
-        ...(showStory ? [{ name: feature.title, card: sampleCard }] : []),
+        ...(showFeatured ? [{ entry: lantern, card: lanternCard }] : []),
+        ...(showStory ? [{ entry: feature, card: sampleCard }] : []),
         ...shelfCards,
         ...titleCards,
         ...castCards,
     ];
     if (alphabetical)
-        results.sort((left, right) => left.name.localeCompare(right.name));
+        results.sort((left, right) => compareCatalogTitles(left.entry, right.entry));
     const resultCount = results.length;
     return (
         <div className="shell-page shell-discover">
@@ -1175,10 +1184,7 @@ export function PersonalLibrary({
             (filter === "stories" && entry.kind !== "character"))
     );
     if (titleOrder === "alphabetical") {
-        published.sort((left, right) =>
-            left.title.localeCompare(right.title) ||
-            (right.publication?.edition ?? 0) - (left.publication?.edition ?? 0)
-        );
+        published.sort(compareCatalogTitles);
     }
     const showStories = filter !== "conversations" && stories.length > 0;
     const showConversations = filter !== "stories" && conversations.length > 0;

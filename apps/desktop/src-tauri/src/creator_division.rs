@@ -208,18 +208,20 @@ fn repair_modifier(
     task: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (verb, adverb) = task.split_once(char::is_whitespace)?;
-    if !adverb.chars().all(|c| c.is_ascii_alphabetic()) { return None; }
+    let (verb, complement) = task.split_once(char::is_whitespace)?;
+    if complement.len() > 75 || !complement.chars().all(|c| c.is_ascii_alphabetic() || c == ' ' || c == '-') {
+        return None;
+    }
     // The small model sometimes describes the speaker instead of
     // the act. Preserve the modifier and let it inflect the verb.
     // Constrain only the start of the word on the last repair.
     let stem = verb.chars().take(2).filter(char::is_ascii_alphabetic)
         .collect::<String>().to_ascii_lowercase();
-    let pattern = format!("^I {stem}[a-z]{{1,24}} {adverb}[.!]$");
+    let pattern = format!("^I {stem}[a-z]{{1,24}} {complement}[.!]$");
     let schema = json!({"type":"object","additionalProperties":false,
         "properties":{"reply":{"type":"string","pattern":pattern}},"required":["reply"]});
     let raw = generate(Generation {
-        role: Role::Narrator, schema: Some(schema), max_tokens: 36,
+        role: Role::Narrator, schema: Some(schema), max_tokens: 52,
         prompt: format!("Yesterday, I had to {task}. I finished. Put '{task}' in the past tense after I."),
     }).ok()?;
     spoken_with_minimum(&raw, 3)
@@ -4953,13 +4955,7 @@ fn interpret_plan(
                 || Engine::explicit_work_cue(draft, task, false)
                 || Engine::explicit_work_cue(draft, task, true)
                 || Engine::explicit_referenced_work_cue(draft, task)
-                || Engine::explicit_brief_work_cue(draft, task)
-                // A short, unqualified cue can identify the agreed visual
-                // job even when the helper called the object "that" rather
-                // than "the". Check the receipt before classifying fresh work.
-                || (!hazard && !quoted_cue && role.step == "accept" && role.recipient.is_none()
-                    && role.condition.is_none() && role.relay.is_none()
-                    && Engine::visual_duty_reference(draft, task)))
+                || Engine::explicit_brief_work_cue(draft, task))
     });
     if let Some(role) = checked_execution {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
@@ -5239,6 +5235,14 @@ fn interpret_plan(
     } else {
         return None;
     };
+    // The conversational reading knows who volunteered. For an
+    // objectless direction, bind its proposed action to that helper
+    // only. The engine also checks for competing witnessed duties.
+    let checked_execution = checked_execution.or_else(|| record.filter(|r| {
+        next == "perform" && !hazard && r.step == "accept"
+            && r.helper == scene.speaker && r.recipient.is_none()
+            && Engine::visual_duty_reference(draft, &r.helper_task)
+    }));
     if next == "ordinary" || next == "perform" && checked_execution.is_none() {
         return None;
     }
@@ -5543,6 +5547,12 @@ fn interpret_plan(
             } else {
                 confirm_own_task(speaker, &scene.disposition, task, &mut generate)
             }
+        } else if next == "perform" && retry == 2 && Engine::is_visual_inspection(own_task?) {
+            // After two rejected reports keep the whole object phrase.
+            // In particular a demonstrative can point to a different item.
+            // The model still inflects the verb and the engine must match it.
+            repair_modifier(own_task?, &mut generate)
+                .or_else(|| utter(prompt, &mut generate))
         } else if next == "perform" && Engine::short_adverbial_task(own_task?) {
             let task = own_task?;
             let (_, adverb) = task.split_once(char::is_whitespace)?;

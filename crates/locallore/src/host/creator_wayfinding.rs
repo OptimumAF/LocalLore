@@ -283,6 +283,7 @@ pub struct WayfindingScene {
     pub just_deferred: bool,
     #[serde(skip)]
     pub returned_offer: Option<(String, Option<String>)>,
+    #[serde(skip)]
     pub suggested_performer: Option<crate::engine::ProposedDivision>,
     #[serde(skip)]
     pub carried_job: bool,

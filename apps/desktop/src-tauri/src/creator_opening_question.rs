@@ -1351,17 +1351,19 @@ pub(super) fn unresolved_intent(
         });
     let (open, topic) = unresolved.next()?;
     if unresolved.next().is_some() { return None; }
-    let context: String = opening.chars().take(430).collect();
+    let before = opening.split_once(open)?.0;
+    let context: String = opening_sentences(before).last()?.chars().take(240).collect();
     let evidence = context.to_lowercase();
     let original = open.to_lowercase();
     let line = [
-        "Suggest a specific practical choice using a visible detail of the scene.",
-        "Pick something in the scene. Say how we could use it to decide.",
+        "Suggest a specific physical arrangement.",
+        "Suggest a test we could do right now.",
     ].into_iter().find_map(|task| {
         let prompt = format!(
-            "You are {}. {} Shared scene: {}. Earlier question: {}. They ask {}. {} Mention {}. \
-             Speak one short tentative suggestion. No decisions, past actions or questions.",
-            scene.speaker, scene.own_persona, json!(context), json!(open), json!(draft), task, json!(topic)
+            "You are {}. They ask {} about this question: {}. {} \
+             Use something in this observation: {}. Make a suggestion with the word {} \
+             and an object in that observation. Speak one sentence using could. No questions.",
+            scene.speaker, json!(draft), json!(open), task, json!(context), json!(topic)
         );
         let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
         let lower = line.to_lowercase();

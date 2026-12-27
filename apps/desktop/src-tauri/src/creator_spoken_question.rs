@@ -2811,6 +2811,11 @@ pub(super) fn respond_to_motion(
         let prompt = if locallore::engine::Engine::coordinated_gesture(draft).as_deref() == Some(motion) {
             // Both parts belong to this player and must be happening now.
             format!("Read this roleplay turn: {}. Is this entire observation consistent with movements the player makes now: {}? Choose performed for both visible actions, other if either is only discussed, imagined, planned, or performed by somebody else.", json!(draft), json!(motion))
+        } else if let Some((act, reason)) = draft.split_once(['.', '!', '\n']).filter(|(act, tail)|
+            !tail.trim().is_empty()
+                && locallore::engine::Engine::proposed_path(act).as_deref() == Some(motion))
+        {
+            format!("Read this first-person action: {}. Does the player do this now ({motion})? Choose performed if they demonstrate this movement themselves, other for a conditional or imagined action. The next sentence {} is context only, not part of the action.", json!(act), json!(reason))
         } else if let Some(statement) = draft.split_inclusive(['.', '!', ';']).find(|sentence|
             locallore::engine::Engine::proposed_bounded_motion(sentence).as_deref() == Some(motion)
         ).filter(|s| s.len() < draft.len() && draft.trim_end_matches(['”', '"', '’']).ends_with('?')) {

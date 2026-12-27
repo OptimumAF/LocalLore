@@ -1859,6 +1859,62 @@ pub(super) fn method_followup(
 
 /// Keep a visible property separate from a tactile one. These are questions
 /// about the current evidence, not attempts to handle or change the object.
+/// A direct observation can survive a change of subject. Only use a
+/// single locally described referent. Do not pair a modifier on one
+/// object with the object after a preposition, or use attributed speech.
+fn described_colour(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    use locallore::host::creator_voice::colour_term;
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = tokens(&question).collect();
+    if !words.iter().any(|w| matches!(*w, "color" | "colour" | "hue"))
+        || !words.iter().any(|w| matches!(*w, "what" | "which"))
+        || words.iter().any(|w| matches!(*w, "or" | "and" | "should" | "would" | "if" | "could"))
+        || !scene.perception_limits.is_empty()
+    {
+        return None;
+    }
+    let mut found = None;
+    for fact in opening_sentences(scene.opening_evidence.as_deref()?) {
+        let terms: Vec<_> = tokens(fact).collect();
+        for (i, &hue) in terms.iter().enumerate().filter(|(_, t)| colour_term(t)) {
+            let mut description = terms[i + 1..].iter().copied().take(2)
+                .take_while(|w| !connective(w) && !colour_term(w) && !matches!(*w, "and" | "or"));
+            let Some(object) = description.find(|w| words.iter().any(|t| {
+                t.len() > 2 && !connective(t)
+                    && t.trim_end_matches('s').eq_ignore_ascii_case(w.trim_end_matches('s'))
+            })) else { continue };
+            if found.replace((fact, hue, object)).is_some() { return None; }
+        }
+    }
+    let (basis, hue, object) = found?;
+    if super::spoken_question::names_another_place(scene, draft, basis) { return None; }
+    let prompt = format!(
+        "As {}, answer the visitor from this observation: {}. Visitor: {}. Give just the color of the {} in a short spoken answer. If the question is about a change, a different object, or a decision instead, return an empty reply.",
+        scene.speaker, json!(basis), json!(draft), object
+    );
+    let raw = generate(Generation {
+        role: Role::Narrator, prompt, max_tokens: 55,
+        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":100}},
+            "required":["reply"],"additionalProperties":false})),
+    }).ok()?;
+    let data = serde_json::from_str::<Value>(&raw).ok()?;
+    let line = data["reply"].as_str()?.trim();
+    if !tokens(line).any(|w| hue.eq_ignore_ascii_case(w))
+        || tokens(line).any(|w| !connective(&w.to_lowercase())
+            && !matches!(w.to_lowercase().as_str(), "it" | "s" | "they" | "re" | "color" | "colour")
+            && !tokens(basis).any(|t| t.eq_ignore_ascii_case(w)))
+        || line.contains(['?', '\n'])
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","basis":basis,"line":line,"original":draft});
+    Some((format!("Open scene: {wire}"), "Ask about the evidence"))
+}
+
 pub(super) fn perception(
     scene: &WayfindingScene,
     draft: &str,
@@ -1876,6 +1932,9 @@ pub(super) fn perception(
     }
     let has = |term| words.contains(&term);
     let touch = has("touch") || has("feel") || has("fingertip");
+    if !touch && !text.contains('?') {
+        if let Some(answer) = described_colour(scene, draft, &mut generate) { return Some(answer); }
+    }
     let paired = text.split_once('?').is_some_and(|(first, other)| {
         tokens(first).any(|w| matches!(w, "colour" | "color"))
             && matches!(tokens(other).next(), Some("how" | "can" | "could" | "what"))

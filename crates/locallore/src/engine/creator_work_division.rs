@@ -1959,6 +1959,29 @@ impl Engine {
 
     /// An objectless imperative can refer back to the only visible visual
     /// duty. A named target, question or condition needs its own reading.
+    /// A criterion followed by a request to look at one thing. The
+    /// criterion is neither a player job nor proof that the check passed.
+    pub fn individual_inspection(draft: &str) -> Option<&str> {
+        let (context, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', ';', '\n'])?;
+        let question = question.trim();
+        let (modal, rest) = question.split_once(' ')?;
+        let (subject, task) = rest.split_once(' ')?;
+        if !subject.eq_ignore_ascii_case("you") || context.trim().is_empty()
+            || !matches!(modal.to_ascii_lowercase().as_str(), "could" | "would" | "can" | "will")
+            || draft.trim().strip_suffix('?')?.contains(['?', '"', '“', '”', '!', ':'])
+            || context.contains('.') || words(context).any(|w| matches!(w.as_str(),
+                "i" | "we" | "if" | "when" | "unless" | "pretend" | "imagine" | "suppose"))
+        { return None; }
+        let terms = work_terms(task);
+        if !(2..=7).contains(&terms.len()) || !matches!(terms[0].as_str(),
+            "watch" | "spot" | "look" | "observe" | "inspect" | "check")
+            || task.contains([',', ';']) || terms[1..].iter().any(|w| matches!(w.as_str(),
+                "and" | "or" | "after" | "before" | "if" | "whether" | "until" | "while"
+                | "when" | "not" | "my" | "your" | "me" | "you" | "out" | "in" | "into"))
+        { return None; }
+        Some(task.trim())
+    }
+
     pub fn visual_duty_reference(draft: &str, task: &str) -> bool {
         if draft.contains(['?', '"', '“', '”', ':', ';', '\n'])
             || !matches!(work_terms(Self::agreed_work_action(task)).first().map(String::as_str),
@@ -8168,9 +8191,19 @@ pub(super) fn accept(
             }
             Ok(expected)
         })?;
-        let player = job(r.player_task.as_deref(), true)?;
-        if helper.to_lowercase().contains(&player.to_lowercase())
-            || player.to_lowercase().contains(&helper.to_lowercase())
+        let player = if r.player_task.is_none() && recipe.direct_duty_deferral()
+            && r.recipient.is_none() && audience.len() == 1 && !r.paired_gesture
+            && r.reference_from.is_none() && r.reference_trial.is_none()
+            && matches!(r.step.as_str(), "accept" | "decline")
+            && Engine::individual_inspection(original) == Some(helper.as_str())
+            && work_terms(line).ends_with(&work_terms(&helper))
+        {
+            String::new()
+        } else {
+            job(r.player_task.as_deref(), true)?
+        };
+        if !player.is_empty() && (helper.to_lowercase().contains(&player.to_lowercase())
+            || player.to_lowercase().contains(&helper.to_lowercase()))
         {
             return Err(Error::Rule);
         }

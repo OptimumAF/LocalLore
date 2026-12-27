@@ -336,6 +336,29 @@ fn addressed(clause: &str) -> Option<&'static str> {
 
 // A change of direction and a new request can share the same Send.
 // Expose the two spans for interpretation, never for a second commit.
+pub(super) fn inspect_alone(
+    scene: &WayfindingScene, draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let task = Engine::individual_inspection(draft)?;
+    let intent = ask_model(format!(
+        "Read the whole message {}. Choose inspection for a stated requirement and a request for you to examine an object later, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
+        "intent", &["inspection", "other"], 18, &mut generate)?;
+    if intent != "inspection" { return None; }
+    let prompt = format!("You are {}. {} A friend says {}. Decide whether you will {}. Accept or decline in one short sentence in first person, with that exact task at the end. You have not done it yet. Give no result.", scene.speaker, scene.own_persona, json!(draft), task);
+    let line = utter_with_minimum(prompt, 3, &mut generate)?;
+    let spoken = line.trim_end_matches('.').to_lowercase().replace('’', "'");
+    let lead = spoken.strip_suffix(&task.to_lowercase())?.trim();
+    let (step, title) = match lead {
+        "i will" | "i'll" => ("accept", "Roles agreed"),
+        "i cannot" | "i can't" | "i won't" | "i will not" => ("decline", "Role declined"),
+        _ => return None,
+    };
+    let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+        "division":{"step":step,"helper_task":task}});
+    Some((format!("Open scene: {wire}"), title))
+}
+
 pub(super) fn separate_request(draft: &str) -> Option<(&str, &str)> {
     let (before, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
     if before.trim().is_empty() || before.contains(['?', '"', '“', '”'])

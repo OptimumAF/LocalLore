@@ -362,8 +362,13 @@ impl Engine {
     /// first-person clause as part of the helper's instructions.
     pub fn simultaneous_work(request: &str) -> Option<(&str, &str)> {
         let lower = request.to_ascii_lowercase();
-        let mut splits = [" while i ", " as i "].into_iter().flat_map(|marker| {
-            lower.match_indices(marker).map(move |(at, _)| (at, marker.len()))
+        // A new line immediately before the conjunction can be layout
+        // inside one request. Keep both task slices in the original text
+        // for validation, including when a third party must still choose.
+        let mut splits = ["while i ", "as i "].into_iter().flat_map(|marker| {
+            lower.match_indices(marker)
+                .filter(|(at, _)| request[..*at].ends_with(char::is_whitespace))
+                .map(move |(at, _)| (at, marker.len()))
         });
         let (at, len) = splits.next()?;
         if splits.next().is_some() {

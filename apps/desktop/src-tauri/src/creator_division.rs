@@ -4347,6 +4347,28 @@ pub(super) fn replacement(
     interpret_plan(scene, draft, profile, None, plan, generate, preview)
 }
 
+// Preserve the original for replay. Only join a wrap at the boundary
+// between two explicit jobs within the same direct question.
+pub(super) fn wrapped_proposal(draft: &str, speaker: &str) -> Option<String> {
+    let (left, right) = draft.trim().strip_suffix('?')?.split_once('\n')?;
+    if left.contains(['?', '.', '!', ';', '"', '“', '”'])
+        || right.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
+    {
+        return None;
+    }
+    let (helper, _) = Engine::simultaneous_work(draft)?;
+    if helper != left.trim_end() {
+        return None;
+    }
+    let question = match helper.split_once([',', ':']) {
+        Some((who, task)) if who.trim().eq_ignore_ascii_case(speaker)
+            || speaker.split_whitespace().next()?.eq_ignore_ascii_case(who.trim()) => task.trim(),
+        _ => helper,
+    };
+    addressed(question)?;
+    Some(format!("{helper} {}?", right.trim_start()))
+}
+
 pub(super) fn interpret(
     scene: &WayfindingScene,
     draft: &str,
@@ -4426,6 +4448,8 @@ fn interpret_plan(
     if let Some(turn) = station_turn(scene, draft, profile, checked, &mut generate, &mut preview) {
         return Some(turn);
     }
+    let wrapped = wrapped_proposal(draft, &scene.speaker);
+    let plan = wrapped.as_deref().unwrap_or(plan);
     let record = scene.division.as_ref();
     let context = format!(
         "You are {} at {}. Your outlook: {}. Shared scene facts: {}.",
@@ -4770,7 +4794,7 @@ fn interpret_plan(
         } else if let Some(plan) = &scene.suggested_performer {
             Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
-            terms(Engine::work_request(draft, &scene.speaker), scene, &mut generate)
+            terms(Engine::work_request(wrapped.as_deref().unwrap_or(draft), &scene.speaker), scene, &mut generate)
         };
     if let Some((helper, _, _)) = proposal.as_ref() {
         if !sequential && condition_only(plan, helper, &mut generate) {

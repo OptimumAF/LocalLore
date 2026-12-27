@@ -1298,8 +1298,23 @@ impl CreatorVoiceContext {
         self.backup_reply(false)
     }
 
-    // Once both narration passes have failed, distinguish an ordinary
-    // conversational dead end from a required fact or protected decision.
+    /// A volunteered account can prompt a question about the player's
+    /// words. It is not a demonstration or a source of verified evidence.
+    pub fn voluntary_account(&self) -> Option<&str> {
+        let text = self.player_words.trim().trim_end_matches('.');
+        if self.shared_audience() || self.protected || self.directed_work
+            || self.fixed_gameplay_reply || !self.accepted_outcomes.is_empty()
+            || self.accepted_reply.is_some() || self.includes_authored_answer
+            || self.remembered_event().is_some() || self.backup_reply(true).is_some()
+            || text.contains(['.', '?', '!', ';', '\n', '"', '“', '”'])
+            || !text.get(..2)?.eq_ignore_ascii_case("I ")
+            || !words(text).any(|word| voice_keyword(&word))
+        {
+            return None;
+        }
+        Some(text)
+    }
+
     pub fn missing_topic(&self) -> Option<String> {
         let query = self.player_words.trim().strip_suffix('?')?;
         if query.contains(['?', '.', ';', '!', '\n']) || self.remembered_event().is_some()

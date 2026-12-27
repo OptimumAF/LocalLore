@@ -461,7 +461,8 @@ pub(crate) async fn creator_turn_voice_for_player(
                     .filter(|s| (8..=150).contains(&s.len()) && s.ends_with('?')
                         && !s[..s.len()-1].contains(['.', '?', '!']) && !s.chars().any(char::is_control)
                         && !spoken_question::echoes_player(context.player_words(), s)
-                        && context.ungrounded_prop(s).is_none())
+                        && context.ungrounded_prop(s).is_none()
+                        && free_voice::about_motion(s, evidence))
                 else { continue; };
                 return CreatorVoice::LocalModel {
                     text: question.into(), model_profile: profile,
@@ -898,6 +899,22 @@ pub(crate) async fn creator_turn_voice_for_player(
                             && !context.repeats_witnessed_reply(s)) {
                         return CreatorVoice::LocalModel {text, model_profile:profile, presentation:None,
                             suggested_lead:None, witnessed_event:None};
+                    }
+                }
+                if let Some(account) = context.voluntary_account().filter(|_| next_move.is_none()) {
+                    let subject = named_parties::tokens(account);
+                    let prompt = format!("Someone describes an action: {}. Ask about the purpose of the action itself. Ask them directly using you and your. Include an object. Do not quote the visitor. No assumptions or new events.", json!(account));
+                    if let Some(line) = free_voice::single_question(prompt, &mut |r| generate(r))
+                        .filter(|s| {
+                            let terms = named_parties::tokens(s);
+                            !terms.iter().any(|t| t == "i") && terms.iter().any(|t| t == "you" || t == "your")
+                                && terms.iter().any(|t| t.len() >= 4 && subject.contains(t))
+                                && context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
+                                && !context.repeats_witnessed_reply(s)
+                        })
+                    {
+                        return CreatorVoice::LocalModel {text:line, model_profile:profile,
+                            presentation:None, suggested_lead:None, witnessed_event:None};
                     }
                 }
                 answer(Fallback::WordingRejected)

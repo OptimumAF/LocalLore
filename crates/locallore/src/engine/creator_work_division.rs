@@ -3299,6 +3299,22 @@ impl Engine {
                         && step.agreement == Some(role.source))))
     }
 
+    /// Only a first-person commitment can put an agreement on hold.
+    /// "Can't wait" can even express eagerness to begin.
+    pub fn affirms_wait(line: &str) -> bool {
+        let line = normalized(line);
+        let line = line.trim().trim_end_matches(['.', '!']);
+        let mut tokens = line.split_whitespace();
+        let head = match tokens.next() {
+            Some("i'll") => "will",
+            Some("i'm") => "am",
+            Some("i") => tokens.next().unwrap_or_default(),
+            _ => return false,
+        };
+        matches!((head, tokens.next()), ("will", Some("wait")) | ("am", Some("waiting")))
+            && !tokens.any(|t| t.ends_with("n't") || matches!(t, "not" | "never" | "cannot" | "but"))
+    }
+
     pub(crate) fn defers_restart(
         &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>, draft: &str,
     ) -> bool {
@@ -7137,6 +7153,15 @@ pub(super) fn accept(
                 || engine.defers_restart(role, speaker, audience, original)))
             .ok_or(Error::Rule)?;
         if engine.duty_event_gate(role.source, speaker).is_some() {
+            return Err(Error::Rule);
+        }
+        // Earlier explicit vetoes/timing answers are saved under the
+        // original wire rules. The new direct-agreement route has no
+        // legacy receipts and requires affirmative timing.
+        if !Engine::pauses_agreed_task(&role, original)
+            && !engine.has_timing_question(&role, speaker, audience)
+            && !Engine::affirms_wait(line)
+        {
             return Err(Error::Rule);
         }
         let reply = normalized(line);

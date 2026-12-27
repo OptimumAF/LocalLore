@@ -2929,11 +2929,11 @@ pub(super) fn pending_answer(
         // The player vetoed immediate execution. Repeating the name of
         // the deed in the prompt led the narrator to perform it instead.
         let label = "Pause the agreed work";
-        let prompt = format!("Your partner says {}. Agree to wait in one short first-person sentence. If they name a person or a reason, say who or what you will wait for. Do not claim anyone has acted.", json!(draft));
+        let prompt = format!("Your partner says {}. You choose to pause. Tell them in first person who or what you will wait for. A short promise only.", json!(draft));
         for retry in [false, true] {
             let line = if retry {
                 let schema = json!({"type":"object","properties":{"reply":{"type":"string",
-                    "pattern":r"^I['’ a-zA-Z]{1,21}wait[a-zA-Z '’]{0,42}[.!]$"}},
+                    "pattern":r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$"}},
                     "required":["reply"],"additionalProperties":false});
                 let raw = generate(Generation {
                     role: Role::Narrator, prompt: prompt.clone(), schema: Some(schema), max_tokens: 94,
@@ -2942,7 +2942,7 @@ pub(super) fn pending_answer(
             } else {
                 utter_with_minimum(prompt.clone(), 2, &mut generate)
             };
-            let Some(line) = line else { continue; };
+            let Some(line) = line.filter(|s| Engine::affirms_wait(s)) else { continue; };
             let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
                 "division":{"source":role.source,"step":"pause"}});
             let text = format!("Open scene: {wire}");

@@ -2638,7 +2638,7 @@ pub(super) fn check_perception(
                         word.len() > 3 && terms.contains(word))))
                 .unwrap_or("");
             let prompts = [
-                format!("Scene: {context} A friend demonstrates: {motion}. They ask: {query} Suggest a comparison to see whether that exact feature is easier to detect. Mention the feature. One short instruction."),
+                format!("You know this: {context} Your friend says: {draft} Tell your friend what to try with and without the gesture to check. Name the specific detail. Speak directly to your friend using you or your. Under 18 words."),
                 format!("They ask: {} What can they compare? Ask them to compare the view or sensation before and after removing the effect of their movement. Mention a detail from the question. One instruction of 15 words.", json!(draft)),
             ];
             for prompt in prompts {

@@ -79,6 +79,8 @@ You can ask the same listener about a goal you just stated, including after reop
 
 Use a new session for each fresh catalog. The session's exchange directory stands in for an operating-system picker. Put the title to import there as story.locallore-title. Start the authored opening through Discover or Library after import. An adventure uses the archive preview, consent and import controls and the name adventure.json. Inspect the conflict preview before confirming. Export the private adventure only to someone who should receive its play history. The native transfer service limits its reads and writes to the session exchange.
 
+For a local Workshop preview, put a synthetic title at `exchange/workshop-cache/<item number>/story.locallore-title`. In Library open **Downloaded Workshop titles** and **Check downloads**. Review the item number and any conflicts before adding a title. For an identical file under another item, **Remember Workshop item** records another reporting route on this device. The file does not establish ownership. After a restart without the cache, check each edition’s details and report preview. Neither the observed item IDs nor the campaign travel in a title export. This exercise uses the local import path only. Live subscription and download need Steam.
+
 A confirmed adventure import can be the first operation in an empty profile. The player initializes the Library before committing the staged story. Previewing or discarding a file alone does not create a campaign. On a duplicate story ID, open the existing episode or use a different test profile for the incoming copy.
 
 ## MCP

@@ -1916,7 +1916,10 @@ pub(super) fn audience_account(
             return None;
         }
         people
-    } else if (has("hear") || has("heard")) && (has("us") || has("that") || has("this")) {
+    } else if (has("hear") || has("heard")) && !has("you") {
+        // Listeners can be queried by the topic or the speaker as well as
+        // by a demonstrative. Let the director compare the whole question
+        // to the last witnessed exchange, without guessing a new audience.
         scene.last_heard_with.as_ref()?
     } else {
         return None;

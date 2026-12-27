@@ -87,23 +87,27 @@ void require_single_title(const fs::path& content) {
     require(++next == end, "UnexpectedContentFiles");
 }
 
-std::string digest_title(HANDLE file) {
+std::string read_stage_file(HANDLE file) {
     BY_HANDLE_FILE_INFORMATION info{};
     require(GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
         !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)),
         "UnsafeTitleFile");
     require(info.nFileSizeHigh == 0 && info.nFileSizeLow > 0 && info.nFileSizeLow <= max_title_bytes,
         "InvalidTitleSize");
-    std::vector<unsigned char> bytes(info.nFileSizeLow);
+    std::string bytes(info.nFileSizeLow, '\0');
     DWORD read = 0;
     require(ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr) &&
         read == bytes.size(), "TitleReadFailed");
 
+    return bytes;
+}
+
+std::string sha256(std::string bytes) {
     BCRYPT_ALG_HANDLE algorithm = nullptr;
     require(BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0, "HashFailed");
     std::array<unsigned char, 32> digest{};
-    const auto status = BCryptHash(algorithm, nullptr, 0, bytes.data(), static_cast<ULONG>(bytes.size()),
-        digest.data(), static_cast<ULONG>(digest.size()));
+    const auto status = BCryptHash(algorithm, nullptr, 0, reinterpret_cast<PUCHAR>(bytes.data()),
+        static_cast<ULONG>(bytes.size()), digest.data(), static_cast<ULONG>(digest.size()));
     BCryptCloseAlgorithmProvider(algorithm, 0);
     require(status == 0, "HashFailed");
 
@@ -115,6 +119,29 @@ std::string digest_title(HANDLE file) {
         result.push_back(digits[byte & 15]);
     }
     return result;
+}
+
+std::string read_metadata(const fs::path& path) {
+    const Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    require(file.valid(), "StageMetadataUnavailable");
+    return read_stage_file(file.get());
+}
+
+// Compare the SDK request with the stager's exact, line-delimited private intent.
+// A missing update ID must never silently become a create on the same title bytes.
+void check_request(const fs::path& stage, const std::string& digest, const std::string& title,
+                   const std::string& description, PublishedFileId_t item) {
+    require(title.size() < k_cchPublishedDocumentTitleMax &&
+        description.size() < k_cchPublishedDocumentDescriptionMax &&
+        title.find_first_of("\r\n") == std::string::npos &&
+        description.find_first_of("\r\n") == std::string::npos, "InvalidListingText");
+    const auto expected = "locallore-private-workshop-v1\n" + digest + "\n" + std::to_string(app_id)
+        + "\n" + std::to_string(item) + "\n" + title + "\n" + description + "\n"
+        + sha256(read_metadata(stage / L"item-manifest.json")) + "\n"
+        + sha256(read_metadata(stage / L"workshop-item.vdf")) + "\n";
+    require(read_metadata(stage / L"publisher-request.txt") == expected, "PrivateStageRequestMismatch");
+    require(!fs::exists(stage / L"publisher-journal.jsonl"), "FreshOperationJournalRequired");
 }
 
 void write_journal(const Handle& journal, const std::string& line) {
@@ -183,8 +210,6 @@ void confirm_private_owner(PublishedFileId_t item, uint64_t expected_user) {
 
 void execute(const fs::path& content, const std::string& title, const std::string& description,
              uint64_t expected_user, PublishedFileId_t existing, const std::string& digest) {
-    require(title.size() < k_cchPublishedDocumentTitleMax &&
-        description.size() < k_cchPublishedDocumentDescriptionMax, "InvalidListingText");
     const SteamSession session;
     require(SteamUtils() && SteamUser() && SteamUGC() && SteamApps() &&
         SteamUtils()->GetAppID() == app_id && SteamApps()->BIsSubscribedApp(app_id) &&
@@ -250,7 +275,7 @@ int wmain(int argc, wchar_t* argv[]) {
             return 0;
         }
         const std::wstring command = argc > 1 ? argv[1] : L"";
-        const bool check = command == L"--check-stage" && argc == 4;
+        const bool check = command == L"--check-stage" && (argc == 6 || argc == 7);
         const bool apply = command == L"--apply-private-isolated" && (argc == 7 || argc == 8);
         require(check || apply, "InvalidCommand");
         const auto content = stage_content(argv[2]);
@@ -259,13 +284,17 @@ int wmain(int argc, wchar_t* argv[]) {
         const Handle file(CreateFileW(title_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
             OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
         require(file.valid(), "TitleOpenFailed");
-        const auto digest = digest_title(file.get());
+        const auto digest = sha256(read_stage_file(file.get()));
         require(digest == utf8(argv[3]), "ReviewedDigestMismatch");
+        const auto title = utf8(argv[4]);
+        const auto description = utf8(argv[5]);
+        const int item_index = check ? 6 : 7;
+        const auto item = argc > item_index ? positive_id(argv[item_index]) : 0;
+        check_request(content.parent_path(), digest, title, description, item);
         if (check) {
             std::cout << "{\"protocol\":1,\"appId\":5780070,\"status\":\"private_stage_ready\",\"sha256\":\"" << digest << "\"}\n";
         } else {
-            const auto item = argc == 8 ? positive_id(argv[7]) : 0;
-            execute(content, utf8(argv[4]), utf8(argv[5]), positive_id(argv[6]), item, digest);
+            execute(content, title, description, positive_id(argv[6]), item, digest);
         }
         return 0;
     } catch (const std::filesystem::filesystem_error&) {

@@ -260,6 +260,30 @@ pub(crate) async fn creator_turn_voice_for_player(
                 Err(reason) => fallback(reason, None),
             };
         }
+        if let Some((source, deed)) = &context.reenactment {
+            let fallback = |reason| CreatorVoice::AuthoredFallback {
+                reason, text:None, witnessed_event:Some(*source),
+            };
+            let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable); };
+            let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
+            let fact = format!("Your partner asked: {}. You have just copied the movement you witnessed: {deed}",context.player_words());
+            for direction in [
+                "Ask for their feedback on how closely you copied their movement. Speak as the person who just performed it. Let your partner decide.",
+                "Ask in a few words whether you got their gesture right. Speak in first person.",
+            ] {
+                let answer = free_voice::follow(context.speaker(), &context.speaking_style(),
+                    &fact, direction, &mut |r| attempt.generate(r));
+                if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
+                    return fallback(Fallback::Stale);
+                }
+                if let Some(text) = answer.filter(|s| context.ungrounded_prop(s).is_none()
+                    && !context.addresses_self(s) && !spoken_question::echoes_player(context.player_words(),s)) {
+                    return CreatorVoice::LocalModel {text,model_profile:profile,
+                        presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
+                }
+            }
+            return fallback(Fallback::WordingRejected);
+        }
         if let Some((source, evidence)) = &context.witnessed_motion {
             let fallback = |reason| CreatorVoice::AuthoredFallback {
                 reason, text:None, witnessed_event:Some(*source),

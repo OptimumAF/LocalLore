@@ -616,6 +616,12 @@ export function AuthoredResponse({
                 {effects?.gameplay?.some(e => e.title === "Player words recalled") && (
                     <small>Quoting your earlier words</small>
                 )}
+                {voiceText && !reaction && responseParagraphs.length === 2 &&
+                    effects?.gameplay?.some(e => e.kind === "performed" &&
+                        e.title === "Witness demonstrates the movement" &&
+                        e.agreement !== undefined && e.agreement === localVoice?.witnessed_event) && (
+                        <p className="authored-prose">{responseParagraphs[1]}</p>
+                    )}
                 {replyFirst && spoken}
                 {deed}
                 {!replyFirst && spoken}

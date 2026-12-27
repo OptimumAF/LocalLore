@@ -4953,7 +4953,13 @@ fn interpret_plan(
                 || Engine::explicit_work_cue(draft, task, false)
                 || Engine::explicit_work_cue(draft, task, true)
                 || Engine::explicit_referenced_work_cue(draft, task)
-                || Engine::explicit_brief_work_cue(draft, task))
+                || Engine::explicit_brief_work_cue(draft, task)
+                // A short, unqualified cue can identify the agreed visual
+                // job even when the helper called the object "that" rather
+                // than "the". Check the receipt before classifying fresh work.
+                || (!hazard && !quoted_cue && role.step == "accept" && role.recipient.is_none()
+                    && role.condition.is_none() && role.relay.is_none()
+                    && Engine::visual_duty_reference(draft, task)))
     });
     if let Some(role) = checked_execution {
         let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
@@ -5233,14 +5239,6 @@ fn interpret_plan(
     } else {
         return None;
     };
-    // The conversational reading knows who volunteered. For an
-    // objectless direction, bind its proposed action to that helper
-    // only. The engine also checks for competing witnessed duties.
-    let checked_execution = checked_execution.or_else(|| record.filter(|r| {
-        next == "perform" && !hazard && r.step == "accept"
-            && r.helper == scene.speaker && r.recipient.is_none()
-            && Engine::visual_duty_reference(draft, &r.helper_task)
-    }));
     if next == "ordinary" || next == "perform" && checked_execution.is_none() {
         return None;
     }

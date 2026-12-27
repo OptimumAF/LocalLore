@@ -963,6 +963,10 @@ impl CreatorVoiceContext {
             let common = "i me my we our you your here there from have has had don t do not haven can cannot couldn could say tell know yet enough information evidence seen checked personally counted count headcount number who how many anyone someone people that whether what if the a an of is are to at this hear heard waiting right now sure m s for about outside over been exactly";
             // The actor may disclaim receiving information, but must
             // not swap roles or introduce a transfer of an object.
+            // Negative polarity matters. Denying that I saw anything
+            // establishes neither what you did nor that nothing happened.
+            let denied_sight = missing && (line.starts_with("i didn't see ")
+                || line.starts_with("i did not see "));
             let denied_information = self.character.action_question
                 && line.split_once(" given ").is_some_and(|(before, after)| {
                     let object = after.strip_prefix("any ").unwrap_or(after);
@@ -981,6 +985,7 @@ impl CreatorVoiceContext {
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
                         || denied_information && w == "given"
+                        || denied_sight && w == "anything"
                         || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened" | "action" | "actions")
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")

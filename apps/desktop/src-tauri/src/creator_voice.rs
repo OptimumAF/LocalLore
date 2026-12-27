@@ -866,8 +866,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                         &cue, &direction, &mut |r| generate(r))
                         .filter(|s| named_parties::tokens(s).contains(&topic))
                         .or_else(|| free_voice::ask_which(context.speaker(), &topic, &mut |r| generate(r)))
-                        .filter(|s| named_parties::tokens(s).contains(&topic)
-                            && context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
+                        .filter(|s| context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
                             && !spoken_question::echoes_player(context.player_words(),s)
                             && !context.repeats_witnessed_reply(s)) {
                         return CreatorVoice::LocalModel {text, model_profile:profile, presentation:None,

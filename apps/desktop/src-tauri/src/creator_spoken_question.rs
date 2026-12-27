@@ -2640,10 +2640,12 @@ pub(super) fn check_perception(
                 .unwrap_or("");
             let prompts = [
                 format!("Context: {context} Someone asks: {draft} Ask them to check the SAME detail twice, once with the gesture and once without. Use a short everyday sentence."),
-                format!("Question: {query} The scene: {context} Action: {motion}. Ask for a comparison of the detail in the question. Use the words before the infinitive: {}. Speak in a single short sentence.", focus.join(" ")),
+                format!("From the story: {context} A friend is testing this: {draft} Could they compare the same thing with and without the gesture? Tell them exactly what to compare. Mention a specific detail from the story. Answer in one sentence, up to 20 words."),
             ];
-            for prompt in prompts {
-                let Some(line) = super::cue_voice::speak("suggestion", prompt, generate) else { continue };
+            for (pass, prompt) in prompts.into_iter().enumerate() {
+                let spoken = if pass == 0 { super::cue_voice::speak("suggestion", prompt, generate) }
+                    else { super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) };
+                let Some(line) = spoken else { continue };
                 let words = super::named_parties::tokens(&line);
                 if focus.iter().any(|term| term.len() > 3 && words.contains(term))
                     && !echoes_player(query, &line) && !scene.assigns_self_as_other(&line)

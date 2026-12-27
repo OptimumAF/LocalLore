@@ -2579,7 +2579,11 @@ pub(super) fn assess_attempt(
             }
             // A different test is still useful if the speaker can't
             // explain the effect. Allow paraphrases on this last pass.
-            return suggest(format!("I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.", json!(attempt), question.trim())).or(check);
+            let adjustment = suggest(format!("I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.", json!(attempt), question.trim()));
+            if adjustment.as_ref().is_some_and(relevant) {
+                return adjustment;
+            }
+            return check.or(adjustment);
         }
         let raw = generate(Generation {
             role: Role::Narrator,

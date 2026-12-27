@@ -4770,7 +4770,20 @@ fn interpret_plan(
         } else if let Some(plan) = &scene.suggested_performer {
             Some((plan.request()?, plan.player.clone(), Some(plan.performer.clone())))
         } else {
-            terms(Engine::work_request(draft, &scene.speaker), scene, &mut generate)
+            // A line wrap between the two subjects is layout. Resolve
+            // just that separator for the director, keeping both spans
+            // verbatim for the engine and the full draft for the record.
+            let request = Engine::work_request(draft, &scene.speaker);
+            let joined = request.split_once('\n').and_then(|(left, right)| {
+                if right.contains('\n') || left.contains(['?', '.', '!', ';', '"', '“', '”'])
+                    || !right.trim_end().ends_with('?') {
+                    return None;
+                }
+                let plan = format!("{} {}", left.trim_end(), right.trim_start());
+                let (helper, player) = Engine::simultaneous_work(&plan)?;
+                (left.contains(helper) && right.contains(player)).then_some(plan)
+            });
+            terms(joined.as_deref().unwrap_or(request), scene, &mut generate)
         };
     if let Some((helper, _, _)) = proposal.as_ref() {
         if !sequential && condition_only(plan, helper, &mut generate) {

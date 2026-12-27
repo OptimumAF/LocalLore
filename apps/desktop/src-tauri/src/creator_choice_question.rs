@@ -961,10 +961,12 @@ fn visible_feature(
     }
     let raw = generate(Generation {
         role: Role::Narrator,
-        prompt: format!("We have a {name}. {detail} What should we point to on the {name}? Suggest it in 12 words."),
+        // Preserve the purpose and the decision maker. Naming a feature
+        // alone answers a different question from how to use it.
+        prompt: format!("You are {speaker}. We have the {name} right here. {detail} My question is {} Suggest how to use this exact detail to help them decide for themselves. Include what they could check or ask. One sentence, no result yet.", json!(draft)),
         max_tokens: 105,
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-            "text":{"type":"string","pattern":r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,124}[.]$"}
+            "text":{"type":"string","minLength":12,"maxLength":194}
         },"required":["text"]})),
     }).ok()?;
     let line = spoken_question::spoken_reply(&raw, draft, speaker)?;

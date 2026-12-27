@@ -3047,8 +3047,10 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         // A plural subject alone doesn't give the listener a job.
                         // Resolve a disputed route from the complete message before
                         // generating commitment terms. A direct invitation still wins.
-                        if intent == locallore::host::creator_voice::WayfindingIntent::Recruit
+                        if matches!(intent, locallore::host::creator_voice::WayfindingIntent::Recruit
+                            | locallore::host::creator_voice::WayfindingIntent::Goal)
                             && !invites_companion && speech_only && direct.is_none()
+                            && wayfinding::stated_goal(&draft).is_none()
                             && wayfinding::collective_option(&draft, &mut |r| attempt.generate(r))
                         {
                             // Use the speaker's public traits even if a new listener

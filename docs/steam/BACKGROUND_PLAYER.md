@@ -71,6 +71,8 @@ node apps/desktop/player.mjs evening view
 
 When a helper checks whether to start an agreed job, the same turn can include a visible gesture. Open the turn record to distinguish **Visible demonstration** from **Role carried out**. The witness can describe a movement without knowing what you meant or whether it worked. A proposed movement alone gives them no firsthand account. Ask the same listener what they saw before and after trying the idea. If the listener asks what you want to change about an object, you can explain your aim without demonstrating anything. A **Discussion only** entry points back to the proposal and keeps it open for a later attempt.
 
+You can ask the same listener about a goal you just stated, including after reopening. The conversation can recall what you wanted without marking it done. A listener who missed that statement cannot supply it from your Library card.
+
 ## Creator files
 
 Use a new session for each fresh catalog. The session's exchange directory stands in for an operating-system picker. Put the title to import there as story.locallore-title. Start the authored opening through Discover or Library after import. An adventure uses the archive preview, consent and import controls and the name adventure.json. Inspect the conflict preview before confirming. Export the private adventure only to someone who should receive its play history. The native transfer service limits its reads and writes to the session exchange.

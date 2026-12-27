@@ -3065,6 +3065,27 @@ pub(super) fn pending_answer(
         return None;
     }
     let task = Engine::work_action_for_helper(&role.helper_task, &role.helper);
+    if Engine::dismisses_pair(role, draft) {
+        let own = Engine::reciprocal_task(task);
+        let part = own.as_deref().unwrap_or(task);
+        let label = "Call off the agreed task";
+        for prompt in [
+            format!("You are {}. {} Your partner says {}. Withdraw your part of the agreement. Say exactly what you will not do, in first person. Your part: {}. One short sentence.", scene.speaker, scene.disposition, json!(draft), json!(part)),
+            format!("Make this a negative promise using I won't. Keep the original verb and object. No explanation. {}", json!(format!("I will {part}."))),
+        ] {
+            let Some(line) = utter_with_minimum(prompt, 3, &mut generate) else { continue; };
+            let wire = json!({"act":"respond","original":draft,"line":line,"basis":draft,
+                "division":{"source":role.source,"step":"decline"}});
+            let text = format!("Open scene: {wire}");
+            if preview(&text, label).as_deref() == Some("Task called off") {
+                return Some(CreatorInterpretation::LocalModel {
+                    candidate: CreatorActionCandidate { text, label: label.into() },
+                    model_profile: profile.into(),
+                });
+            }
+        }
+        return None;
+    }
     if scene.takes_visit_floor {
         let prompt = format!("Turn this statement into a negative promise. Preserve the verb. Use I won’t. No explanation. {}", json!(format!("I will {}.",role.helper_task)));
         let line = utter_with_minimum(prompt, 3, &mut generate)?;

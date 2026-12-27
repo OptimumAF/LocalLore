@@ -2451,9 +2451,13 @@ pub(super) fn assess_attempt(
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     // Describe the effect as a goal. Replaying a yes/no question as
     // the final instruction often makes the speaker simply affirm it.
-    let prediction_goal = if query.len() > 2 { query[2..].join(" ") } else { question.trim().to_owned() };
+    let prediction_goal = if query.len() > 2 {
+        query[2..].join(" ")
+    } else {
+        question.trim().to_owned()
+    };
     let advice = (!tentative && prediction).then(|| format!(
-        "Setup already in place: {}. The aim is to {}. Give one short instruction. What should I look or listen for to judge that effect?",
+        "Setup already in place: {}. My question is about the effect: can this {}? Give one short instruction. What should I look or listen for to judge that effect?",
         json!(attempt), prediction_goal
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
@@ -2530,9 +2534,13 @@ pub(super) fn assess_attempt(
     // A confident yes or no answers a different question from how
     // the player could tell. Give the model another chance to propose
     // an observation, without upgrading a hypothesis to a finding.
-    let line = spoken_line(&raw, draft, scene).filter(responds).filter(|line| {
-        !prediction || !matches!(named_parties::tokens(line).first().map(String::as_str), Some("yes" | "no"))
-    }).or_else(|| {
+    let verdict = |line: &str| {
+        prediction && matches!(
+            named_parties::tokens(line).first().map(String::as_str),
+            Some("yes" | "no")
+        )
+    };
+    let line = spoken_line(&raw, draft, scene).filter(responds).filter(|s| !verdict(s)).or_else(|| {
         // When an assessment abstains, don't invent advice over a
         // possible handoff. Keep the whole draft for work negotiation.
         let terms = named_parties::tokens(question);

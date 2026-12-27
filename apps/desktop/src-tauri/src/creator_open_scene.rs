@@ -1177,7 +1177,7 @@ pub(super) fn discuss_terms(
         // factual questions back through the normal evidence paths.
         let topic = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Identify what the question {} asks about. Is it a fact about the world, a new topic, or the possible arrangement {}? Return topic as fact, different or arrangement.", json!(draft),json!(proposal)),
+            prompt: format!("Identify what the question {} asks about. Choose arrangement if it challenges or explores the proposal {} under new conditions, fact for known information, different for a new topic.", json!(draft),json!(proposal)),
             schema: Some(json!({"type":"object","properties":{"topic":{"enum":["fact","different","arrangement"]}},
                 "required":["topic"],"additionalProperties":false})),
             max_tokens: 18,
@@ -1189,7 +1189,7 @@ pub(super) fn discuss_terms(
             .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
             .map_or(proposal.as_str(), |(_, request)| request.trim());
         let aim = if who { "Say who you would choose from the proposal and why, without committing them." }
-            else { "Explain one detail of your idea without deciding for anyone else." };
+            else { "Address the concern in this question. Say how the proposal might work or where it would fail, without deciding for anyone else." };
         [
             format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft)),
             if who {

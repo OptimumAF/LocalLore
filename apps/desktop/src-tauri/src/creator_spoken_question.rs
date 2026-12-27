@@ -2338,22 +2338,31 @@ pub(super) fn answer_demonstration(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let (_, question) = draft.split_once('.')?;
-    let pair = locallore::engine::Engine::paired_display(draft).is_some();
-    let prompt = if pair {
+    let line = if locallore::engine::Engine::paired_display(draft).is_some() {
         let subject = motion.split_whitespace().nth(3)?;
-        format!("You are {}. A visitor shows you two examples of the same thing: {}. Which {} would you prefer? Answer their question from your own point of view. Name the {} and its position. Use I. One short sentence, no claims about results.", scene.speaker, json!(draft), subject, subject)
-    } else { format!(
-        "You are {}. {} Your friend shows you: {}. They ask {}. Say whether it might work and why. Address your friend as you. Nobody else has acted. One short line.",
-        scene.speaker, scene.own_persona, json!(motion), json!(question.trim())
-    ) };
-    let pattern = if pair { r"^I [^.!?\n]{9,138}[.]$" }
-        else { r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,212}[.!?]$" };
-    let raw = generate(request(Role::Narrator, prompt,
-        json!({"text":{"type":"string","pattern":pattern}}),
-        &["text"])).ok()?;
-    let line = spoken_reply(&raw, draft, &scene.speaker)
-        .filter(|s| !pair || scene.unsupported_object(draft, s).is_none())
-        .unwrap_or_default();
+        let prompts = [
+            format!("You are {}. A visitor says {}. Answer the question from your own point of view. State your preference and one reason. Use I. One short sentence, no claims about results.", scene.speaker, json!(draft)),
+            format!("A visitor shows you two positions: {}. They ask you: {}. Give your own preference between the positions and why in one short sentence. No test has been completed.", json!(motion), json!(question.trim())),
+        ];
+        prompts.into_iter().find_map(|prompt| {
+            let raw = generate(request(Role::Narrator, prompt,
+                json!({"text":{"type":"string","pattern":r"^I [^.!?\n]{9,196}[.]$"}}),
+                &["text"])).ok()?;
+            spoken_reply(&raw, draft, &scene.speaker).filter(|s| {
+                s.split(|c: char| !c.is_alphabetic()).any(|w| w.eq_ignore_ascii_case(subject))
+                    && scene.unsupported_object(draft, s).is_none()
+            })
+        }).unwrap_or_default()
+    } else {
+        let prompt = format!(
+            "You are {}. {} Your friend shows you: {}. They ask {}. Say whether it might work and why. Address your friend as you. Nobody else has acted. One short line.",
+            scene.speaker, scene.own_persona, json!(motion), json!(question.trim())
+        );
+        let raw = generate(request(Role::Narrator, prompt,
+            json!({"text":{"type":"string","pattern":r"^(Yes|No|I |That |It |They |We |You |Maybe |If |The |Try |Let )[^.!?\n]{9,212}[.!?]$"}}),
+            &["text"])).ok()?;
+        spoken_reply(&raw, draft, &scene.speaker).unwrap_or_default()
+    };
     let wire = json!({"act":"respond","basis":motion,"line":line,"original":draft,"shown_pose":motion});
     let text = format!("Open scene: {wire}");
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)

@@ -1981,12 +1981,16 @@ impl Engine {
         Some(task.trim())
     }
 
+    pub fn is_visual_inspection(task: &str) -> bool {
+        matches!(work_terms(Self::agreed_work_action(task)).first().map(String::as_str),
+            Some("watch" | "spot" | "look" | "observe" | "inspect" | "check"))
+    }
+
     /// An objectless imperative can refer back to the only visible visual
     /// duty. A named target, question or condition needs its own reading.
     pub fn visual_duty_reference(draft: &str, task: &str) -> bool {
         if draft.contains(['?', '"', '“', '”', ':', ';', '\n'])
-            || !matches!(work_terms(Self::agreed_work_action(task)).first().map(String::as_str),
-                Some("watch" | "spot" | "look" | "observe" | "inspect" | "check"))
+            || !Self::is_visual_inspection(task)
         {
             return false;
         }

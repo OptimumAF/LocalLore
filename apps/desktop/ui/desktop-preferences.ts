@@ -202,9 +202,11 @@ function directOwner(key: string): string | undefined {
             return validId(owner) ? owner : undefined;
         }
     }
-    for (const prefix of [timelineNamePrefix, authoredPersonaPrefix]) {
-        if (key.startsWith(prefix)) return scopeOwner(key.slice(prefix.length));
+    if (key.startsWith(authoredPersonaPrefix)) {
+        const owner = key.slice(authoredPersonaPrefix.length);
+        return validId(owner) ? owner : scopeOwner(owner);
     }
+    if (key.startsWith(timelineNamePrefix)) return scopeOwner(key.slice(timelineNamePrefix.length));
     for (const prefix of [readerDraftPrefix, readerBookmarkPrefix]) {
         if (key.startsWith(prefix)) return scopeOwner(key.slice(prefix.length), 3);
     }

@@ -969,6 +969,11 @@ impl CreatorVoiceContext {
                         w.as_str(),
                         "but" | "except" | "although" | "only" | "all" | "none" | "nobody"
                     ) && (common.split_whitespace().any(|word| word == w)
+                        // Denial of receiving information is not a denial of
+                        // custody. Keep "given" scoped to this negative clause.
+                        || self.character.action_question && w == "given"
+                            && (line.starts_with("i haven't been given any information about ")
+                                || line.starts_with("i have not been given any information about "))
                         || missing && matches!(w.as_str(), "did" | "didn" | "see" | "actually" | "myself" | "happened" | "action" | "actions")
                         || (self.character.action_question && (matches!(w.as_str(), "any" | "records" | "with" | "did")
                             || self.shared_audience() && matches!(w.as_str(), "answer" | "in" | "front" | "everyone" | "group" | "speak" | "whole")

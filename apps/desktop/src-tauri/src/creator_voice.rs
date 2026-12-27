@@ -768,7 +768,14 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if use_dialogue_retry && context.missing_account() {
+                if let Some(topic) = context.missing_action_subject().filter(|_| use_dialogue_retry && !context.shared_audience()) {
+                    // The question supplies a topic, never the missing event.
+                    // Keep the actor explicit even on the second wording attempt.
+                    request.prompt = format!(
+                        "You have no information about the {}. Say so in one short sentence. Use the noun {}. No speculation or explanation.",
+                        topic, topic
+                    );
+                } else if use_dialogue_retry && context.missing_account() {
                     // Never repair a missing observation with a recap of the
                     // world. A nearby actor may have missed the entire turn.
                     request.prompt = "A friend wants you to describe their action. You have no firsthand knowledge. Tell them what you cannot say about their action. Keep it short, no reasons, no other people. Address them as you.".into();
@@ -3951,7 +3958,7 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
             prompt: if context.shared_audience() {
                 format!("You are {}. Say you can't answer here in front of everyone. One brief sentence.", context.speaker())
             } else {
-                format!("You are {}. Someone asks what they did. You lack any information about the {}. Say so to them in a short sentence, mentioning the {}. No guess or explanation.", context.speaker(), subject, subject)
+                format!("As {}, answer this visitor: {}. You lack any information about the {}. Mention that object or the visitor's action in your answer. One short sentence only.", context.speaker(), json!(context.player_words()), subject)
             },
             schema: Some(json!({
                 "type":"object","additionalProperties":false,

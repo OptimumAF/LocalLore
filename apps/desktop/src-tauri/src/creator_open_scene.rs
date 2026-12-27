@@ -2440,11 +2440,19 @@ pub(super) fn assess_attempt(
     // use. Asking about that use is not evidence of an effect. Keep the
     // two clauses in different roles when asking for an assessment.
     let query = named_parties::tokens(question);
+    // A demonstrative can point to the action just taken while
+    // asking about an effect that has not yet been established.
+    // A named person's future decision remains theirs.
+    let prediction = query.first().is_some_and(|w| w == "will")
+        && query.get(1).is_some_and(|w| matches!(w.as_str(), "this" | "it" | "that"));
     let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
     let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
-    let proposed_use = !tentative && (proposal || asks_method);
-    let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten()
+    let proposed_use = !tentative && (proposal || asks_method || prediction);
+    let advice = (!tentative && prediction).then(|| format!(
+        "I just did this: {}. I ask you: {}? Tell me how to test it by making one small change. Start with Try. One short sentence, no more than twelve words. Plain speech.",
+        json!(attempt), question.trim()
+    )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
             before.trim(), attempt.replacen("I ", "You ", 1), question.trim(),
@@ -2509,6 +2517,7 @@ pub(super) fn assess_attempt(
     let responds = |line: &String| {
         let lower = line.to_lowercase();
         !scene.assigns_self_as_other(line)
+            && !line.trim_end_matches(['.', '!', '?']).ends_with(char::is_whitespace)
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
             && !lower.contains("the friend’s ")
@@ -2532,10 +2541,12 @@ pub(super) fn assess_attempt(
         // that can cut off a longer answer in the middle of a phrase.
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!(
+            prompt: if prediction {
+                format!("You are {}. What the visitor did: {}. What they want to find out: {}? Suggest a direct comparison with and without the material. Begin with Compare. Plain speech, one sentence.",scene.speaker,json!(attempt),question.trim())
+            } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,
-            ),
+            )},
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"reply":{"type":"string","maxLength":198}},"required":["reply"]})),
             max_tokens: 85,
         }).ok()?;

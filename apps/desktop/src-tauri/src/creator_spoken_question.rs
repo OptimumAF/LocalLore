@@ -2602,10 +2602,25 @@ fn sound_check(
     None
 }
 
+// Recognize the inverted form of a witness question as well as an
+// embedded one. Limit the direct form to the action just performed.
+// A question about a sound, result or another actor needs its own evidence.
+fn direct_witness(question: &str) -> bool {
+    let terms = super::named_parties::tokens(question);
+    let words = terms.iter().map(String::as_str).collect::<Vec<_>>();
+    let ["what", "did", "you", rest @ ..] = words.as_slice() else { return false; };
+    let rest = rest.strip_prefix(&["just"]).unwrap_or(rest);
+    matches!(rest, ["see" | "notice" | "watch", "me", "do" | "doing"]
+        | ["see", "me", "just", "do"])
+}
+
 /// Distinguish immediate sensory feedback from a request to take on
 /// work. The report is speech. Only the usual action validator can add
 /// a gesture, a job, or a finding to the receipt.
 pub(super) fn asks_witness(question: &str) -> bool {
+    if direct_witness(question.rsplit_once('.').map_or(question, |(_, q)| q.trim())) {
+        return true;
+    }
     let terms = super::named_parties::tokens(question);
     terms.windows(3).any(|part| part[0] == "what" && part[1] == "you"
         && matches!(part[2].as_str(), "saw" | "heard" | "noticed"))
@@ -2618,12 +2633,15 @@ pub(super) fn immediate_feedback(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let Some((act, question)) = draft.trim().split_once(". ") else {
+    let Some((act, question)) = draft.trim().split_once('.') else {
         return sound_check(scene, draft, &mut generate);
     };
     let question = question.trim();
     let lower = question.strip_suffix('?')?.to_lowercase();
-    lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;
+    let direct = direct_witness(question);
+    if !direct {
+        lower.strip_prefix("can you ").or_else(|| lower.strip_prefix("could you "))?;
+    }
     let actor = act.split_whitespace().take(2).any(|word| word.eq_ignore_ascii_case("i"));
     if !actor || act.contains(['?', '!', ';', '"', '“', '”']) || lower.contains(['.', '?', '!', ';', '"'])
         || lower.split_whitespace().any(|w| matches!(w, "while" | "and" | "when" | "if" | "tomorrow"))
@@ -2660,6 +2678,7 @@ pub(super) fn immediate_feedback(
     // The performed part gives us a sighting. It doesn't establish that
     // sound or touch reached this observer. Leave that test open, even
     // when the model has a plausible explanation for the gesture.
+    if direct && !withheld && !literal && cue.is_none() { return None; }
     let indirect = !withheld && !witness_query
         && match lower.split_whitespace().nth(2) {
             Some("feel" | "hear" | "smell" | "taste") => true,
@@ -2678,8 +2697,8 @@ pub(super) fn immediate_feedback(
         [prompt.clone(), format!("{prompt} Keep it under {limit} words.")]
     } else if withheld {
         [
-            format!("The speaker did NOT perform the action. Explain that lack of evidence in one short sentence. They said: {} Answer as the person watching. Start with I can't.", json!(draft)),
-            format!("Someone asks: {question} You cannot. Explain in eight words why you are unsure."),
+            format!("You are talking to a visitor who chose not to demonstrate anything. They say {}. Tell them directly, using I and you, that you didn't see them do it. Name the action or object. One brief sentence.", json!(draft)),
+            format!("They chose not to demonstrate. In a few words address them directly. Deny seeing the action in {}. Use you instead of I for their part.", json!(act)),
         ]
     } else { [
         format!("A visitor says \"{act}.\" They ask you \"{question}\" You are watching. Speak directly to them. What is hard to tell from here? Mention the part you are looking at. One short sentence."),
@@ -2699,7 +2718,9 @@ pub(super) fn immediate_feedback(
         // question without copying the visitor's side of the dialogue.
         let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
         let wording = line.to_lowercase();
-        let subject = if withheld || indirect { question } else { act };
+        // A direct question like ‘what did you see me do?’ names no object.
+        // Check the reply against the declined motion in its first clause.
+        let subject = if indirect || withheld && !direct { question } else { act };
         let normalized = wording.replace('’', "'");
         if indirect && (!normalized.split_whitespace().any(|w| w.ends_with("n't") || matches!(w,"cannot" | "not" | "unsure"))
             || normalized.split(" i ").skip(1).any(|clause| {
@@ -2716,6 +2737,7 @@ pub(super) fn immediate_feedback(
         if witness_query && !withheld && wording.contains(" and ") && !action.contains(" and ") {
             continue;
         }
+        if direct && withheld && !normalized.split_whitespace().any(|w| w == "you") { continue; }
         if withheld && !wording.replace('’', "'").split_whitespace().any(|w| w.ends_with("n't") || matches!(w, "not" | "cannot" | "unsure")) {
             continue;
         }

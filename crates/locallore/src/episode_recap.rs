@@ -1825,6 +1825,40 @@ pub fn project_with_suggestion(
             lead_speaker = None;
         }
     }
+    // A player may do their part while a partner is still waiting. Use
+    // the question they actually heard, only at that turn's exact boundary.
+    // An assent, another hold or a different conversation retires it.
+    if let Some((work, _)) = latest_division.filter(|(work, _)| work.step == "accept") {
+        let timing = visible.last().and_then(|receipt| {
+            let (_, speaker, _) = receipt.request().intent.addressed_dialogue()?;
+            let actor = state.actors.get(speaker)?;
+            let Effect::Said(reply) = receipt.events().last()?.outcome() else {
+                return None;
+            };
+            if actor.name != work.helper || &reply.speaker != speaker
+                || !reply.audience.contains(player) || actor.location != *location
+                || !Engine::checks_task_timing(
+                    Engine::work_action_for_helper(&work.helper_task, &work.helper), &reply.text)
+            {
+                return None;
+            }
+            receipt.events().iter().find_map(|event| {
+                let Effect::CreatorDialogue(turn) = event.outcome() else { return None; };
+                let [step] = turn.gameplay.as_slice() else { return None; };
+                if step.title != "Player followed through" || step.agreement != Some(work.source)
+                    || step.source != event.sequence() || !event.witnesses().contains(player)
+                    || !event.witnesses().contains(speaker) {
+                    return None;
+                }
+                Some((step.source, step.demonstration.as_ref()?, &reply.text))
+            })
+        });
+        if let Some((source, motion, question)) = timing {
+            last_change = Some(motion.clone());
+            lead = Some((source, format!("{} asked “{}”", work.helper, question)));
+            lead_speaker = None;
+        }
+    }
     // The recipient's reply to a report is newer than the incident being
     // reported. Keep other outstanding agreements, but show the question
     // the player actually left with, from their own visible branch.

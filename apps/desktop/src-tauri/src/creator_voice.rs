@@ -3051,15 +3051,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                             && !invites_companion && speech_only && direct.is_none()
                             && wayfinding::collective_option(&draft, &mut |r| attempt.generate(r))
                         {
-                            let line = free_voice::draft(&scene.speaker, &scene.disposition, &draft,
+                            // Use the speaker's public traits even if a new listener
+                            // has never heard their private account.
+                            let line = [
                                 "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
-                                &mut |r| attempt.generate(r))?;
-                            if scene.unsupported_object(&draft, &line).is_some()
-                                || spoken_question::echoes_player(&draft, &line)
-                                || scene.assigns_self_as_other(&line)
-                            {
-                                return None;
-                            }
+                                "Ask about one practical difficulty in my suggestion. One short question.",
+                            ].into_iter().find_map(|task| {
+                                free_voice::draft(&scene.speaker, &scene.own_persona, &draft, task,
+                                    &mut |r| attempt.generate(r))
+                                    .filter(|line| scene.unsupported_object(&draft, line).is_none()
+                                        && !spoken_question::echoes_player(&draft, line)
+                                        && !scene.assigns_self_as_other(line))
+                            })?;
                             let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
                             let label = "Discuss a possibility";
                             return (checked_work(&text, label).as_deref() == Some("Scene conversation"))

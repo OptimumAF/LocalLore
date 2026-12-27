@@ -1321,6 +1321,108 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// A timing digression asks for information, not permission to advance
+/// the clock. A shared opening can supply an earlier estimate, never a live
+/// countdown. Keep this answer independent of a previous role or gesture.
+pub(super) fn interval_question(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = tokens(&question).collect();
+    let unit = |w: &str| {
+        matches!(
+            w.trim_end_matches('s'),
+            "minute" | "second" | "hour" | "day"
+        )
+    };
+    let duration = matches!(
+        words.as_slice(),
+        ["how", "long", ..] | ["how", "much", "time", ..]
+    ) || matches!(words.as_slice(), ["how","many",w,..] if unit(w));
+    if !duration
+        || question.contains([',', ':'])
+        || !words
+            .iter()
+            .any(|w| matches!(*w, "before" | "until" | "till" | "left" | "remaining"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "if" | "would" | "should" | "could" | "or" | "and"))
+    {
+        return None;
+    }
+
+    // Only the current audience's opening, and only its time cue. No
+    // private plans or claims about who made the estimate.
+    let mut cues = scene
+        .opening_evidence
+        .as_deref()
+        .unwrap_or_default()
+        .split(['.', '!', '?', '“', '”', '"', '\n'])
+        .map(str::trim)
+        .filter_map(|line| {
+            let mut terms = tokens(line);
+            let amount = terms.next()?;
+            let scale = terms.next()?;
+            (unit(scale)
+                && line.len() <= 120
+                && matches!(
+                    terms.next(),
+                    Some("before" | "until" | "till" | "left" | "remaining" | "to")
+                ))
+            .then_some((line, amount, scale))
+        });
+    let cue = cues.next().filter(|_| cues.next().is_none());
+    let focus = if let Some((line, _, _)) = cue {
+        format!("The earlier estimate people heard was {}. Tell them what it WAS for, in the past tense, including the amount. Don't claim it's still that long or confuse opening with starting.",json!(line))
+    } else {
+        "You don't know how much time is left. Admit that directly, mentioning what they're waiting for. Don't invent a schedule.".into()
+    };
+    for _ in 0..2 {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("Speak as {}. Visitor asks {}. {focus} Give one short spoken answer about timing. No stage directions, new promises or other events.",scene.speaker,json!(draft)),
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":175}},"required":["text"],"additionalProperties":false})),
+            max_tokens: 80,
+        }).ok()?;
+        let Some(line) = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker) else {
+            continue;
+        };
+        let lower = line.to_lowercase();
+        let reply: Vec<_> = tokens(&lower).collect();
+        if super::spoken_question::names_another_place(scene, draft, &line) {
+            continue;
+        }
+        let valid = match cue {
+            Some((_, amount, scale)) => {
+                reply.windows(2).any(|pair| {
+                    pair[0].eq_ignore_ascii_case(amount) && pair[1].eq_ignore_ascii_case(scale)
+                }) && reply
+                    .iter()
+                    .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
+            }
+            None => {
+                !reply
+                    .iter()
+                    .any(|w| unit(w) || w.chars().any(char::is_numeric))
+                    && reply.iter().any(|w| {
+                        matches!(*w, "don" | "can" | "not" | "unsure" | "unknown" | "haven")
+                    })
+                    && reply.iter().any(|w| {
+                        matches!(*w, "time" | "long" | "when" | "timing")
+                            || w.len() >= 4 && words.contains(w)
+                    })
+            }
+        };
+        if valid {
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), "Ask about time remaining"));
+        }
+    }
+    None
+}
+
 pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
     let question = after_topic_change(draft).unwrap_or(draft).trim().strip_suffix('?')?;
     if question.contains(['?', '!', '.', ';', '\n']) {

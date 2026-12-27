@@ -252,6 +252,16 @@ pub(super) fn ask_which(
         .then_some(line)
 }
 
+// A speaker's agenda can suggest future business, but must not turn a
+// question about a witnessed movement into an invented shared past.
+pub(super) fn about_motion(question: &str, motion: &str) -> bool {
+    let evidence = super::named_parties::tokens(motion);
+    let terms = super::named_parties::tokens(question);
+    terms.iter().any(|w| matches!(w.as_str(), "it" | "that" | "gesture" | "signal" | "movement")
+        || w.len() > 3 && !matches!(w.as_str(), "that" | "with" | "your" | "what" | "when")
+            && evidence.contains(w))
+}
+
 pub(super) fn gesture(
     speaker: &str,
     style: &str,
@@ -298,6 +308,7 @@ pub(super) fn gesture(
     .iter()
     .any(|w| lower.contains(w))
         || super::spoken_question::echoes_player(player, &question)
+        || recall && !about_motion(&question, motion)
     {
         return None;
     }

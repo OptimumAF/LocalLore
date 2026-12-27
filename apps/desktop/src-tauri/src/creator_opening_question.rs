@@ -1350,7 +1350,7 @@ pub(super) fn unresolved_intent(
         });
     let (open, topic) = unresolved.next()?;
     if unresolved.next().is_some() { return None; }
-    let prompt = format!("You are {}. {} Shared scene: {}. Nobody settled this: {}. They ask {}. Speak one sentence starting with Maybe. Suggest where or how to try {}. Use that topic word. No claims about past actions, no stage directions or questions.", scene.speaker, scene.own_persona, json!(scene.opening_scene), json!(open), json!(draft), json!(topic));
+    let prompt = format!("You are {}. {} Shared scene: {}. In the opening this was a question: {}. They ask {}. Speak one sentence starting with Maybe. Suggest where or how to try {}. Use that topic word. No claims about past actions, no stage directions or questions.", scene.speaker, scene.own_persona, json!(opening.chars().take(430).collect::<String>()), json!(open), json!(draft), json!(topic));
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     let lower = line.to_lowercase();
     if scene.assigns_self_as_other(&line) || line.contains('?')

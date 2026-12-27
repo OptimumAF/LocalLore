@@ -1321,6 +1321,50 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// The speaker's opening can itself ask a question. Repeating the
+/// question back as evidence would turn an unknown into a fact.
+pub(super) fn unresolved_intent(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    if !scene.opening_belongs_to_speaker { return None; }
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let terms: Vec<_> = tokens(&question).collect();
+    if !matches!(terms.first()?, &"where" | &"which" | &"what")
+        || !terms.iter().any(|w| matches!(*w, "meant" | "supposed" | "intended" | "could"))
+    {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    let mut unresolved = opening.split(['.', '!', '“', '”', '"', '\n'])
+        .flat_map(|s| s.split_inclusive('?'))
+        .filter(|s| s.ends_with('?'))
+        .filter_map(|s| {
+            let lower = s.to_lowercase();
+            let mut shared = tokens(&lower).filter(|w| w.len() >= 3 && terms.contains(w)
+                && !connective(w) && !matches!(*w, "where" | "which" | "what" | "this" | "could" | "you" | "our"));
+            let first = shared.next()?;
+            let other = shared.find(|w| *w != first)?;
+            let topic = if matches!(other, "meant" | "intended" | "supposed" | "time") { first } else { other };
+            Some((s.trim(), topic.to_owned()))
+        });
+    let (open, topic) = unresolved.next()?;
+    if unresolved.next().is_some() { return None; }
+    let prompt = format!("You are {}. {} An earlier open question: {}. The visitor asks {}. Offer one possibility to try, mentioning {}. Use tentative language. No one has decided or acted. A single short spoken suggestion, not a question.", scene.speaker, scene.own_persona, json!(open), json!(draft), json!(topic));
+    let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+    let lower = line.to_lowercase();
+    if scene.assigns_self_as_other(&line) || line.contains('?')
+        || !tokens(&lower).any(|w| w == topic)
+        || !tokens(&lower).any(|w| matches!(w, "might" | "could" | "maybe" | "perhaps"))
+        || super::spoken_question::names_another_place(scene, draft, &line)
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Discuss an open question"))
+}
+
 /// A question about a person at a fixture can point back to an
 /// opening action. That evidence does not establish where they are now.
 pub(super) fn nearby_actor(

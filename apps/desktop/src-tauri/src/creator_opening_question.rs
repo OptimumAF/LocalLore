@@ -1374,53 +1374,61 @@ pub(super) fn interval_question(
             .then_some((line, amount, scale))
         });
     let cue = cues.next().filter(|_| cues.next().is_none());
-    let focus = if let Some((line, _, _)) = cue {
-        format!("The earlier estimate people heard was {}. Tell them what it WAS for, in the past tense, including the amount. Don't claim it's still that long or confuse opening with starting.",json!(line))
+    let prompt = if let Some((line, _, _)) = cue {
+        format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(line))
     } else {
-        "You don't know how much time is left. Admit that directly, mentioning what they're waiting for. Don't invent a schedule.".into()
+        let topic = question
+            .rsplit_once(' ')
+            .map(|(_, word)| word)
+            .unwrap_or_default();
+        format!("Speak as {}. Someone wants a countdown. Topic: {}. You have no timing information. Admit uncertainty about the timing in a short sentence in your own words.",scene.speaker,json!(topic))
     };
-    for _ in 0..2 {
-        let raw = generate(Generation {
-            role: Role::Narrator,
-            prompt: format!("Speak as {}. Visitor asks {}. {focus} Give one short spoken answer about timing. No stage directions, new promises or other events.",scene.speaker,json!(draft)),
-            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","maxLength":175}},"required":["text"],"additionalProperties":false})),
-            max_tokens: 80,
-        }).ok()?;
-        let Some(line) = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker) else {
-            continue;
-        };
-        let lower = line.to_lowercase();
-        let reply: Vec<_> = tokens(&lower).collect();
-        if super::spoken_question::names_another_place(scene, draft, &line) {
-            continue;
-        }
-        let valid = match cue {
-            Some((_, amount, scale)) => {
-                reply.windows(2).any(|pair| {
-                    pair[0].eq_ignore_ascii_case(amount) && pair[1].eq_ignore_ascii_case(scale)
-                }) && reply
-                    .iter()
-                    .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
-            }
-            None => {
-                !reply
-                    .iter()
-                    .any(|w| unit(w) || w.chars().any(char::is_numeric))
-                    && reply.iter().any(|w| {
-                        matches!(*w, "don" | "can" | "not" | "unsure" | "unknown" | "haven")
-                    })
-                    && reply.iter().any(|w| {
-                        matches!(*w, "time" | "long" | "when" | "timing")
-                            || w.len() >= 4 && words.contains(w)
-                    })
-            }
-        };
-        if valid {
-            let wire = json!({"act":"respond","original":draft,"line":line});
-            return Some((format!("Open scene: {wire}"), "Ask about time remaining"));
-        }
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        prompt,
+        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^.!?\n]{8,115}[.]$"}},"required":["text"],"additionalProperties":false})),
+        max_tokens: 68,
+    }).ok()?;
+    let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+    let lower = line.to_lowercase();
+    let reply: Vec<_> = tokens(&lower).collect();
+    if super::spoken_question::names_another_place(scene, draft, &line) {
+        return None;
     }
-    None
+    if let Some((source, amount, scale)) = cue {
+        let subject = tokens(source)
+            .skip(3)
+            .filter(|term| term.len() > 2 && !connective(term))
+            .last()?;
+        if !reply
+            .windows(2)
+            .any(|pair| pair[0].eq_ignore_ascii_case(amount) && pair[1].eq_ignore_ascii_case(scale))
+            || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
+            || !reply
+                .iter()
+                .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
+            || reply.iter().filter(|w| unit(w)).count() != 1
+        {
+            return None;
+        }
+    } else if reply
+        .iter()
+        .any(|w| unit(w) || w.chars().any(char::is_numeric))
+        || !reply
+            .iter()
+            .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))
+            && !reply
+                .windows(2)
+                .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
+        || !reply.iter().any(|w| {
+            matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
+                || w.len() >= 4 && words.contains(w)
+        })
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Ask about time remaining"))
 }
 
 pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {

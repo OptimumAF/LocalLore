@@ -1321,6 +1321,67 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+
+/// A player can describe a visible condition in different words from
+/// the creator. Let the model connect the terms, then check its answer
+/// against the unquoted observations this audience actually shares.
+pub(super) fn visible_state(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    if !scene.perception_limits.is_empty() || scene.report_reply.is_some()
+        || scene.surface_contact.is_some() || scene.contact_report.is_some() {
+        return None;
+    }
+    let q = question_for_speaker(&scene.speaker, draft)?.to_lowercase().replace('’', "'");
+    let rest = q.strip_prefix("what's ").or_else(|| q.strip_prefix("what is "))?;
+    let state = tokens(rest).next()?;
+    if (!state.ends_with("ed") && !state.ends_with("ing")) || rest.contains([',', ':', '"'])
+        || tokens(rest).count() > 7
+        || tokens(rest).any(|w| matches!(w, "you" | "we" | "i" | "if" | "should" | "not" | "done" | "agreed"))
+    {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    let facts = opening_sentences(opening).filter(|s| !s.contains(['\n', ':']))
+        .take(8).collect::<Vec<_>>();
+    if facts.is_empty() { return None; }
+    let prompt = format!(
+        "You are {}. Visible evidence: {}. Visitor asks {}. Answer with the concrete object \
+         and the detail you can see. They may have used a synonym. If unsupported say you \
+         can't tell. One short spoken sentence, no backstory or speculation.",
+        scene.speaker, json!(facts), json!(draft)
+    );
+    let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+    let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
+    let lower = line.to_lowercase();
+    let reply: Vec<_> = tokens(&lower).collect();
+    if line.contains('?') || scene.assigns_self_as_other(line)
+        || super::spoken_question::names_another_place(scene, draft, line)
+        || reply.iter().any(|w| matches!(*w, "never" | "not" | "will" | "might" | "must" | "you" | "we")) {
+        return None;
+    }
+    let basis = facts.into_iter().find(|fact| {
+        let fact = fact.to_lowercase();
+        let seen: Vec<_> = tokens(&fact).collect();
+        let mut overlap = std::collections::BTreeSet::new();
+        for &word in &reply {
+            if connective(word) || matches!(word, "it" | "from" | "with" | "i" | "see" | "there" | "s") {
+                continue;
+            }
+            if seen.contains(&word) {
+                overlap.insert(word);
+            } else if !tokens(&q).any(|w| w == word) {
+                return false;
+            }
+        }
+        overlap.len() >= 2
+    })?;
+    let wire = json!({"act":"respond","basis":basis,"original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Describe a visible detail"))
+}
+
 /// The shared opening can itself ask a question. Repeating the
 /// question back as evidence would turn an unknown into a fact.
 pub(super) fn unresolved_intent(

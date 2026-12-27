@@ -2675,6 +2675,25 @@ pub(super) fn check_perception(
             return None;
         }
         let referent = subject.last()?;
+        // Extraction can return the thing perceived instead of an
+        // observer. Check the role before directing a request to it.
+        let role = super::division::ask_model(
+            format!("In the question {}, does {} name people who would make the observation (observers), the thing they might perceive (object), or neither (other)?", json!(query), json!(group)),
+            "role", &["observers", "object", "other"], 16, generate,
+        )?;
+        if role == "object" {
+            let prompt = format!("A friend asks: {draft} Suggest one way they could test this by comparing two conditions. Address the friend directly. No result yet. Keep it to one short sentence.");
+            let line = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate)?;
+            return (!echoes_player(query, &line)
+                && !scene.assigns_self_as_other(&line)
+                && scene.unsupported_object(draft, &line).is_none()
+                && !super::open_scene::commitment(&line, "accept")
+                && !line.to_lowercase().contains(&format!("ask {}", group.to_lowercase())))
+                .then_some(line);
+        }
+        if role != "observers" {
+            return None;
+        }
         let known = scene.evidence.first()?;
         let prompts = [
             format!("Scene: {known} {draft} How might you ask {group} to help? One sentence. Begin with We could ask {group} to."),

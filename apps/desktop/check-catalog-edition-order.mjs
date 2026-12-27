@@ -11,6 +11,7 @@ const renderer = await build({
         loader: "tsx",
         contents: `
             import { createRoot } from "react-dom/client";
+            import { flushSync } from "react-dom";
             import { Discover, PersonalLibrary } from "./ui/ShellCatalog";
             import { defaultFeaturedStory } from "./ui/featured-story";
             const root = createRoot(document.querySelector("main"));
@@ -19,18 +20,26 @@ const renderer = await build({
                 id: "story-" + String(index + 1).repeat(8),
                 scope: { story: "original-story-" + index, branch: "main" },
                 title: "Compass",
-                publication: { titleId: "a".repeat(32), edition },
+                publication: {
+                    titleId: "a".repeat(32), edition,
+                    creator: "Studio Foundry",
+                    credits: index === 3 ? "Illustrations by Zoë" : "Map by Nia",
+                },
             }));
             window.browse = (library, alphabetical, query = "Compass") => {
                 const props = {
-                    titles, filter: "stories", query, items: [],
+                    titles, filter: "stories", query,
+                    items: titles.map(title => ({
+                        title, branch: "main", recentKey: title.id, revision: 1,
+                    })),
+                    onDetails: () => {},
                     onTitle: title => window.opened = title.id,
                     options: {
                         genre: "", language: "", playStyle: "", source: "all",
                         alphabetical, titleOrder: alphabetical ? "alphabetical" : "library",
                     },
                 };
-                root.render(library ? <PersonalLibrary {...props}/> : <Discover {...props}/>);
+                flushSync(() => root.render(library ? <PersonalLibrary {...props}/> : <Discover {...props}/>));
             };
         `,
     },
@@ -95,6 +104,37 @@ try {
             await page.evaluate(() => window.opened),
             "story-44444444",
         );
+        for (const library of [false, true]) {
+            await page.evaluate(
+                (library) =>
+                    window.browse(library, true, "Illustrations by Zoe"),
+                library,
+            );
+            assert.deepEqual(
+                await cards.evaluateAll((nodes) => nodes.map((n) => n.id)),
+                [original[3]],
+            );
+            if (library) {
+                const sessions = page.locator(".shell-session-title");
+                assert.deepEqual(await sessions.allTextContents(), [
+                    "Compass · Edition 10 · Copy 44444444",
+                ]);
+            }
+            await page.evaluate(
+                (library) =>
+                    window.browse(library, true, "Map by Nia Edition 10"),
+                library,
+            );
+            assert.deepEqual(
+                await cards.evaluateAll((nodes) => nodes.map((n) => n.id)),
+                [original[1]],
+            );
+            await page.evaluate(
+                (library) => window.browse(library, true, "Studio Foundry"),
+                library,
+            );
+            assert.equal(await cards.count(), 4);
+        }
         assert.deepEqual(errors, []);
         await page.close();
     }

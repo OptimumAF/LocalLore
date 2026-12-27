@@ -3245,7 +3245,11 @@ impl Engine {
         }
         let end = rest.len() - usize::from(rest.last().is_some_and(|w| w == "now"));
         let start = usize::from(rest.first().is_some_and(|w| w == "still"));
-        end > start && rest[start..end] == work_terms(task)
+        // A helper asking about the player's “my” or “me” must
+        // address the player. Keep the stored task in its original voice.
+        let spoken = Self::reciprocal_task(task);
+        end > start && (rest[start..end] == work_terms(task)
+            || spoken.is_some_and(|s| rest[start..end] == work_terms(&s)))
     }
 
     /// Accept elliptical assent only immediately after this helper asked

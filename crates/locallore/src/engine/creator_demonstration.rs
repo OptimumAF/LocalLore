@@ -537,6 +537,31 @@ fn personal_landmark(sentence: &str) -> Option<String> {
     Some(format!("you moved something {prep} your {surface}"))
 }
 
+// With a partitive subject, retain the visible feature and the player's
+// reference point, without claiming a prop was available or transferred.
+// Only an explicit director proposal can opt into this interpretation.
+fn part_at_landmark(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, count, part, of, article, object, prep, landmark @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if !matches!(count.as_str(), "a" | "an" | "one" | "the")
+        || !surface_part(part) && !matches!(part.as_str(), "corner" | "end")
+        || of != "of"
+        || !matches!(article.as_str(), "a" | "an" | "the" | "my")
+        || !object.chars().all(char::is_alphabetic)
+        || !matches!(prep.as_str(), "over" | "above" | "under" | "around" | "across" | "beside")
+    {
+        return None;
+    }
+    let surface = owned_surface(landmark)?;
+    let motion = match verb.as_str() {
+        "lift" => "lifted",
+        _ => hand_placement(verb)?,
+    };
+    Some(format!("you {motion} the {part} of something {prep} your {surface}"))
+}
+
 fn excluded_pose_verb(verb: &str) -> bool {
     matches!(
         verb,
@@ -1252,6 +1277,18 @@ fn contact_surface(word: &str) -> bool {
     )
 }
 
+fn hand_placement(verb: &str) -> Option<&'static str> {
+    Some(match verb {
+        "hold" | "held" => "held",
+        "raise" | "raised" => "raised",
+        "lower" | "lowered" => "lowered",
+        "spread" => "spread",
+        "bring" | "brought" => "brought",
+        "pinch" | "pinched" => "pinched",
+        _ => return None,
+    })
+}
+
 fn anchored_hand_pose(clause: &str) -> Option<String> {
     // Split the trailing consequence or spoken words, but keep a
     // conjunction between personally owned body parts.
@@ -1280,15 +1317,7 @@ fn anchored_hand_pose(clause: &str) -> Option<String> {
     if subject != "i" {
         return None;
     }
-    let past = match verb.as_str() {
-        "hold" | "held" => "held",
-        "raise" | "raised" => "raised",
-        "lower" | "lowered" => "lowered",
-        "spread" => "spread",
-        "bring" | "brought" => "brought",
-        "pinch" | "pinched" => "pinched",
-        _ => return None,
-    };
+    let past = hand_placement(verb)?;
     let at = rest
         .iter()
         .position(|word| matches!(word.as_str(), "above" | "over" | "beside" | "near"))?;
@@ -1692,6 +1721,7 @@ impl Engine {
     pub fn proposed_path(text: &str) -> Option<String> {
         physical_clauses(text, traced_path)
             .or_else(|| physical_clauses(text, |part| outlined_motion(part, true)))
+            .or_else(|| physical_clauses(text, part_at_landmark))
     }
 
     pub fn visible_player_action(text: &str) -> Option<String> {

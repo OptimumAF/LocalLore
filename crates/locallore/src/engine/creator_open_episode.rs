@@ -1624,11 +1624,35 @@ impl Engine {
         {
             return None;
         }
-        let receipt = self.receipts().last()?;
-        let event = receipt.events().iter().find(|e| matches!(e.outcome(), Effect::CreatorDialogue(_)))?;
-        if !event.witnesses().contains(&self.seed.player)
-            || !event.witnesses().contains(speaker)
-            || !audience.is_subset(event.witnesses())
+        // An unqualified follow-up belongs to the preceding exchange. When
+        // the player returns to the gesture by name, step over unrelated
+        // conversation. Stop at a new demonstration or decision by this
+        // speaker rather than answering for an older one.
+        let subjects = creator_inquiry::subject_words(question);
+        let names_cue = subjects.iter().any(|s| matches!(s.as_str(),
+            "gesture" | "signal" | "movement" | "imitation"));
+        let (receipt, event) = self.receipts().iter().rev()
+            .take(if names_cue { usize::MAX } else { 1 })
+            .find_map(|receipt| {
+                receipt.events().iter().find_map(|event| {
+                    let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+                    if !event.witnesses().contains(&self.seed.player)
+                        || !event.witnesses().contains(speaker)
+                    {
+                        return None;
+                    }
+                    if names_cue {
+                        let newer_motion = turn.gameplay.iter().any(|g| g.demonstration.is_some());
+                        let response = turn.gameplay.iter().any(|g| matches!(g.title.as_str(),
+                            "Witness demonstrates the movement" | "Witness keeps the account verbal"))
+                            && receipt.events().iter().any(|e| matches!(
+                                e.outcome(), Effect::Said(line) if line.speaker == speaker));
+                        if !newer_motion && !response { return None; }
+                    }
+                    Some((receipt, event))
+                })
+            })?;
+        if !audience.is_subset(event.witnesses())
         {
             return None;
         }
@@ -1639,10 +1663,9 @@ impl Engine {
         }
         // An underspecified follow-up can point back to this deed. Once the
         // visitor names a different subject the previous beat cannot own it.
-        let subjects = creator_inquiry::subject_words(question);
         let prior = creator_inquiry::subject_words(&step.detail);
         if !subjects.is_empty() && subjects.is_disjoint(&prior)
-            && !subjects.iter().any(|s| matches!(s.as_str(), "gesture" | "signal" | "movement" | "imitation"))
+            && !names_cue
         {
             return None;
         }
@@ -1660,6 +1683,7 @@ impl Engine {
                 let source = step.agreement?;
                 let origin = self.receipts().iter().rev().flat_map(|r| r.events())
                     .find(|e| e.sequence() == source && e.witnesses().contains(speaker)
+                        && audience.is_subset(e.witnesses())
                         && e.witnesses().contains(&self.seed.player))?;
                 let Effect::CreatorDialogue(original) = origin.outcome() else { return None };
                 let motion = original.gameplay.iter()

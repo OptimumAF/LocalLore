@@ -338,7 +338,48 @@ pub(super) fn inspect_alone(
     scene: &WayfindingScene, draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let task = Engine::individual_inspection(draft)?;
+    // An imperative with no new target cannot settle the speaker's
+    // question. Only continue an exchange that this audience heard.
+    let direct = Engine::individual_inspection(draft);
+    let task = direct.or_else(|| {
+        let previous = scene.shared_cue_context.first()?;
+        let task = Engine::individual_inspection(previous)?;
+        (scene.shared_previous_reply.as_deref()?.ends_with('?')
+            && Engine::visual_duty_reference(draft, task))
+            .then_some(task)
+    })?;
+    let words = named_parties::tokens(task);
+    if words.iter().any(|w| w == "then") {
+        return None;
+    }
+    // Don't change the historical parser. An accepted job must still
+    // replay, even if the new director would ask for its target.
+    let missing = !words.iter().skip(1).any(|w| !matches!(w.as_str(),
+        "at" | "for" | "it" | "that" | "this" | "them" | "these" | "those"
+        | "there" | "again" | "now" | "please" | "more" | "once"));
+    if missing {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!(
+                "You are {}. {} Your friend asks {}. Ask which thing to examine. Do not volunteer or assume a target.",
+                scene.speaker, scene.disposition, json!(draft)
+            ),
+            max_tokens: 48,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^(What |Which )[^.!?:;\n]{6,84}[?]$"}},
+                "required":["reply"]})),
+        }).ok()?;
+        let value = serde_json::from_str::<Value>(&raw).ok()?;
+        let line = value["reply"].as_str()?;
+        if scene.unsupported_object(draft, line).is_some()
+            || scene.assigns_self_as_other(line) || line.contains("I will")
+        {
+            return None;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), "Scene conversation"));
+    }
+    direct?;
     let intent = ask_model(format!(
         "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
         "intent", &["inspection", "other"], 18, &mut generate)?;
@@ -2840,7 +2881,8 @@ pub(super) fn agreed_part(
     let role = scene.division.as_ref()?;
     if !matches!(role.step.as_str(), "perform" | "accept") || role.speaker != scene.speaker || role.helper != scene.speaker
         || role.recipient.is_some() || role.relay.is_some() || role.condition.is_some()
-        || role.answer.is_empty() || role.player_task.is_empty() || scene.inquiry.is_some()
+        || role.answer.is_empty() || (role.step == "accept" && role.player_task.is_empty())
+        || scene.inquiry.is_some()
         || draft.trim_end().strip_suffix('?')?.contains(['?', '.', ';', '!', '"', '“', '\n'])
     {
         return None;
@@ -2868,6 +2910,13 @@ pub(super) fn agreed_part(
         ["what", "did", "you", modifiers @ .., "do"]
         | ["what", "have", "you", modifiers @ .., "done"]
         if modifiers.iter().all(|w| matches!(*w, "just" | "actually" | "really")));
+    // A question about the object of a finished inspection is answered by
+    // its own witnessed line. It says nothing about whether the item passed.
+    let inspection = role.step == "perform"
+        && matches!(direct, ["what", "did", "you", modifiers @ .., "look", "at"]
+            | ["what", "did", "you", modifiers @ .., "check" | "inspect" | "examine"]
+            if modifiers.iter().all(|w| matches!(*w, "just" | "actually" | "really")))
+        && Engine::is_visual_inspection(&role.helper_task);
     let direction = Engine::directed_orientation(question, &role.helper_task, true);
     if direction && role.step == "accept" {
         // A direction question can presuppose completion. Answer from
@@ -2888,7 +2937,7 @@ pub(super) fn agreed_part(
             return Some((format!("Open scene: {wire}"), None));
         }
     }
-    if progress_question(&words) || own_action || direction {
+    if progress_question(&words) || own_action || direction || inspection {
         if role.step != "perform" { return None; }
     } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;

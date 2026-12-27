@@ -1278,6 +1278,25 @@ impl CreatorVoiceContext {
     }
 
     pub fn deterministic_reply(&self) -> Option<String> {
+        self.backup_reply(false)
+    }
+
+    // Once both narration passes have failed, distinguish an ordinary
+    // conversational dead end from a required fact or protected decision.
+    pub fn missing_topic(&self) -> Option<String> {
+        let query = self.player_words.trim().strip_suffix('?')?;
+        if query.contains(['?', '.', ';', '!', '\n']) || self.remembered_event().is_some()
+            || self.protected || self.fixed_gameplay_reply || self.includes_authored_answer
+            || self.accepted_reply.is_some() || self.field_method.is_some() || self.open_method.is_some()
+            || self.backup_reply(true).is_some()
+        {
+            return None;
+        }
+        let topic = words(query).filter(|word| voice_keyword(word)).last()?;
+        Some(topic)
+    }
+
+    fn backup_reply(&self, grounded_only: bool) -> Option<String> {
         if let Some(limit) = self.observation_gap() {
             return Some(limit.into());
         }
@@ -1423,6 +1442,9 @@ impl CreatorVoiceContext {
             {
                 return Some(format!("I remember what happened. {work}"));
             }
+        }
+        if grounded_only {
+            return None;
         }
         if let Some(want) = &self.want {
             return Some(format!(

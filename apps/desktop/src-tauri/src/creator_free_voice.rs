@@ -106,6 +106,13 @@ pub(super) fn follow(
         "You are {speaker}. {style}\nThe visitor is speaking to you. Context: {}. {direction} Ask the visitor one short question in your own voice. Don't narrate or invent an outcome.",
         json!(fact)
     );
+    single_question(prompt, generate)
+}
+
+fn single_question(
+    prompt: String,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let raw=generate(Generation{
         role:Role::Narrator,prompt,max_tokens:72,
         schema:Some(json!({"type":"object","properties":{"question":{"type":"string","pattern":r"^[^.!?\n]{7,118}[?]$"}},"required":["question"],"additionalProperties":false})),
@@ -230,6 +237,19 @@ pub(super) fn respect_boundary(
     (question(line) && words.iter().any(|w| w == "you")
         && !line.chars().any(char::is_control)
         && scene.unsupported_object(draft, line).is_none()).then(|| line.into())
+}
+
+pub(super) fn ask_which(
+    speaker: &str,
+    topic: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let prompt = format!("You are {speaker}. I just mentioned a {topic}. Ask me to clarify which {topic} I mean. Use you for me and include the word {topic}. No other person is here.");
+    let line = single_question(prompt, generate)?;
+    let words = super::named_parties::tokens(&line);
+    (words.iter().any(|w| w == topic) && words.iter().any(|w| w == "you")
+        && !words.iter().any(|w| matches!(w.as_str(), "saw"|"says"|"told"|"decided"|"heard"|"gave"|"agreed")))
+        .then_some(line)
 }
 
 pub(super) fn gesture(

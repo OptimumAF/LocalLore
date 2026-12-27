@@ -760,13 +760,34 @@ impl Engine {
     }
 
     pub fn pauses_agreed_task(role: &WorkDivisionView, draft: &str) -> bool {
-        if role.step != "accept" || role.recipient.is_some() || role.condition.is_some()
+        if role.step != "accept" || role.condition.is_some()
             || role.shift.is_some() || role.cover_line.is_some() || role.relay.is_some() {
             return false;
         }
         let raw = normalized(draft);
         let words = raw.trim().trim_end_matches(['.', '!']);
         let words = words.strip_prefix("please ").unwrap_or(words);
+        // A pause may be addressed to someone who has agreed to speak,
+        // too. A reflective aside is not a new objective or release cue.
+        // Keep conditions, actions and multi-party requests on their
+        // own paths rather than treating a leading pause as the full turn.
+        let mut clauses = words.split(['.', '!', ';', '\n']).map(str::trim).filter(|s| !s.is_empty());
+        let first = clauses.next().unwrap_or_default();
+        let instruction = first.strip_suffix("please").unwrap_or(first).trim_end_matches([',', ' ']);
+        if matches!(instruction, "wait" | "pause" | "not yet" | "hold off")
+            && clauses.next().is_none_or(|reason| {
+                let parts = reason.split_whitespace().collect::<Vec<_>>();
+                matches!(parts.as_slice(),
+                    ["i", "need" | "want", "to", "think" | "decide" | "reconsider"]
+                    | ["i", "need", "a", "moment" | "minute"]
+                    | ["let", "me", "think" | "decide"])
+            }) && clauses.next().is_none()
+        {
+            return true;
+        }
+        if role.recipient.is_some() {
+            return Self::player_signal(words).is_some();
+        }
         if Self::player_signal(words).is_some() {
             return true;
         }
@@ -7609,6 +7630,16 @@ pub(super) fn accept(
             return Err(Error::Rule);
         }
         let role = engine.deferrable_duty(speaker, audience)
+            .or_else(|| {
+                // A private hold never delivers the invitation. Retain
+                // the accepted source for a separate, explicit cue.
+                if r.step != "pause" || audience.len() != 1 || !Engine::affirms_wait(original, line) {
+                    return None;
+                }
+                engine.witnessed_division(speaker, audience).filter(|role|
+                    role.recipient.is_some() && role.helper == actor.name
+                        && Engine::pauses_agreed_task(role, original))
+            })
             .filter(|role| Some(role.source) == r.source).ok_or(Error::Rule)?;
         if r.step == "check_timing" {
             // The helper can witness the movement without starting their own

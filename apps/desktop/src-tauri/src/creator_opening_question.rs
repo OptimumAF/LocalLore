@@ -1375,14 +1375,23 @@ pub(super) fn interval_question(
         });
     let cue = cues.next().filter(|_| cues.next().is_none());
     let prompt = if let Some((line, _, _, _)) = cue {
-        format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Use the word was. One clause. No guesses about the current time.",scene.speaker,json!(line))
+        let note = format!(
+            "{} {} until {}",
+            cue?.1,
+            cue?.2,
+            line.split_once(" in ").map_or_else(
+                || tokens(line).skip(3).collect::<Vec<_>>().join(" "),
+                |(event, _)| event.replace(" will ", " ")
+            )
+        );
+        format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
     } else {
         let target = words
             .iter()
             .position(|w| matches!(*w, "before" | "until" | "till"))
             .map(|index| words[index + 1..].join(" "))
             .unwrap_or_default();
-        format!("Speak as {}. Someone asks how much time remains. Event: {}. You do not know when. Admit you are unsure about the time in one brief sentence. Just say what you don't know. Mention the event if given.",scene.speaker,json!(target))
+        format!("Speak as {}. The visitor wants to know the time left before this event: {}. Say that you are unsure when it will happen. One short sentence about the timing of that event only.",scene.speaker,json!(target))
     };
     let raw = generate(Generation {
         role: Role::Narrator,

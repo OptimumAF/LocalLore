@@ -266,18 +266,23 @@ pub(crate) async fn creator_turn_voice_for_player(
             };
             let Some(profile) = attempt.profile() else { return fallback(Fallback::ModelUnavailable); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
-            let fact = format!("Your partner asked: {}. You have just copied the movement you witnessed: {deed}",context.player_words());
+            let fact = format!("My visitor asked me to copy a gesture. I just did it. My action: {deed}");
             for direction in [
-                "Ask for their feedback on how closely you copied their movement. Speak as the person who just performed it. Let your partner decide.",
-                "Ask in a few words whether you got their gesture right. Speak in first person.",
+                "Check whether your imitation was accurate. You are the performer. Use I or my for yourself.",
+                "Ask in first person: was my imitation right? Use a few words, ask about your own movement.",
             ] {
                 let answer = free_voice::follow(context.speaker(), &context.speaking_style(),
                     &fact, direction, &mut |r| attempt.generate(r));
                 if !attempt.current() || !host.creator_voice_is_current(&session,&scope,revision,&turn) {
                     return fallback(Fallback::Stale);
                 }
-                if let Some(text) = answer.filter(|s| context.ungrounded_prop(s).is_none()
-                    && !context.addresses_self(s) && !spoken_question::echoes_player(context.player_words(),s)) {
+                if let Some(text) = answer.filter(|s| {
+                    let words = named_parties::tokens(s);
+                    words.iter().any(|w| matches!(w.as_str(),"i"|"my"|"that"|"this"))
+                        && !words.iter().any(|w| matches!(w.as_str(),"they"|"their"|"them"|"we"))
+                        && context.ungrounded_prop(s).is_none() && !context.addresses_self(s)
+                        && !spoken_question::echoes_player(context.player_words(),s)
+                }) {
                     return CreatorVoice::LocalModel {text,model_profile:profile,
                         presentation:None,suggested_lead:None,witnessed_event:Some(*source)};
                 }

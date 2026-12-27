@@ -4408,10 +4408,33 @@ fn interpret_plan(
         let shifted = Engine::reciprocal_task(task);
         let own = shifted.as_deref().unwrap_or(task);
         if scene.co_listeners.is_empty() && !hazard && !quoted_cue {
+            // A changed gesture need not satisfy the agreed job. Keep the
+            // witness's observation separate from consent to the next step.
+            let pose = Engine::proposed_player_pose(draft).or_else(|| {
+                let motion = Engine::motion_at_landmark(draft)?;
+                let prompt = format!(
+                    "Player turn: {}. Does the player physically make a visible gesture now consistent with this observation: {}? Choose gesture for performed movement, other for a plan, reported speech, negation, pretend action or condition.",
+                    json!(draft), json!(motion)
+                );
+                let kind = ask_model(prompt, "kind", &["gesture", "other"], 16, &mut generate)?;
+                (kind == "gesture").then_some(motion)
+            });
             let prompt = format!("You were going to {own}. Ask your partner if you should do exactly that now. Use the entire task in one question in the first person.");
             let retry = format!("Change this statement into a question by replacing will with should. Statement: I will {own} now. Reply with the question only.");
             for prompt in [prompt, retry] {
                 if let Some(line) = utter(prompt, &mut generate).filter(|s| Engine::checks_task_timing(task, s)) {
+                    if let Some(motion) = &pose {
+                        let label = "Check an open agreement";
+                        let wire = json!({"act":"respond","original":draft,"line":line,
+                            "basis":motion,"shown_pose":motion});
+                        let text = format!("Open scene: {wire}");
+                        if preview(&text, label).as_deref() == Some("Scene conversation") {
+                            return Some(CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() },
+                                model_profile: profile.into(),
+                            });
+                        }
+                    }
                     if let Some(answer) = agreement_reply(draft, profile, &line, &mut preview) {
                         return Some(answer);
                     }

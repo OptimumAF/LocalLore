@@ -1594,6 +1594,28 @@ impl Engine {
             .or_else(|| allow_count.then(|| physical_clauses(text, personal_landmark)).flatten())
     }
 
+    /// A player can demonstrate with their own body while handing a task
+    /// back. Only the local movement is evidence, never a change to the
+    /// target. This is opt-in on a new interpretation, not a replay rule.
+    pub fn motion_at_landmark(text: &str) -> Option<String> {
+        let (first, _) = text.trim().split_once(['.', '!', ';', '\n'])?;
+        if !first.chars().all(|c| c.is_alphabetic() || c == ' ') {
+            return None;
+        }
+        let tokens = action_tokens(first)?;
+        if tokens.len() != first.split_whitespace().count() {
+            return None;
+        }
+        let [_, verb, article, noun, prep, part @ ..] = &tokens[..] else {
+            return None;
+        };
+        if excluded_pose_verb(verb) || article != "the" || prep != "with" {
+            return None;
+        }
+        let surface = owned_surface(part)?;
+        Some(format!("you moved your {surface} near the {noun}"))
+    }
+
     pub fn proposed_body_gesture(text: &str) -> Option<String> {
         physical_clauses(text, proposed_body_motion)
     }

@@ -2718,7 +2718,9 @@ pub(super) fn immediate_feedback(
         // question without copying the visitor's side of the dialogue.
         let Some(line) = spoken_reply(&raw, question, &scene.speaker) else { continue; };
         let wording = line.to_lowercase();
-        let subject = if withheld || indirect { question } else { act };
+        // A direct question like ‘what did you see me do?’ names no object.
+        // Check the reply against the declined motion in its first clause.
+        let subject = if indirect || withheld && !direct { question } else { act };
         let normalized = wording.replace('’', "'");
         if indirect && (!normalized.split_whitespace().any(|w| w.ends_with("n't") || matches!(w,"cannot" | "not" | "unsure"))
             || normalized.split(" i ").skip(1).any(|clause| {

@@ -1375,6 +1375,15 @@ pub(super) fn observed_detail(
         return None;
     }
     let witnessed = observation.to_lowercase();
+    // A practical objection can cite the applicable rule without
+    // parroting the material. The action itself remains witnessed.
+    let addressed_rule = shared_requirement(scene, &tokens(&lower).collect::<Vec<_>>(), false)
+        .is_some_and(|rule| {
+            let lower = rule.to_lowercase();
+            witnessed.contains(&lower) || witnessed.ends_with('?')
+                && tokens(&witnessed).any(|w| w.len() > 3 && !connective(w)
+                    && tokens(&lower).any(|t| t == w))
+        });
     let evidence = tokens(&lower).collect::<Vec<_>>();
     let salient = |w: &str| {
         w.len() >= 3
@@ -1384,7 +1393,7 @@ pub(super) fn observed_detail(
                 "and" | "with" | "from" | "your" | "our" | "this" | "that" | "them"
             )
     };
-    if !tokens(&witnessed).any(|w| salient(w) && evidence.contains(&w)) {
+    if !addressed_rule && !tokens(&witnessed).any(|w| salient(w) && evidence.contains(&w)) {
         return None;
     }
     // A valid object from another job would still be a false answer.
@@ -1473,7 +1482,7 @@ pub(super) fn observed_detail(
         let terms = tokens(&reply).collect::<Vec<_>>();
         if terms.is_empty() || line.contains(['?', '!', ';', ':'])
             || !terms.iter().any(|w| salient(w) && evidence.contains(w)
-                && prepared.map_or_else(|| tokens(&witnessed).any(|t| t == *w), |p| p.contains(w)))
+                && prepared.map_or_else(|| addressed_rule || tokens(&witnessed).any(|t| t == *w), |p| p.contains(w)))
         {
             return None;
         }
@@ -1515,30 +1524,11 @@ pub(super) fn observed_detail(
     ))
 }
 
-/// A requirement in shared world information can answer a practical
-/// question even when the visitor points back to a thing by pronoun.
-/// This is advice only. Do not turn it into permission or performance.
-pub(super) fn requirement(
-    scene: &WayfindingScene,
-    draft: &str,
-    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<(String, &'static str)> {
-    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-    let words: Vec<_> = tokens(&question).collect();
-    if !matches!(words.first()?, &"what" | &"whose" | &"which" | &"who")
-        || !words
-            .iter()
-            .any(|w| matches!(*w, "need" | "needed" | "required" | "requires" | "must"))
-        || words
-            .iter()
-            .any(|w| matches!(*w, "and" | "or" | "not" | "already"))
-        || scene.report_reply.is_some()
-        || scene.division.is_some()
-        || scene.surface_contact.is_some()
-        || scene.inquiry.is_some()
-    {
-        return None;
-    }
+fn shared_requirement<'a>(
+    scene: &'a WayfindingScene,
+    words: &[&str],
+    allow_pronoun: bool,
+) -> Option<&'a str> {
     let topic = |w: &str| {
         w.len() > 3
             && !connective(w)
@@ -1566,7 +1556,7 @@ pub(super) fn requirement(
     let anaphora = words
         .iter()
         .any(|w| matches!(*w, "it" | "this" | "them" | "that"))
-        && !scene.recent.is_empty();
+        && !scene.recent.is_empty() && allow_pronoun;
     let mut facts = scene
         .evidence
         .iter()
@@ -1586,7 +1576,7 @@ pub(super) fn requirement(
                 topic(w)
                     && (words
                         .iter()
-                        .any(|q| *q == *w || q.strip_suffix('s') == Some(*w))
+                        .any(|q| *q == *w || q.strip_suffix('s') == Some(*w) || w.strip_suffix('s') == Some(*q))
                         || anaphora && tokens(&opening).any(|o| o == *w))
             })
         });
@@ -1594,6 +1584,15 @@ pub(super) fn requirement(
     if facts.any(|s| s != fact) {
         return None;
     }
+    Some(fact)
+}
+
+fn voice_requirement(
+    scene: &WayfindingScene,
+    draft: &str,
+    fact: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
     let plain = fact.to_lowercase();
     let original: Vec<_> = tokens(&plain).collect();
     // The model sometimes prefaces a correct requirement with an echo or
@@ -1617,6 +1616,108 @@ pub(super) fn requirement(
         })?;
         Some(answer.to_owned())
     })?;
+    Some(line)
+}
+
+/// A bare assessment after a visible change has no meaningful nouns
+/// of its own. Match the action against a unique shared requirement,
+/// leaving the action and witnesses to the original resolver.
+pub(super) fn assess_change(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (performed, question) = draft.trim().split_once(['.', '?'])?;
+    let question = question.trim().strip_suffix('?')?.to_lowercase();
+    let q = tokens(&question).collect::<Vec<_>>();
+    if !matches!(q.as_slice(), ["is" | "was" | "would" | "will" | "does", "that" | "it" | "this", _, ..])
+        || q.len() > 5 || question.contains(['?', '.', '!', ','])
+        || q.iter().any(|w| matches!(*w, "or" | "and" | "who" | "you" | "me" | "mine" | "yours" | "his" | "hers" | "ours" | "theirs"))
+    {
+        return None;
+    }
+    let lower = performed.to_lowercase();
+    let action = tokens(&lower).collect::<Vec<_>>();
+    let action = action.strip_prefix(&["what", "if"]).unwrap_or(&action);
+    if action.first()? != &"i" {
+        return None;
+    }
+    let fact = shared_requirement(scene, action, false)?;
+    let rule = fact.to_lowercase();
+    let terms = tokens(&rule).collect::<Vec<_>>();
+    let condition = &terms[terms.iter().position(|w| *w == "must")? + 1..];
+    // Topic overlap by itself does not make an ownership or perception
+    // question a request to judge the attempted solution.
+    let intent = super::division::ask_model(
+        format!("Classify the final question in {}. Choose assessment if they ask whether their method will work or is good enough, other for identity, ownership, observation or another request.", json!(draft)),
+        "intent", &["assessment", "other"], 18, &mut generate,
+    )?;
+    if intent != "assessment" {
+        return None;
+    }
+    // A concrete question can move the play forward even when the
+    // change might satisfy the rule. Include the player's method and
+    // ask about what still needs to be checked, without certifying it.
+    let prompts = [
+        format!("A friend shows you: {}. You are responsible for this rule: {}. Ask how they will ensure it. Use the words of the rule. One short question.",json!(performed),json!(fact)),
+        format!("As {}, respond to {}. What would you still need to check? Your concern is {}. Include those words. Ask me directly in fewer than fifteen words.",scene.speaker,json!(draft),json!(condition.join(" "))),
+    ];
+    for prompt in prompts {
+        let request = Generation {
+            role: Role::Narrator,
+            max_tokens: 76,
+            prompt,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"reply":{"type":"string","pattern":r"^(How |Can |Will |What |Where |Have |Are )[^.!?:;\n]{10,145}[?]$"}},
+                "required":["reply"]})),
+        };
+        let Some(line) = generate(request).ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|value| value["reply"].as_str().map(str::to_owned))
+        else { continue };
+        let reply = line.to_lowercase();
+        let words = tokens(&reply).collect::<Vec<_>>();
+        let key = |w: &&str| w.len() > 3 && !connective(w)
+            && !matches!(*w, "before" | "after" | "when" | "with");
+        if words.iter().any(|w| key(w) && condition.contains(w))
+            && !words.windows(2).any(|pair| pair[0].trim_end_matches('s') == pair[1].trim_end_matches('s'))
+            && !words.iter().any(|w| matches!(*w, "not" | "without" | "already" | "did"))
+            && !scene.assigns_self_as_other(&line)
+            && !super::spoken_question::echoes_player(draft, &line)
+            && scene.unsupported_object(draft, &line).is_none()
+        {
+            return Some(line);
+        }
+    }
+    voice_requirement(scene, draft, fact, generate)
+}
+
+/// A requirement in shared world information can answer a practical
+/// question even when the visitor points back to a thing by pronoun.
+/// This is advice only. Do not turn it into permission or performance.
+pub(super) fn requirement(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let words: Vec<_> = tokens(&question).collect();
+    if !matches!(words.first()?, &"what" | &"whose" | &"which" | &"who")
+        || !words
+            .iter()
+            .any(|w| matches!(*w, "need" | "needed" | "required" | "requires" | "must"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "and" | "or" | "not" | "already"))
+        || scene.report_reply.is_some()
+        || scene.division.is_some()
+        || scene.surface_contact.is_some()
+        || scene.inquiry.is_some()
+    {
+        return None;
+    }
+    let fact = shared_requirement(scene, &words, true)?;
+    let line = voice_requirement(scene, draft, fact, &mut generate)?;
     let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
     Some((
         format!("Open scene: {wire}"),

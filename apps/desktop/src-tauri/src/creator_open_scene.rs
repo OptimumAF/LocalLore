@@ -2382,6 +2382,10 @@ pub(super) fn assess_attempt(
             || word.ends_with("n't")
     });
     if !tentative {
+        if let Some(line) = super::opening_question::assess_change(scene, draft, &mut generate) {
+            let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
+        }
         if let Some((action, body, count)) = locallore::engine::Engine::direct_touch(lead) {
             let past = locallore::engine::Engine::touch_past(&action)?;
             let prompt = format!(

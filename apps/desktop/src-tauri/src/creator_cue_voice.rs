@@ -719,6 +719,9 @@ pub(super) fn respond(
         )
     {
         if matches!(cue.reply, CueReply::React) {
+            if let Some(line) = super::opening_question::assess_change(scene, draft, &mut generate) {
+                return Some(respond(&line));
+            }
             if let Some((_, question)) = draft.trim().rsplit_once(['.', '!', ';', '\n']) {
                 if let Some(line) = super::spoken_question::unverified_count(scene, draft, question, &mut generate) {
                     return Some(respond(&line));

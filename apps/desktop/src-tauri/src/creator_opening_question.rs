@@ -1341,11 +1341,21 @@ pub(super) fn interval_question(
         words.as_slice(),
         ["how", "long", ..] | ["how", "much", "time", ..]
     ) || matches!(words.as_slice(), ["how","many",w,..] if unit(w));
-    if !duration
+    // A request for the time of an event is not a countdown. An
+    // estimate for a different event cannot supply a start time.
+    let schedule = match words.as_slice() {
+        ["what", "time", "is" | "are", event @ ..]
+            if event.iter().any(|w| w.len() > 2 && !connective(w))
+                && !event.iter().any(|w| unit(w) || w.chars().any(char::is_numeric)) =>
+        {
+            Some(event.join(" "))
+        }
+        _ => None,
+    };
+    let interval = duration && words.iter()
+        .any(|w| matches!(*w, "before" | "until" | "till" | "left" | "remaining"));
+    if !(interval || schedule.is_some())
         || question.contains([',', ':'])
-        || !words
-            .iter()
-            .any(|w| matches!(*w, "before" | "until" | "till" | "left" | "remaining"))
         || words
             .iter()
             .any(|w| matches!(*w, "if" | "would" | "should" | "could" | "or" | "and"))
@@ -1375,10 +1385,20 @@ pub(super) fn interval_question(
             let event = event.iter().copied().filter(|w| *w!="will").collect::<Vec<_>>().join(" ");
             Some((event, amount, scale, anchor))
         });
-    let cue = cues.next().filter(|_| cues.next().is_none());
+    let cue = cues.next().filter(|_| cues.next().is_none())
+        .filter(|(_, _, _, subject)| interval || words.contains(&subject.to_lowercase().as_str()));
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
+    } else if let Some(event) = &schedule {
+        // Leave an actual clock reference for ordinary grounded recall.
+        if scene.opening_evidence.iter().chain(scene.recent.iter()).any(|s|
+            s.chars().any(char::is_numeric) || tokens(&s.to_lowercase())
+                .any(|w| matches!(w, "noon" | "midnight" | "clock")))
+        {
+            return None;
+        }
+        format!("Speak as {}. The visitor asks for the start time of {}. Answer in first person. Mention the event and make clear that only its exact time is unknown to you. One short sentence.", scene.speaker, json!(event))
     } else {
         let target = words
             .iter()
@@ -1423,7 +1443,7 @@ pub(super) fn interval_question(
                 .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
         || !reply.iter().any(|w| {
             matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
-                || w.len() >= 4 && words.contains(w)
+                || schedule.is_none() && w.len() >= 4 && words.contains(w)
         })
     {
         return None;

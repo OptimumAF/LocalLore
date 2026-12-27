@@ -1421,20 +1421,20 @@ pub(super) fn visible_state(
     // Word overlap alone would allow an unrelated sentence copied from
     // the scene. When the condition is implicit, require a semantic link.
     let relevant = grounded.filter(|(basis, _)| {
-        if tokens(&basis.to_lowercase()).any(|word| word == state) {
+        let observation = basis.to_lowercase();
+        if tokens(&q).any(|term| term.len() > 3 && !matches!(term, "what" | "which" | "from" | "here")
+            && tokens(&observation).any(|word| word == term)) {
             return true;
         }
-        let verdict = generate(Generation {
-            role: Role::Narrator,
-            prompt: format!(
-                "Observation: {}. Does it describe something {}? Only count a direct description or synonym. If unrelated, answer false. JSON matches.",
-                json!(basis), json!(state)
-            ),
-            max_tokens: 16,
-            schema: Some(json!({"type":"object","properties":{"matches":{"type":"boolean"}},"required":["matches"],"additionalProperties":false})),
-        });
-        verdict.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .is_some_and(|v| v["matches"] == true)
+        let prompt = format!(
+            "In the sentence {}, which single word is closest in meaning to {}? Reply with just the word copied from the sentence, or NONE if nothing has that meaning.",
+            json!(basis), json!(state)
+        );
+        let Some(word) = super::division::utter_with_minimum(prompt, 1, &mut generate) else {
+            return false;
+        };
+        let word = word.trim_end_matches('.').to_lowercase();
+        word.len() > 2 && !connective(&word) && tokens(&observation).any(|w| w == word)
     });
     let (wire, kind) = if let Some((basis, line)) = relevant {
         (
@@ -1465,6 +1465,8 @@ pub(super) fn visible_state(
                 "not sure",
                 "unsure",
                 "can't say",
+                "cannot determine",
+                "can't determine",
             ]
             .iter()
             .any(|s| lower.contains(s))

@@ -1355,33 +1355,34 @@ pub(super) fn interval_question(
 
     // Only the current audience's opening, and only its time cue. No
     // private plans or claims about who made the estimate.
-    let mut cues = scene
-        .opening_evidence
-        .as_deref()
-        .unwrap_or_default()
+    let mut cues = scene.opening_evidence.as_deref().unwrap_or_default()
         .split(['.', '!', '?', '“', '”', '"', '\n'])
         .map(str::trim)
+        .filter(|line| line.len()<=120)
         .filter_map(|line| {
-            let mut terms = tokens(line);
-            let amount = terms.next()?;
-            let scale = terms.next()?;
-            (unit(scale)
-                && line.len() <= 120
-                && matches!(
-                    terms.next(),
-                    Some("before" | "until" | "till" | "left" | "remaining" | "to")
-                ))
-            .then_some((line, amount, scale))
+            let terms: Vec<_> = tokens(line).collect();
+            // In either order, keep the amount attached to its own event.
+            // A duration of work is not an estimate of time remaining.
+            let (amount,scale,event) = match terms.as_slice() {
+                [amount,scale,"before"|"until"|"till"|"left"|"remaining"|"to",event @ ..]
+                    if unit(scale) => (*amount,*scale,event),
+                [event @ .., "in",amount,scale] if unit(scale) => (*amount,*scale,event),
+                _=>return None,
+            };
+            let anchor = event.iter().copied().filter(|s|s.len()>2 && !connective(&s.to_lowercase()))
+                .max_by_key(|s| (words.contains(&s.to_lowercase().as_str()),s.len()))?;
+            Some((line, amount, scale, anchor))
         });
     let cue = cues.next().filter(|_| cues.next().is_none());
-    let prompt = if let Some((line, _, _)) = cue {
+    let prompt = if let Some((line, _, _, _)) = cue {
         format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(line))
     } else {
-        let topic = question
-            .rsplit_once(' ')
-            .map(|(_, word)| word)
+        let target = words
+            .iter()
+            .position(|w| matches!(*w, "before" | "until" | "till"))
+            .map(|index| words[index + 1..].join(" "))
             .unwrap_or_default();
-        format!("Speak as {}. Someone wants a countdown. Topic: {}. You have no timing information. Admit uncertainty about the timing in a short sentence in your own words.",scene.speaker,json!(topic))
+        format!("Speak as {}. Someone asks how much time remains. Event: {}. You do not know when. Admit you are unsure about the time in one brief sentence. Mention the event if given.",scene.speaker,json!(target))
     };
     let raw = generate(Generation {
         role: Role::Narrator,
@@ -1395,15 +1396,12 @@ pub(super) fn interval_question(
     if super::spoken_question::names_another_place(scene, draft, &line) {
         return None;
     }
-    if let Some((source, amount, scale)) = cue {
-        let subject = tokens(source)
-            .skip(3)
-            .filter(|term| term.len() > 2 && !connective(term))
-            .last()?;
-        if !reply
-            .windows(2)
-            .any(|pair| pair[0].eq_ignore_ascii_case(amount) && pair[1].eq_ignore_ascii_case(scale))
-            || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
+    if let Some((_, amount, scale, subject)) = cue {
+        if !reply.windows(2).any(|pair| {
+            (pair[0].eq_ignore_ascii_case(amount)
+                || matches!(amount, "a" | "an") && pair[0] == "one")
+                && pair[1].eq_ignore_ascii_case(scale)
+        }) || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
             || !reply
                 .iter()
                 .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))

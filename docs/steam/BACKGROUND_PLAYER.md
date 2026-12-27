@@ -77,6 +77,8 @@ You can ask the same listener about a goal you just stated, including after reop
 
 Use a new session for each fresh catalog. The session's exchange directory stands in for an operating-system picker. Put the title to import there as story.locallore-title. Start the authored opening through Discover or Library after import. An adventure uses the archive preview, consent and import controls and the name adventure.json. Inspect the conflict preview before confirming. Export the private adventure only to someone who should receive its play history. The native transfer service limits its reads and writes to the session exchange.
 
+A confirmed adventure import can be the first operation in an empty profile. The player initializes the Library before committing the staged story. Previewing or discarding a file alone does not create a campaign. On a duplicate story ID, open the existing episode or use a different test profile for the incoming copy.
+
 ## MCP
 
 Set the local MCP server command to node with arguments pointing to the absolute path of apps/desktop/player.mjs followed by mcp. The locallore_player tool takes session, command and args and uses the same CLI operations. For example, send takes args with a text property. The transport is standard JSON-RPC over stdio. The CLI is available immediately without registering the server. [Native command contract](../../apps/desktop/PLAYER_STDIO.md) · [MCP stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)

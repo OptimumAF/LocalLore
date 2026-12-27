@@ -10,8 +10,8 @@ use locallore::{
 use locallore_storage::{
     derived_memory::MemoryError,
     memory_jobs::{
-        Domain2MemoryChunkClaim, Domain2MemoryClosure, Domain2MemoryPrefixClaim, MemoryJobRequest,
-        MemoryJobStatus,
+        ChapterMoment, Domain2MemoryChunkClaim, Domain2MemoryClosure, Domain2MemoryPrefixClaim,
+        MemoryJobRequest, MemoryJobStatus,
     },
     validate_archive, ArchiveError, ForkRequest, StorageError, Store, TurnError,
 };
@@ -250,6 +250,53 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .collect::<Vec<_>>(),
         ["PRIVATE_B", "PRIVATE_B", "OBSERVED_A"]
     );
+    let chapter = source
+        .rebuild_domain2_chapter(&request, selected, 1, 6, &|| false)
+        .unwrap();
+    assert_eq!(chapter.scope(), &a);
+    assert_eq!(chapter.observer(), "player");
+    assert_eq!(chapter.selected_head(), 6);
+    assert_eq!(chapter.range(), (1, 6));
+    assert_eq!(chapter.basis(), window.basis());
+    let discoveries = chapter
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.moment {
+            ChapterMoment::Discovery {
+                actor,
+                proposition: Some(text),
+            } => Some((actor.as_str(), text.as_str(), &entry.sources)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(discoveries.len(), 2);
+    assert_eq!(discoveries[0].0, "player");
+    assert_eq!(discoveries[0].1, "PRIVATE_B");
+    assert_eq!(discoveries[0].2.len(), 2);
+    assert_eq!(discoveries[0].2[0].original_scope, b);
+    assert_eq!(discoveries[0].2[0].sequence, 3);
+    assert_eq!(discoveries[0].2[1].sequence, 4);
+    assert_eq!(discoveries[1].1, "OBSERVED_A");
+    assert_eq!(discoveries[1].2[0].original_scope, a);
+    assert_eq!(discoveries[1].2[0].sequence, 6);
+    let earlier = source
+        .rebuild_domain2_chapter(&request, selected, 1, 4, &|| false)
+        .unwrap();
+    assert_eq!(
+        earlier.basis(),
+        &selected.accepted_history_basis_at(4).unwrap()
+    );
+    assert_eq!(earlier.entries(), &chapter.entries()[..1]);
+    let text = serde_json::to_string(chapter.entries()).unwrap();
+    for excluded in [
+        "PRIVATE_AUTHOR_REASON",
+        "SIBLING_PRIVATE_CANARY",
+        "witnesses",
+        "seed",
+        "participants",
+    ] {
+        assert!(!text.contains(excluded));
+    }
     let packet = source
         .rebuild_domain2_memory_packet(&request, selected, 1, 6, &|| false)
         .unwrap();
@@ -317,6 +364,19 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         &selected.accepted_history_basis_at(2).unwrap()
     );
     assert!(author_only.observations().is_empty());
+    assert!(source
+        .rebuild_domain2_chapter(&request, selected, 1, 2, &|| false)
+        .unwrap()
+        .entries()
+        .is_empty());
+    assert_eq!(
+        source.rebuild_domain2_chapter(&request, selected, 1, 3, &|| false),
+        Err(MemoryError::InvalidInput)
+    );
+    assert_eq!(
+        source.rebuild_domain2_chapter(&request, selected, 1, 6, &|| true),
+        Err(MemoryError::Cancelled)
+    );
     assert_eq!(
         source.rebuild_domain2_memory_source(&request, selected, 1, 3, &|| false),
         Err(MemoryError::InvalidInput)
@@ -346,6 +406,13 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         Err(MemoryError::Cancelled)
     );
     let mira_text = serde_json::to_string(mira.observations()).unwrap();
+    let other = source
+        .rebuild_domain2_chapter(&mira_request, selected, 1, 6, &|| false)
+        .unwrap();
+    assert_eq!(other.observer(), "mira");
+    assert!(!serde_json::to_string(other.entries())
+        .unwrap()
+        .contains("PRIVATE_B"));
     assert!(!mira_text.contains("PRIVATE_B"));
     assert!(!mira_text.contains("PRIVATE_AUTHOR_REASON"));
     assert!(!mira_text.contains("SIBLING_PRIVATE_CANARY"));
@@ -474,6 +541,12 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
     );
     assert_eq!(
         reopened
+            .rebuild_domain2_chapter(&request, selected, 1, 6, &|| false)
+            .unwrap(),
+        chapter
+    );
+    assert_eq!(
+        reopened
             .rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false)
             .unwrap(),
         window
@@ -543,6 +616,17 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             &|| false
         ),
         Err(MemoryError::Integrity)
+    );
+    assert_eq!(
+        reopened.rebuild_domain2_chapter(&request, selected, 1, 6, &|| false),
+        Err(MemoryError::Stale)
+    );
+    assert_eq!(
+        reopened
+            .rebuild_domain2_chapter(&current, &appended, 1, 6, &|| false)
+            .unwrap()
+            .entries(),
+        chapter.entries()
     );
     assert_eq!(
         reopened.rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false),
@@ -764,6 +848,10 @@ fn equal_projection_and_head_cannot_erase_different_private_author_sources() {
         expected_head: left_engine.revision(),
     };
     assert_eq!(
+        y.rebuild_domain2_chapter(&request, &left_engine, 0, 1, &|| false),
+        Err(MemoryError::Stale)
+    );
+    assert_eq!(
         y.rebuild_domain2_memory_source(&request, &left_engine, 0, 1, &|| false),
         Err(MemoryError::Stale)
     );
@@ -819,6 +907,11 @@ fn exact_actor_packet_refuses_a_larger_real_window_without_writing_rows() {
         .rebuild_domain2_memory_source(&request, &engine, 1, request.expected_head, &|| false)
         .unwrap();
     assert_eq!(source.observations().len(), 32);
+    let chapter = store
+        .rebuild_domain2_chapter(&request, &engine, 1, request.expected_head, &|| false)
+        .unwrap();
+    assert_eq!(chapter.entries().len(), 1);
+    assert_eq!(chapter.entries()[0].sources.len(), 32);
     let first = store
         .rebuild_domain2_memory_packet(&request, &engine, 1, 5, &|| false)
         .unwrap();

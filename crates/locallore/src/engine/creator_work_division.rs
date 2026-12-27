@@ -3368,18 +3368,44 @@ impl Engine {
         {
             return false;
         }
-        // A direct cue can also answer the agreement itself. Bind it to
-        // the immediately preceding event of this private pair. Intervening
-        // dialogue, a condition, another listener or a pause needs its own basis.
-        if self.receipts().last().is_some_and(|receipt| receipt.events().iter().any(|event| {
+        // Follow only an uninterrupted private thread. A question can have
+        // a generated reply or no gameplay step at all. Permission comes
+        // from the player's cue and the original receipt, never NPC prose.
+        let mut history = self.receipts().iter().rev();
+        let Some(mut last) = history.next() else { return false; };
+        let private_pair = |receipt: &Receipt| receipt.events().iter().all(|e|
+            e.witnesses().len() == 2 && e.witnesses().contains(speaker)
+                && e.witnesses().contains(&self.seed.player));
+        while let [ask, entry, answer] = last.events() {
+            if entry.sequence() <= role.source || !private_pair(last)
+                || !matches!(ask.outcome(), Effect::Said(q) if q.speaker == self.seed.player
+                    && !q.text.contains(['"', '“', '”'])
+                    && super::open_episode::expression::direct_aside(&q.text))
+                || !matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker)
+                || !matches!(entry.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.input_kind == Some(CreatorInputKind::Dialogue)
+                        && !turn.comparison && !turn.practical && turn.checked_action.is_none()
+                        && turn.ending.is_none() && turn.stats.is_empty() && turn.scenes.is_empty()
+                        && turn.notes.is_empty()
+                        && (turn.gameplay.is_empty() || matches!(turn.gameplay.as_slice(), [g]
+                            if g.kind == CreatorGameplayKind::Lead && g.title == "Scene conversation"
+                                && g.agreement.is_none())))
+            {
+                break;
+            }
+            let Some(previous) = history.next() else { return false; };
+            if !private_pair(previous) { return false; }
+            last = previous;
+        }
+        // Keep the original audience rules for an immediate handoff.
+        if last.events().iter().any(|event| {
             event.sequence() == role.source && event.witnesses().contains(&self.seed.player)
                 && event.witnesses().len() == 2 && audience.is_subset(event.witnesses())
                 && matches!(event.outcome(), Effect::CreatorDialogue(turn)
                     if turn.gameplay.iter().any(|step| step.title == "Roles agreed"))
-        })) || self.has_timing_question(role, speaker, audience) {
+        }) || self.timing_question_in(last, role, speaker, audience) {
             return true;
         }
-        let Some(last) = self.receipts().last() else { return false; };
         // A direct handoff can follow the pause itself or a reminder of
         // it. In either case verify the same hold against the live job.
         // The short assent path above still needs a timing question.
@@ -3404,9 +3430,8 @@ impl Engine {
                         if turn.gameplay.len() == 1 && turn.gameplay[0].title == "Scene conversation")
                     && matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker) =>
             {
-                let Some(previous) = self.receipts().iter().rev().nth(1) else { return false; };
-                if !previous.events().iter().all(|e| e.witnesses().len() == 2
-                    && e.witnesses().contains(speaker) && e.witnesses().contains(&self.seed.player))
+                let Some(previous) = history.next() else { return false; };
+                if !private_pair(previous)
                 {
                     return false;
                 }
@@ -3503,7 +3528,13 @@ impl Engine {
     fn has_timing_question(
         &self, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
     ) -> bool {
-        let Some(last) = self.receipts().last() else { return false; };
+        self.receipts().last().is_some_and(|last|
+            self.timing_question_in(last, role, speaker, audience))
+    }
+
+    fn timing_question_in(
+        &self, last: &Receipt, role: &WorkDivisionView, speaker: &str, audience: &BTreeSet<String>,
+    ) -> bool {
         let Some(question) = last.events().last() else { return false; };
         let task = Self::work_action_for_helper(&role.helper_task, &role.helper);
         question.sequence() > role.source && audience.is_subset(question.witnesses())

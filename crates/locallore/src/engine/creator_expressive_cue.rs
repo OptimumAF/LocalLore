@@ -616,27 +616,21 @@ fn aside(original: &str) -> bool {
     }) {
         return false;
     }
-    words.any(|w| {
-        matches!(
-            w,
-            "who"
-                | "whose"
-                | "what"
-                | "where"
-                | "why"
-                | "when"
-                | "which"
-                | "how"
-                | "is"
-                | "are"
-                | "does"
-                | "did"
-                | "has"
-                | "have"
-                | "was"
-                | "were"
-        )
-    })
+    words.any(interrogative)
+}
+
+// A trailing question tag on a new instruction cannot keep the old
+// assignment in force ("Call it off, is that clear?").
+pub(in crate::engine::creator_gameplay) fn direct_aside(text: &str) -> bool {
+    tokens(&text.to_lowercase()).next().is_some_and(interrogative) && aside(text)
+}
+
+fn interrogative(w: &str) -> bool {
+    matches!(
+        w,
+        "who" | "whose" | "what" | "where" | "why" | "when" | "which" | "how"
+            | "is" | "are" | "does" | "did" | "has" | "have" | "was" | "were"
+    )
 }
 
 impl Engine {

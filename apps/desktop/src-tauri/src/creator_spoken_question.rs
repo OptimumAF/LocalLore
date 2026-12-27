@@ -2990,19 +2990,19 @@ pub(super) fn respond_to_motion(
         && (!draft.contains('?') || checks_shown_motion(draft))
     {
         let prompts = [
-            format!("Speak as {}. {} You saw this movement: {}. Ask its maker one short, curious question about a detail of that movement. Let them decide what it means.", scene.speaker, scene.disposition, json!(motion)),
+            format!("You are {}. {} A visitor showed you a signal. Ask one direct question about a detail of their signal. No preface or explanation. Here is what you saw: {}", scene.speaker, scene.disposition, json!(motion)),
             format!("What would you ask someone who just did this: {}? Address them as you. Name one body part from the observation in your question.", json!(motion)),
         ];
         let mut first = None;
         for prompt in prompts {
             let Some(line) = generate(request(Role::Narrator, prompt,
-                json!({"text":{"type":"string","pattern":r"^[^?!.\n]{7,150}[?]$"}}), &["text"]))
+                json!({"text":{"type":"string","pattern":r"^[^?!.\n]{7,90}[?]$"}}), &["text"]))
                 .ok().and_then(|raw| spoken_reply(&raw,draft,&scene.speaker))
                 .filter(|line| line.ends_with('?') && scene.unsupported_object(draft,line).is_none())
             else { continue; };
             // Prefer the question that actually refers to the demonstration.
             // Keep natural paraphrases if the second reading adds nothing.
-            if alternative_uses_local_detail(&line, motion) {
+            if alternative_uses_local_detail(&line, motion) && !line.to_lowercase().contains(motion) {
                 first = Some(line);
                 break;
             }

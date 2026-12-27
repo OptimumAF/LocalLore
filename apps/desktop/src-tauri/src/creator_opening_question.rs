@@ -1286,6 +1286,36 @@ pub(super) fn pointed_possession(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let lower = draft.trim().to_lowercase();
+    // The last shared pointing action can also bind a subsequent "it".
+    // Require its matching reply and a single matching opening placement.
+    if let Some((verb, location)) = lower.strip_prefix("who ")
+        .and_then(|q| q.strip_suffix('?')).and_then(|q| q.split_once(" it "))
+    {
+        let (point, reply) = scene.shared_observation.as_ref()?;
+        let phrase = point.split_once('.')?.0.to_lowercase();
+        let pointed = phrase.strip_prefix("i point ")?.split_once(' ')
+            .filter(|(word, _)| matches!(*word, "to" | "at"))?.1;
+        if !bounded_location_target(pointed)
+            || !reply.to_lowercase().contains(without_determiner(pointed))
+        {
+            return None;
+        }
+        let mut candidates = opening_sentences(scene.opening_evidence.as_deref()?)
+            .filter_map(|line| {
+                let (actor, past, _) = named_opening_placement(line.strip_suffix('.')?, pointed, Some(location))?;
+                (past == verb).then_some((actor, line))
+            });
+        let (actor, source) = candidates.next()?;
+        if candidates.next().is_some() || placement_actor_matches(&scene.speaker, actor) {
+            return None;
+        }
+        let prompt = format!("Source: {}. Who placed the {}? Reply with their name alone.",json!(source),pointed);
+        let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
+        if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
+            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+        }
+        return None;
+    }
     let (motion, question) = lower.strip_suffix('?')?.split_once('.')?;
     let (_, target) = motion.strip_prefix("i point ")?.split_once(' ')
         .filter(|(p, _)| matches!(*p, "at" | "to"))?;
@@ -1309,7 +1339,7 @@ pub(super) fn pointed_possession(
     });
     let sentence = mentions.next()?;
     if mentions.next().is_some() { return None; }
-    let placement = placement_parts(sentence, Some(&item), None)
+    let placement = placement_parts(sentence.strip_suffix('.')?, Some(&item), None)
         .filter(|(_, _, object, _)| matches!(object.split_whitespace().next(), Some("his" | "her" | "their")));
     let association = placement.filter(|(name, ..)| !placement_actor_matches(&scene.speaker, name));
     let prompt = if let Some((actor, _, _, _)) = association {
@@ -1320,7 +1350,10 @@ pub(super) fn pointed_possession(
         }
         format!("You are {}. A friend points at the {} and asks whose it is. You lack evidence of ownership. Briefly say you don't know who owns the {}. Mention the item. One short sentence.",scene.speaker,item,item)
     };
-    let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+    let generated = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+    // Never accept an unsupported follow-on claim just because the
+    // preceding sentence admits uncertainty about the same object.
+    let line = generated.split_inclusive('.').next()?.trim();
     let plain = line.to_lowercase().replace('’', "'");
     let said = tokens(&plain).collect::<Vec<_>>();
     if !said.windows(topic.len()).any(|p|p == topic) || line.contains(['?', ';', ':', '!'])

@@ -1583,12 +1583,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
             }
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial && p.last_effect.is_none()) {
                 if let Some(text) = opening_question::pointed_possession(&scene, &draft, |r| attempt.generate(r)) {
+                    let follow_up = draft.trim_start().to_ascii_lowercase().starts_with("who ");
                     let label = "Identify the indicated item";
                     let reading = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                     };
                     if current() && host.creator_checked_dialogue_effect(&session, &scope, revision, &speaker,
-                        &listeners, &text, Some(reading)).as_deref() == Some("Shared observation") {
+                        &listeners, &text, Some(reading)).as_deref() == Some(if follow_up { "Scene conversation" } else { "Shared observation" }) {
                         return CreatorInterpretation::LocalModel {
                             candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
                         };

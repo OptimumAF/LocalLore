@@ -2449,9 +2449,12 @@ pub(super) fn assess_attempt(
     let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method || prediction);
+    // Describe the effect as a goal. Replaying a yes/no question as
+    // the final instruction often makes the speaker simply affirm it.
+    let prediction_goal = query.get(2..).unwrap_or_default().join(" ");
     let advice = (!tentative && prediction).then(|| format!(
-        "You are {}. Already done: {}. What I want to know: {}? Suggest a direct comparison to test that effect. Name two things I could compare. One short practical instruction in everyday English.",
-        scene.speaker, json!(attempt), question.trim()
+        "I want to {}. My setup is complete: {}. Tell me one sign to look or listen for to find out if it worked. One brief instruction in plain speech.",
+        prediction_goal, json!(attempt)
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
@@ -2542,7 +2545,7 @@ pub(super) fn assess_attempt(
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: if prediction {
-                format!("You are {}. Already done: {}. Open question: {}? What could we compare to tell the difference? Speak to me in one short sentence. Don't repeat the setup or give a result.",scene.speaker,json!(lead),question.trim())
+                format!("You are {}. Setup: {}. Aim: {}. Suggest a comparison with the original to decide what changed. One short spoken instruction.",scene.speaker,json!(attempt),prediction_goal)
             } else {format!(
                 "You're {} at the {}. Someone shows you a movement. Answer the question by giving one concrete suggestion that uses their gesture. Keep it to one short sentence.\n{}",
                 scene.speaker, scene.here, draft,

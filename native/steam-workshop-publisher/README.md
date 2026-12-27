@@ -28,11 +28,17 @@ This check requires one ordinary `content/story.locallore-title` file in the D: 
 
 ## Offline regression check
 
-Use two screened Studio exports of the same title, in increasing edition order. Pass a fresh D: folder for evidence. The check runs only `--check-stage`. Its journal, item IDs and linked ending metadata are synthetic.
+Use two screened Studio exports of the same title, in increasing edition order. Choose a second edition below 1,000,000 to leave room for a synthetic follow-up. Pass a fresh D: folder for evidence. The check runs only `--check-stage`. Its journals, item IDs, identity changes and linked ending metadata are synthetic.
 
 ```powershell
 python -B native/steam-workshop-publisher/check_stage.py $publisher $firstExport $laterExport $freshEvidenceDirectory
 ```
+
+## Choose the update source
+
+Use `--previous-stage` with the last completed stage for this item. Check the app, item, Studio title ID and public creator ID against the original publication before reviewing the next edition. Both Studio IDs must stay the same, including an absent creator ID. Keep the original title, VDF, manifest, request and completed journal together. The staging helper compares the previous request with those files and requires a successful journal for that exact operation. If either record is missing, resolve the earlier submission before continuing.
+
+A legacy SteamCMD creation stage can supply a returned item ID through its completed VDF. For a new SteamCMD-only preparation, use `--vdf-only`. A manually chosen `--item-id` creates a VDF without an SDK request. An ID already present in that VDF before submission cannot establish a successful SDK update. Prepare fresh update stages with the current helper and keep all prior receipts.
 
 ## Apply in the isolated entitled client
 

@@ -1345,21 +1345,36 @@ pub(super) fn unresolved_intent(
                 && !connective(w) && !matches!(*w, "where" | "which" | "what" | "this" | "could" | "you" | "our"));
             let first = shared.next()?;
             let other = shared.find(|w| *w != first)?;
-            let topic = if matches!(other, "meant" | "intended" | "supposed" | "time") { first } else { other };
+            let topic = shared.chain([other, first]).find(|w| !matches!(*w,
+                "meant" | "intended" | "supposed" | "time"))?;
             Some((s.trim(), topic.to_owned()))
         });
     let (open, topic) = unresolved.next()?;
     if unresolved.next().is_some() { return None; }
-    let prompt = format!("You are {}. {} Shared scene: {}. In the opening this was a question: {}. They ask {}. Speak one sentence starting with Maybe. Suggest where or how to try {}. Use that topic word. No claims about past actions, no stage directions or questions.", scene.speaker, scene.own_persona, json!(opening.chars().take(430).collect::<String>()), json!(open), json!(draft), json!(topic));
-    let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
-    let lower = line.to_lowercase();
-    if scene.assigns_self_as_other(&line) || line.contains('?')
-        || !tokens(&lower).any(|w| w == topic)
-        || !tokens(&lower).any(|w| matches!(w, "might" | "could" | "maybe" | "perhaps"))
-        || super::spoken_question::names_another_place(scene, draft, &line)
-    {
-        return None;
-    }
+    let context: String = opening.chars().take(430).collect();
+    let evidence = context.to_lowercase();
+    let original = open.to_lowercase();
+    let line = [
+        "Suggest a specific practical choice using a visible detail of the scene.",
+        "Pick something in the scene. Say how we could use it to decide.",
+    ].into_iter().find_map(|task| {
+        let prompt = format!(
+            "You are {}. {} Shared scene: {}. Earlier question: {}. They ask {}. {} Mention {}. \
+             Speak one short tentative suggestion. No decisions, past actions or questions.",
+            scene.speaker, scene.own_persona, json!(context), json!(open), json!(draft), task, json!(topic)
+        );
+        let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+        let lower = line.to_lowercase();
+        // Repeating the question with a modal verb provides no new information.
+        let anchored = tokens(&lower).any(|w| w.len() >= 4 && !connective(w)
+            && !terms.contains(&w) && !tokens(&original).any(|old| old == w)
+            && tokens(&evidence).any(|detail| detail == w));
+        (anchored && !scene.assigns_self_as_other(&line) && !line.contains('?')
+            && tokens(&lower).any(|w| w == topic)
+            && tokens(&lower).any(|w| matches!(w, "might" | "could" | "maybe" | "perhaps"))
+            && !super::spoken_question::names_another_place(scene, draft, &line))
+            .then_some(line)
+    })?;
     let wire = json!({"act":"respond","original":draft,"line":line});
     Some((format!("Open scene: {wire}"), "Discuss an open question"))
 }

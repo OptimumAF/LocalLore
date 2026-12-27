@@ -199,6 +199,25 @@ export class MemoryInspectionController {
             if (!this.owns(epoch, key)) return;
             const reply = checkedMemoryInspection(value, context, read);
             if (!this.owns(epoch, key)) return;
+            // Under the same binding the verified prefix cannot move. The
+            // decoder already fixes the other verified fields to the head
+            // and derives the raw delta from this endpoint.
+            const previous = this.state.packets;
+            if (reply.kind === "memory_inspection" && read.binding !== null) {
+                if (
+                    !previous ||
+                    previous.coverage.covered_through !==
+                        reply.coverage.covered_through
+                )
+                    throw Error("Wire");
+                if (
+                    reply.view === "packets" &&
+                    (reply.total !== previous.total ||
+                        reply.rows[0].from_exclusive !==
+                            previous.rows.at(-1)?.through_revision)
+                )
+                    throw Error("Wire");
+            }
             if (reply.kind === "memory_source") {
                 this.patch({
                     busy: false,

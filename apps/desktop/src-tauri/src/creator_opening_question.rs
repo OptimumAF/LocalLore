@@ -1321,6 +1321,178 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// A player can describe a visible condition in different words from
+/// the creator. Let the model connect the terms, then check its answer
+/// against the unquoted observations this audience actually shares.
+pub(super) fn visible_state(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    if !scene.perception_limits.is_empty()
+        || scene.report_reply.is_some()
+        || scene.surface_contact.is_some()
+        || scene.contact_report.is_some()
+    {
+        return None;
+    }
+    let q = question_for_speaker(&scene.speaker, draft)?
+        .to_lowercase()
+        .replace('’', "'");
+    let rest = q
+        .strip_prefix("what's ")
+        .or_else(|| q.strip_prefix("what is "))
+        .or_else(|| {
+            q.strip_prefix("which ")?
+                .split_once(" is ")
+                .map(|(_, state)| state)
+        })?;
+    let state = tokens(rest).next()?;
+    if state.len() < 4
+        || !["ed", "ing", "en", "y"]
+            .iter()
+            .any(|suffix| state.ends_with(suffix))
+        || q.contains([',', ':', '"'])
+        || tokens(&q).count() > 10
+        || tokens(&q).any(|w| matches!(w, "you" | "we" | "i" | "if" | "should" | "not" | "agreed"))
+    {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    let facts = opening_sentences(opening)
+        .filter(|s| !s.contains(['\n', ':']))
+        .take(8)
+        .collect::<Vec<_>>();
+    if facts.is_empty() {
+        return None;
+    }
+    let grounded = [
+        "Answer with the concrete object and the detail you can see. They may have used a synonym.",
+        "Retell the single relevant observation as closely as possible. Keep the entire detail.",
+    ]
+    .into_iter()
+    .find_map(|task| {
+        let prompt = format!(
+            "You are {}. Visible evidence: {}. Visitor asks {}. {task} If unsupported say you \
+         can't tell. One short spoken sentence, no backstory or speculation.",
+            scene.speaker,
+            json!(facts),
+            json!(draft)
+        );
+        let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+        let line = line.split_inclusive(['.', '?', '!']).next()?.trim();
+        let lower = line.to_lowercase();
+        let reply: Vec<_> = tokens(&lower).collect();
+        if line.contains('?')
+            || scene.assigns_self_as_other(line)
+            || super::spoken_question::names_another_place(scene, draft, line)
+            || reply.iter().any(|w| {
+                matches!(
+                    *w,
+                    "never" | "not" | "will" | "might" | "must" | "you" | "we"
+                )
+            })
+        {
+            return None;
+        }
+        let basis = facts.iter().copied().find(|fact| {
+            let fact = fact.to_lowercase();
+            let seen: Vec<_> = tokens(&fact).collect();
+            let mut overlap = std::collections::BTreeSet::new();
+            for &word in &reply {
+                if connective(word)
+                    || matches!(
+                        word,
+                        "it" | "from" | "with" | "i" | "see" | "there" | "s" | "part" | "where"
+                    )
+                {
+                    continue;
+                }
+                if seen.contains(&word) {
+                    overlap.insert(word);
+                } else if !tokens(&q).any(|w| w == word) {
+                    return false;
+                }
+            }
+            overlap.len() >= 2 && (seen.contains(&state) || overlap.len() >= 3)
+        })?;
+        Some((basis, line.to_owned()))
+    });
+    // Word overlap alone would allow an unrelated sentence copied from
+    // the scene. When the condition is implicit, require a semantic link.
+    let relevant = grounded.filter(|(basis, _)| {
+        let observation = basis.to_lowercase();
+        // Keep a noun and its adjective together even when the spelling
+        // doubles the final consonant.
+        if let Some(root) = state.strip_suffix('y') {
+            if tokens(&observation).any(|word| {
+                word.len() >= 3 && (root == word || root.strip_prefix(word)
+                    .is_some_and(|rest| rest.len() == 1 && word.ends_with(rest)))
+            }) {
+                return true;
+            }
+        }
+        if tokens(&q).any(|term| term.len() > 3 && !matches!(term, "what" | "which" | "from" | "here")
+            && tokens(&observation).any(|word| word == term)) {
+            return true;
+        }
+        let prompt = format!(
+            "In the sentence {}, which single word is closest in meaning to {}? Reply with just the word copied from the sentence, or NONE if nothing has that meaning.",
+            json!(basis), json!(state)
+        );
+        let Some(word) = super::division::utter_with_minimum(prompt, 1, &mut generate) else {
+            return false;
+        };
+        let word = word.trim_end_matches('.').to_lowercase();
+        word.len() > 2 && !connective(&word) && tokens(&observation).any(|w| w == word)
+    });
+    let (wire, kind) = if let Some((basis, line)) = relevant {
+        (
+            json!({"act":"respond","basis":basis,"original":draft,"line":line}),
+            "Describe a visible detail",
+        )
+    } else {
+        // A question can assume a condition that the opening never established.
+        // Only voice the gap, without turning that condition into evidence.
+        if tokens(&q).count() > 4
+            || facts
+                .iter()
+                .any(|s| tokens(&s.to_lowercase()).any(|w| w == state))
+        {
+            return None;
+        }
+        let prompt = format!(
+            "Someone asks {}. You lack evidence of anything {}. Tell them briefly that you cannot tell whether anything is {}. One sentence, no guesses.",
+            json!(draft), state, state
+        );
+        let line = super::division::utter_with_minimum(prompt, 3, &mut generate)?;
+        let lower = line.to_lowercase().replace('’', "'");
+        if !tokens(&lower).any(|w| w == state)
+            || ![
+                "can't tell",
+                "cannot tell",
+                "don't know",
+                "not sure",
+                "unsure",
+                "can't say",
+                "cannot determine",
+                "can't determine",
+            ]
+            .iter()
+            .any(|s| lower.contains(s))
+            || line.contains(['?', ',', ';', ':'])
+            || tokens(&lower).count() > 13
+        {
+            return None;
+        }
+        (
+            json!({"act":"respond","original":draft,"line":line}),
+            "Uncertain observation",
+        )
+    };
+    Some((format!("Open scene: {wire}"), kind))
+}
+
 /// The shared opening can itself ask a question. Repeating the
 /// question back as evidence would turn an unknown into a fact.
 pub(super) fn unresolved_intent(

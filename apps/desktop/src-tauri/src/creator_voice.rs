@@ -2088,6 +2088,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     .or_else(|| opening_question::interval_question(&scene, &draft, |r| attempt.generate(r)))
                     .or_else(|| opening_question::perception(&scene, &draft, |r| attempt.generate(r)))
                     .or_else(|| opening_question::paired_detail(&scene, &draft, |r| attempt.generate(r)))
+                    .or_else(|| opening_question::visible_state(&scene, &draft, |r| attempt.generate(r)))
             ).flatten()).or_else(|| opening_question::placed_detail(&scene, &draft, |r| attempt.generate(r)))
             .or_else(|| {
                 if !conversational { return None; }

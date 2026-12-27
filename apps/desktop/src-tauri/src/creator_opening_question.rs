@@ -2988,7 +2988,29 @@ pub(super) fn opening_claim(
             let (_, actor, request) = request_source(opening, &question, &scene.speaker)?;
             let previous = scene.shared_previous_reply.as_deref()?;
             if !tokens(previous).any(|w| w == actor) { return None; }
-            (actor, request)
+            let task = request.to_lowercase();
+            let verb = task.strip_prefix("let me ").and_then(|s| tokens(s).next())?;
+            let prompt = format!(
+                "You heard {} ask for permission: {}. A visitor asks {}. Name {} and briefly report \
+                 what they asked to do in indirect speech. The request is still open.",
+                actor, json!(request), json!(draft), actor
+            );
+            let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+            let lower = line.to_lowercase();
+            let mut words = tokens(&lower);
+            if !words.next()?.eq_ignore_ascii_case(actor)
+                || !matches!(words.next()?, "asked" | "wanted" | "requested")
+                || !words.any(|w| w == verb)
+                || !tokens(&lower).all(|w| w.eq_ignore_ascii_case(actor)
+                    || tokens(&task).any(|t| w == t)
+                    || matches!(w, "asked" | "wanted" | "requested" | "to" | "for" | "permission"
+                        | "if" | "they" | "he" | "she" | "could"))
+                || line.contains('?')
+            {
+                return None;
+            }
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), "Recall a request"));
         }
     };
     let lower_claim = claim.to_lowercase();

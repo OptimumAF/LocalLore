@@ -88,6 +88,7 @@ struct Proposed {
     contact_report: Option<u64>,
     touch_source: Option<u64>,
     movement_source: Option<u64>,
+    imitation_source: Option<u64>,
     observation_comparison: Option<ObservationComparison>,
     observation_account: Option<ObservationComparison>,
     practical_account: Option<PracticalAccount>,
@@ -1603,6 +1604,76 @@ fn clause(original: &str, candidate: Option<String>) -> Result<Option<String>, E
     }
     Ok(Some(text))
 }
+impl Engine {
+    /// Only the performer can answer for this decision. A gesture seen by
+    /// everyone is not a public record of a private request to copy it.
+    pub fn last_imitation(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        draft: &str,
+    ) -> Option<(u64, Option<String>)> {
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', ';', '!', '"', '“', '”', '\n']) {
+            return None;
+        }
+        let words = crate::story_authoring::words(question).collect::<Vec<_>>();
+        if !words.iter().any(|w| w == "you")
+            || !words.iter().any(|w| matches!(w.as_str(), "did" | "have" | "was" | "were"))
+            || words.iter().any(|w| matches!(w.as_str(), "if" | "would" | "and" | "saw" | "see" | "hear" | "i"))
+        {
+            return None;
+        }
+        let receipt = self.receipts().last()?;
+        let event = receipt.events().iter().find(|e| matches!(e.outcome(), Effect::CreatorDialogue(_)))?;
+        if !event.witnesses().contains(&self.seed.player)
+            || !event.witnesses().contains(speaker)
+            || !audience.is_subset(event.witnesses())
+        {
+            return None;
+        }
+        let Effect::CreatorDialogue(turn) = event.outcome() else { return None };
+        let [step] = turn.gameplay.as_slice() else { return None };
+        if step.source != event.sequence() || step.agreement? >= step.source {
+            return None;
+        }
+        let answer = receipt.events().iter().find_map(|e| match e.outcome() {
+            Effect::Said(line) if e.sequence() > step.source && line.speaker == speaker
+                && line.audience.contains(&self.seed.player) && audience.is_subset(e.witnesses()) => Some(&line.text),
+            _ => None,
+        })?;
+        match (step.kind, step.title.as_str()) {
+            (CreatorGameplayKind::Performed, "Witness demonstrates the movement") => {
+                let name = &self.state.actors.get(speaker)?.name;
+                let (_, description) = answer.split_once("\n\n")?;
+                let deed = description.strip_prefix(name)?.strip_prefix(' ')?;
+                Some((step.source, Some(deed.replace("their ", "my "))))
+            }
+            (CreatorGameplayKind::Declined, "Witness keeps the account verbal") => Some((step.source, None)),
+            _ => None,
+        }
+    }
+
+    pub fn matches_imitation(answer: &str, deed: Option<&str>) -> bool {
+        let Some(sentence) = answer.strip_suffix('.') else { return false };
+        if sentence.contains(['?', '!', ';', '.', ':', '\n']) || answer.len() > 180 {
+            return false;
+        }
+        let Some(statement) = sentence.strip_prefix("I ") else { return false };
+        if let Some(action) = deed {
+            return statement.strip_prefix("just ").unwrap_or(statement) == action.trim_end_matches('.');
+        }
+        // A reservation is not a second performance or a new promise.
+        let terms = crate::story_authoring::words(statement).collect::<Vec<_>>();
+        terms.first().is_some_and(|w| matches!(w.as_str(), "asked" | "wanted" | "needed" | "wondered"))
+            && terms.iter().any(|w| matches!(w.as_str(), "meaning" | "means" | "mean" | "meant" | "purpose"))
+            && terms.iter().all(|w| matches!(w.as_str(), "asked" | "wanted" | "needed" | "wondered"
+                | "to" | "you" | "know" | "understand" | "what" | "the" | "your" | "that" | "this"
+                | "gesture" | "signal" | "movement" | "motion" | "it" | "by" | "for" | "of" | "about"
+                | "meaning" | "mean" | "means" | "meant" | "purpose" | "was" | "first"))
+    }
+}
+
 pub(in crate::engine) fn accept(
     engine: &Engine,
     state: &mut CreatorState,
@@ -1620,6 +1691,23 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    if let Some(reference) = p.imitation_source {
+        let args = serde_json::from_str::<serde_json::Value>(
+            text.strip_prefix(PREFIX).ok_or(Error::Rule)?,
+        ).map_err(|_| Error::Rule)?;
+        let (prior, deed) = engine.last_imitation(speaker, audience, &p.original).ok_or(Error::Rule)?;
+        if p.act != Act::Respond || !recipe.observed_action() || prior != reference
+            || args.as_object().is_none_or(|m| m.len() != 4)
+            || !Engine::matches_imitation(line, deed.as_deref())
+        {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(&p.original, recipe);
+        turn.social_reply = true;
+        turn.record(CreatorGameplayKind::Lead, "Witness recalls own response", line, source, Some(prior));
+        turn.reply = Some(line.into());
+        return Ok(turn);
+    }
     if let Some(reference) = p.movement_source {
         // A model may point to the source of an indirect question. Resolve
         // the observation afresh in this branch. No other effect can ride

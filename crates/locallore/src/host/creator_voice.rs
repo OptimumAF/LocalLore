@@ -2753,6 +2753,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                                     | "Duty condition recalled"
                                     | "Pending sightline discussed"
                                     | "Witness recalls duty"
+                                    | "Witness recalls own response"
                             ) && effect.detail == reply.text
                     })
                     .map(|effect| effect.agreement)

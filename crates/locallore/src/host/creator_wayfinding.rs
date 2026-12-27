@@ -47,6 +47,8 @@ pub struct WayfindingScene {
     pub received_motion_source: Option<(u64, String, bool)>,
     #[serde(skip)]
     pub last_shared_movement: Option<String>,
+    #[serde(skip)]
+    pub last_imitation: Option<(u64, Option<String>)>,
     /// Consecutive player lines, newest first, for short cue follow-ups.
     /// Never cross a receipt the whole current audience did not hear.
     #[serde(skip)]
@@ -1144,6 +1146,7 @@ impl Host {
                 && character.relevant_result.as_ref().is_none_or(|r| r.player_account || r.demonstration.is_some()),
             opening_evidence: character.opening_evidence,
             opening_belongs_to_speaker: character.opening_belongs_to_speaker,
+            last_imitation: engine.last_imitation(speaker, &audience, draft),
             last_shared_movement,
             // A change made privately supersedes the old cue. Select the most
             // recent direction to this person before testing the wider audience,

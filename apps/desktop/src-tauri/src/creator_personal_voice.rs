@@ -250,6 +250,32 @@ pub(super) fn named_movement(
     Some((format!("Open scene: {wire}"), *source))
 }
 
+/// Ask about the speaker's own choice, never the underlying player's intent.
+pub(super) fn own_response(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, u64)> {
+    let (source, deed) = scene.last_imitation.as_ref()?;
+    let fact = match deed {
+        Some(action) => format!("I {action}"),
+        None => "I asked what the signal meant.".into(),
+    };
+    let prompt = format!("You were asked to copy a gesture. Your own response was {}. The visitor asks {}. Is the question about what you chose or did just then (response), or another subject, a request, or someone else's action (other)?", json!(fact), json!(draft));
+    if super::division::ask_model(prompt, "topic", &["response", "other"], 20, generate)? != "response" {
+        return None;
+    }
+    for instruction in ["Respond only with your own action in the simple past. Use the same verb and object. No explanations.", "Repeat your first-person account exactly, without quotation marks."] {
+        let prompt = format!("You are {}. Visitor: {}. Your first-person account: {} {instruction}",scene.speaker,json!(draft),fact);
+        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) else { continue };
+        if locallore::engine::Engine::matches_imitation(&line, deed.as_deref()) {
+            let wire = json!({"act":"respond","line":line,"original":draft,"imitation_source":source});
+            return Some((format!("Open scene: {wire}"), *source));
+        }
+    }
+    None
+}
+
 pub(super) fn group_recall(
     draft: &str,
     movement: Option<&str>,

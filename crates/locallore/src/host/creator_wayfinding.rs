@@ -201,6 +201,10 @@ pub struct WayfindingScene {
     /// Never use an unrelated listener's words as this person's observation.
     #[serde(skip)]
     pub shared_observation: Option<(String, String)>,
+    /// Same-speaker action and response for first-hand detail questions.
+    /// Supplied scene claims remain separately available for attribution.
+    #[serde(skip)]
+    pub observed_action: Option<(String, String)>,
     #[serde(skip)]
     pub open_course_terms: Option<String>,
     #[serde(skip)]
@@ -944,6 +948,41 @@ impl Host {
         let mut rehearsal = Vec::new();
         let mut shared_improv = Vec::new();
         let mut shared_attempts = Vec::new();
+        // The reader labels supplied scene details as claims even on old
+        // receipts that called them observations. Do not let a claim replace
+        // an action. Conversely a newer demonstrated action must supersede
+        // an older observation, even if this audience cannot see the new one.
+        let observed_action = engine.receipts().iter().rev().take(12)
+            .take_while(|r| !r.events().iter().any(|e| {
+                matches!(e.outcome(), Effect::Moved { actor, .. }
+                    if actor == speaker || actor == &seed.player)
+            }))
+            .find_map(|r| {
+                let intent = &r.request().intent;
+                if Engine::is_player_scene_claim(intent) {
+                    return None;
+                }
+                let source = r.events().iter().find(|e| {
+                    e.witnesses().contains(&seed.player) && e.witnesses().contains(speaker)
+                        && matches!(e.outcome(), Effect::CreatorDialogue(fx)
+                            if fx.gameplay.iter().any(|g| g.source == e.sequence()
+                                && (g.title == "Shared observation" || g.demonstration.is_some())))
+                })?;
+                Some((r, source))
+            })
+            .and_then(|(receipt, source)| {
+                let (Intent::Dialogue { interpretation: Some(i), .. }
+                    | Intent::GroupDialogue { interpretation: Some(i), .. }) = &receipt.request().intent
+                else { return None };
+                let [ask, effect, reply] = receipt.events() else { return None };
+                let (Effect::Said(input), Effect::Said(response)) = (ask.outcome(), reply.outcome())
+                    else { return None };
+                (effect.sequence() == source.sequence() && receipt.events().iter().all(shared)
+                    && input.speaker == seed.player && input.text == i.original
+                    && response.speaker == speaker && response.audience.contains(&seed.player)
+                    && i.original.len() <= 320 && i.model_profile.is_some())
+                    .then(|| (i.original.clone(), response.text.clone()))
+            });
         let mut shared_observation = None;
         for beat in engine
             .state()
@@ -1120,6 +1159,7 @@ impl Host {
             shared_improv,
             shared_attempts,
             shared_observation,
+            observed_action,
             rehearsal,
             work_evidence: engine.state().creator.as_ref()
                 .and_then(|s| s.work_evidence(speaker, &audience, draft)),

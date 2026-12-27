@@ -1329,7 +1329,7 @@ pub(super) fn observed_detail(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (player, observation) = scene.shared_observation.as_ref()?;
+    let (player, observation) = scene.observed_action.as_ref()?;
     let q = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let words: Vec<_> = tokens(&q).collect();
     if !matches!(words.first()?, &"what" | &"which")
@@ -1344,7 +1344,7 @@ pub(super) fn observed_detail(
         || scene
             .reported_action
             .as_ref()
-            .is_some_and(|source| !player.starts_with(source.trim_end_matches('.')))
+            .is_some_and(|source| player.split_once('.').is_none_or(|(clause, _)| clause.trim() != source.trim_end_matches('.').trim()))
     {
         return None;
     }
@@ -1390,7 +1390,32 @@ pub(super) fn observed_detail(
     // A valid object from another job would still be a false answer.
     // Require a purpose supplied in the question to have a referent in
     // this action, the witness's words, or an audience-visible rule.
-    if !words.iter().any(|w| matches!(*w, "use" | "using"))
+    // The item can be prepared in one clause and placed by pronoun
+    // in the next. Require the very same relation and destination. A
+    // different verb or a different location cannot borrow this evidence.
+    fn canonical(word: &str) -> &str {
+        match word { "beneath" | "underneath" => "under", w => w }
+    }
+    let target = |w: &&str| !matches!(*w, "the" | "a" | "an");
+    let placement = match words.as_slice() {
+        ["what", "did", "i", verb, relation, rest @ ..]
+            if matches!(canonical(relation), "under" | "on" | "in" | "beside" | "behind" | "by" | "near")
+                && !rest.is_empty() =>
+        {
+            let place = rest.iter().copied().filter(target).collect::<Vec<_>>();
+            !place.is_empty() && evidence.windows(2).enumerate().any(|(i, pair)| {
+                matches!(pair[0], "i" | "and") && pair[1] == *verb
+                    && evidence[i + 2..].split_first().is_some_and(|(_, tail)| {
+                        tail.iter().enumerate().any(|(at, w)| {
+                            canonical(w) == canonical(relation)
+                                && tail[at + 1..].iter().copied().filter(target).eq(place.iter().copied())
+                        })
+                    })
+            })
+        }
+        _ => false,
+    };
+    if !placement && !words.iter().any(|w| matches!(*w, "use" | "using"))
         && !(matches!(words.last(), Some(&"with" | &"from"))
             && words.iter().any(|w| salient(w) && evidence.contains(w)))
     {
@@ -1422,7 +1447,23 @@ pub(super) fn observed_detail(
             return None;
         }
     }
+    // A placed piece and the raw material it came from are distinct.
+    // For "I ... X from Y and ... them under Z", resolve the pronoun
+    // against X. The answer may still include the source material.
+    let prepared = placement.then(|| {
+        let put = evidence.windows(3).position(|s| {
+            s[0] == "and" && s[1] == words[3] && matches!(s[2], "it" | "them")
+        })?;
+        let from = evidence[..put].iter().position(|w| *w == "from")?;
+        (from > 2).then(|| &evidence[2..from])
+    }).flatten();
+    let question = if let Some(piece) = prepared {
+        format!("Action: {}. Question: {}. The item placed was {}. Name that item first, then what it was made from. Use the original words in order. One brief sentence addressed to the visitor.", json!(action), json!(draft), json!(piece.join(" ")))
+    } else {
+        format!("Someone asks {}. Here is their action: {}. Your reaction: {}. Identify the object they used, including what it was made from if relevant. Answer them directly in one brief sentence beginning You used. Do not name the destination as the object.",json!(draft),json!(action),json!(observation))
+    };
     let line = [
+        question,
         format!("A visitor asks {}. They did this: {}. Start with You used. Identify just the item from their action. One short sentence.",json!(draft),json!(action)),
         format!("The visitor did this: {}. You reacted: {}. They ask {}. Address them in second person. Name the actual material or object they used. Short answer, no advice or invented result.",json!(action),json!(observation),json!(draft)),
         format!("Question: {}. Evidence: {}. What object answers this question? Reply with just a noun phrase copied from the evidence or unknown if unsupported.",json!(draft),json!(action)),
@@ -1431,13 +1472,15 @@ pub(super) fn observed_detail(
         let reply = line.to_lowercase();
         let terms = tokens(&reply).collect::<Vec<_>>();
         if terms.is_empty() || line.contains(['?', '!', ';', ':'])
-            || !terms.iter().any(|w| salient(w) && tokens(&witnessed).any(|t| t == *w) && evidence.contains(w))
+            || !terms.iter().any(|w| salient(w) && evidence.contains(w)
+                && prepared.map_or_else(|| tokens(&witnessed).any(|t| t == *w), |p| p.contains(w)))
         {
             return None;
         }
         // Keep an answer in the second person only if the words after
         // "you used" or "you" are consecutive words from the action.
         let item = terms.strip_prefix(&["you", "used"])
+            .or_else(|| if placement { terms.strip_prefix(&["you", words[3]]) } else { None })
             .or_else(|| terms.strip_prefix(&["you"]))
             .unwrap_or(&terms);
         let detail = item.strip_prefix(&["your"])

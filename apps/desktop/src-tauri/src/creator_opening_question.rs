@@ -1369,7 +1369,8 @@ pub(super) fn interval_question(
                 [event @ .., "in",amount,scale] if unit(scale) => (*amount,*scale,event),
                 _=>return None,
             };
-            let anchor = event.iter().copied().filter(|s|s.len()>2 && !connective(&s.to_lowercase()))
+            if event.is_empty() || event.iter().any(|w|matches!(*w,"not"|"if"|"might"|"ago")) {return None;}
+            let anchor = event.iter().copied().filter(|s|s.len()>2 && *s!="will" && !connective(&s.to_lowercase()))
                 .max_by_key(|s| (words.contains(&s.to_lowercase().as_str()),s.len()))?;
             let event = event.iter().copied().filter(|w| *w!="will").collect::<Vec<_>>().join(" ");
             Some((event, amount, scale, anchor))
@@ -1384,7 +1385,7 @@ pub(super) fn interval_question(
             .position(|w| matches!(*w, "before" | "until" | "till"))
             .map(|index| words[index + 1..].join(" "))
             .unwrap_or_else(|| "the next event".to_owned());
-        format!("Speak as {}. You are waiting for {}. Say when you expect it in a few words. You do not know when. Name what you are waiting for.",scene.speaker,json!(target))
+        format!("Speak as {}. The visitor wants to know the time left before {}. Say that you are unsure when it will happen. One short sentence about the timing only.",scene.speaker,json!(target))
     };
     let raw = generate(Generation {
         role: Role::Narrator,

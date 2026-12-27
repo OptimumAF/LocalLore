@@ -1338,32 +1338,33 @@ pub(super) fn nearby_actor(
         return None;
     }
     let opening = scene.opening_evidence.as_deref()?;
+    let anchor = *place.last()?;
+    // A new account of this spot takes priority over the opening. An
+    // unrelated conversation should not displace the shared evidence.
+    if scene.recent.iter().any(|s| tokens(&s.to_lowercase()).any(|w| w == anchor)) {
+        return None;
+    }
     let mut matches = opening_sentences(opening).filter(|fact| {
         let fact = fact.to_lowercase();
         let terms: Vec<_> = tokens(&fact).collect();
         terms.ends_with(place)
     });
-    let fact = matches.next();
-    if matches.next().is_some() { return None; }
-    let name = if let Some(sentence) = fact {
-        let first = tokens(sentence).next()?;
-        let mut cast = scene.present_helpers.iter().filter(|name|
-            name.split_whitespace().next() == Some(first));
-        cast.next()?;
-        if cast.next().is_some() || tokens(sentence).any(|word|
-            matches!(word, "not" | "never" | "away" | "from" | "left" | "if" | "might" | "or"))
-        {
-            return None;
-        }
-        Some(first)
-    } else {
-        // Do not displace a later witness report or a different description.
-        if !scene.recent.is_empty() || opening.to_lowercase().contains(*place.last()?) {
-            return None;
-        }
-        None
-    };
-    let prompt = if let Some(fact) = fact {
+    let fact = matches.next()?;
+    if matches.next().is_some() || tokens(fact).any(|word|
+        matches!(word, "not" | "never" | "away" | "from" | "left" | "if" | "might" | "or"))
+    {
+        return None;
+    }
+    let mut cast = scene.present_helpers.iter().chain(std::iter::once(&scene.speaker))
+        .filter_map(|name| name.split_whitespace().next())
+        .filter(|name| tokens(fact).any(|word| word == *name));
+    let name = cast.next();
+    if cast.next().is_some() || name.is_some_and(|n| Some(n) != tokens(fact).next()
+        || scene.speaker.split_whitespace().next() == Some(n))
+    {
+        return None;
+    }
+    let prompt = if name.is_some() {
         format!("You are {}. Asked {}. Your sole evidence at the start: {}. Answer with the person's name and their action at that spot in past tense. One short sentence. No current whereabouts.", scene.speaker, json!(draft), json!(fact))
     } else {
         format!("As {}, answer {}. You cannot identify that person. Speak in first person and mention the place. One short sentence without names.", scene.speaker, json!(draft))
@@ -1371,7 +1372,7 @@ pub(super) fn nearby_actor(
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     let lower = line.to_lowercase();
     let reply: Vec<_> = tokens(&lower).collect();
-    if !reply.contains(place.last()?) || scene.assigns_self_as_other(&line)
+    if !reply.contains(&anchor) || scene.assigns_self_as_other(&line)
         || super::spoken_question::names_another_place(scene, draft, &line) {
         return None;
     }
@@ -1381,7 +1382,9 @@ pub(super) fn nearby_actor(
         {
             return None;
         }
-    } else if !reply.iter().any(|w| matches!(*w, "not" | "no" | "unsure" | "uncertain"))
+    } else if scene.present_helpers.iter().any(|n| n.split_whitespace().next()
+        .is_some_and(|name| tokens(&line).any(|word| word == name)))
+        || !reply.iter().any(|w| matches!(*w, "not" | "no" | "unsure" | "uncertain"))
         && !reply.windows(2).any(|p| matches!(p, ["don" | "can", "t"]))
     {
         return None;

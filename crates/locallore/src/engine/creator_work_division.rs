@@ -1937,6 +1937,34 @@ impl Engine {
                 || matches!(core, ["look" | "check" | "watch" | "observe" | "inspect"] | ["check" | "watch" | "inspect", "it"]))
     }
 
+    /// A short reference to an orientation can identify agreed work. For
+    /// execution the destination must still match, and matches_work_cue
+    /// checks the audience and competing agreements. Direction questions
+    /// ask about the current duty only and can never trigger it.
+    pub fn directed_orientation(draft: &str, task: &str, question: bool) -> bool {
+        let task = work_terms(Self::agreed_work_action(task));
+        let target = task.iter().map(String::as_str).collect::<Vec<_>>();
+        let [verb, object @ .., prep, side] = target.as_slice() else { return false; };
+        let orientation = |v: &str| matches!(v, "turn" | "rotate" | "face" | "orient" | "point");
+        let toward = |terms: &[&str]| matches!(terms, ["toward" | "towards", "me"] | ["my", "way"]);
+        if !orientation(verb) || !toward(&[prep, side]) || object.is_empty()
+            || object.iter().any(|w| matches!(*w, "or" | "and" | "if" | "after" | "before" | "when"))
+        {
+            return false;
+        }
+        let terms = words(draft).collect::<Vec<_>>();
+        let parts = terms.iter().map(String::as_str).collect::<Vec<_>>();
+        if question {
+            return matches!(parts.as_slice(),
+                ["which" | "what", "way" | "direction", "did", "you", action, "it"]
+                | ["where", "did", "you", action, "it"] if orientation(action));
+        }
+        let cue = parts.strip_prefix(&["yes"]).unwrap_or(&parts);
+        let cue = cue.strip_prefix(&["please"]).unwrap_or(cue);
+        let cue = cue.strip_suffix(&["now"]).unwrap_or(cue);
+        matches!(cue, [requested, "it", direction @ ..] if orientation(requested) && toward(direction))
+    }
+
     // A short object reference may identify an existing duty. The caller
     // still checks that no other pending witnessed duty matches the same cue.
     pub fn explicit_referenced_work_cue(draft: &str, task: &str) -> bool {
@@ -1957,6 +1985,9 @@ impl Engine {
             })
         {
             return false;
+        }
+        if Self::directed_orientation(draft, task, false) {
+            return true;
         }
         let task = work_terms(Self::agreed_work_action(task));
         let Some((_, subject)) = task.split_first() else {

@@ -2667,6 +2667,10 @@ fn blocked_terms(
     agreement_reply(draft, profile, &line, preview)
 }
 
+fn pending_task_prompt(task: &str) -> String {
+    format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence.")
+}
+
 /// Resolve a request for the helper's pending role against the shared
 /// agreement itself. Asking who is doing what neither cues the work nor
 /// changes the terms. A new proposal still belongs to the director.
@@ -2706,7 +2710,27 @@ pub(super) fn agreed_part(
         ["what", "did", "you", modifiers @ .., "do"]
         | ["what", "have", "you", modifiers @ .., "done"]
         if modifiers.iter().all(|w| matches!(*w, "just" | "actually" | "really")));
-    if progress_question(&words) || own_action {
+    let direction = Engine::directed_orientation(question, &role.helper_task, true);
+    if direction && role.step == "accept" {
+        // A direction question can presuppose completion. Answer from
+        // the pending agreement before an unrelated route is suggested.
+        let task = Engine::reciprocal_task(&role.helper_task)?;
+        let line = utter_with_minimum(pending_task_prompt(&task), 3, generate)?;
+        let lower = line.to_lowercase().replace('’', "'");
+        let action = lower.trim_end_matches(['.', '!']);
+        let action = action.strip_suffix(" yet").unwrap_or(action);
+        let past = action.strip_prefix("i haven't ").or_else(|| action.strip_prefix("i have not "))?;
+        // Validate the whole object and receiver, including the swapped
+        // pronoun. The negation stays in the spoken line, never in a receipt.
+        if Engine::reciprocal_report(&format!("I {past}"), &role.helper_task) == Some(true)
+            && !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(&task, &line).is_none()
+        {
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some((format!("Open scene: {wire}"), None));
+        }
+    }
+    if progress_question(&words) || own_action || direction {
         if role.step != "perform" { return None; }
     } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;
@@ -2776,7 +2800,9 @@ pub(super) fn job_status(
             }
         }
     }
-    let implicit = progress_question(&words) || matches!(past_predicate(&words), Some("do" | "done"))
+    let implicit = progress_question(&words)
+        || Engine::directed_orientation(question, &role.helper_task, true)
+        || matches!(past_predicate(&words), Some("do" | "done"))
         && words.first().is_some_and(|w| w == "what")
         && !words.iter().any(|w| matches!(w.as_str(), "if" | "or" | "and" | "before" | "after"));
     let [aux, person, verb, rest @ ..] = words.as_slice() else { return None };
@@ -2811,9 +2837,13 @@ pub(super) fn job_status(
         first.make_ascii_lowercase();
     }
     let indirect = json!(indirect);
+    // Compare against the original assignment above. When voicing
+    // the answer, use the helper's perspective, just as on completion.
+    let shifted = Engine::reciprocal_task(task);
+    let task = shifted.as_deref().unwrap_or(task);
     let prompts = if same {
         [
-            format!("Your task: {task}. You agreed but you haven't started yet. I ask whether you did it. Tell me what you haven't done yet, in first person. One short sentence."),
+            pending_task_prompt(task),
             format!("Question: {quoted} You are waiting to {task}. Tell me the task isn't done yet. Use that verb in one short negative sentence. Answer me directly as yourself."),
         ]
     } else {

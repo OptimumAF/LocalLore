@@ -1924,41 +1924,52 @@ pub(super) fn audience_account(
         let people = scene.last_heard_with.as_ref()?;
         let object = terms.split(|w| w == "hear" || w == "heard").nth(1)?;
         let shared = named_parties::tokens(subject);
-        // Naming a sound is not evidence that it occurred. If it has
-        // no shared source, ask for a way to identify it. Existing
-        // observation and duty records retain their ordinary lookup.
-        if has("who") && scene.listening_attempt.is_none() && scene.inquiry.is_none()
-            && !scene.private_work_reply && matches!(object.first().map(String::as_str),
-                Some("the" | "a" | "an" | "that"))
+        let mut points_back = object.first().is_some_and(|w| {
+            matches!(w.as_str(), "us" | "our" | "that" | "this" | "it")
+        });
+        // Being within earshot of a conversation doesn't prove anyone
+        // heard a separate sound. Resolve unfamiliar noun phrases before
+        // asking the director to identify the audience of the exchange.
+        if has("who")
+            && scene.listening_attempt.is_none()
+            && scene.inquiry.is_none()
+            && !scene.private_work_reply
+            && matches!(object.first().map(String::as_str), Some("the" | "a" | "an" | "that" | "this"))
             && (2..=5).contains(&object.len())
         {
             let topic = object.last()?;
-            let known = scene.evidence.iter().chain(&scene.recent)
-                .chain(&scene.shared_cue_context).chain(scene.opening_evidence.iter())
-                .chain(scene.current_place.iter()).chain(scene.shared_previous_reply.iter())
+            let known = scene.evidence.iter()
+                .chain(&scene.recent)
+                .chain(&scene.shared_cue_context)
+                .chain(scene.opening_evidence.iter())
+                .chain(scene.current_place.iter())
+                .chain(scene.shared_previous_reply.iter())
                 .any(|s| named_parties::tokens(s).contains(topic));
             if topic.len() >= 3 && !known {
                 let source = object.join(" ");
-                for detail in ["where it came from", "when it happened"] {
-                    let direction = format!(
-                        "No one has confirmed hearing {source}. Ask {detail} in a short question including the word {topic}. Do not name a witness."
-                    );
-                    let Some(line) = super::free_voice::follow(
-                        &scene.speaker, "", &source, &direction, generate,
-                    ) else { continue };
-                    if named_parties::tokens(&line).contains(topic)
-                        && !spoken_question::echoes_player(draft, &line)
-                    {
-                        return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
+                let kind = ask_model(
+                    format!("Classify the noun phrase.\nthat rumble -> noise\nthe suggestion -> words\nthe chime -> noise\nthat exchange -> words\nthat crash -> noise\n{source} ->"),
+                    "decision", &["noise", "words"], 16, generate,
+                )?;
+                if kind == "noise" {
+                    for detail in ["where it came from", "when it happened"] {
+                        let direction = format!(
+                            "No one has confirmed hearing {source}. Ask {detail} in a short question including the word {topic}. Do not name a witness."
+                        );
+                        let Some(line) = super::free_voice::follow(
+                            &scene.speaker, "", &source, &direction, generate,
+                        ) else { continue };
+                        if named_parties::tokens(&line).contains(topic)
+                            && !spoken_question::echoes_player(draft, &line)
+                        {
+                            return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
+                        }
                     }
+                    return None;
                 }
-                return None;
+                points_back = true;
             }
         }
-        let points_back = object.first().is_some_and(|w|
-            matches!(w.as_str(), "us" | "our" | "that" | "this" | "it"));
-        // Being in earshot of a conversation proves nothing about a
-        // different sound. Require an actual link before classification.
         if !points_back && !object.iter().any(|w| w.len() >= 4 && shared.contains(w)) {
             return None;
         }

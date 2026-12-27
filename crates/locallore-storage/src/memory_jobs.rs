@@ -274,6 +274,30 @@ fn basis(connection: &Connection, engine: &Engine, cancel: &dyn Fn() -> bool) ->
     check(cancel)?;
     Ok(result)
 }
+// Completion is relative to an accepted source, even when a late Cancel is a no-op.
+// Staleness is a read-time projection. Preserve the job row for explicit retargeting.
+fn status_at_source(
+    tx: &Connection,
+    engine: &Engine,
+    job: Job,
+    cancel: &dyn Fn() -> bool,
+) -> Result<MemoryJobInfo> {
+    if !engine
+        .state()
+        .actors
+        .contains_key(&job.info.handle.observer)
+    {
+        return Err(MemoryError::NotFound);
+    }
+    let mut info = job.info;
+    if info.status != MemoryJobStatus::Cancelled
+        && (engine.revision() != info.basis_revision || basis(tx, engine, cancel)? != job.basis)
+    {
+        info.status = MemoryJobStatus::Stale;
+    }
+    Ok(info)
+}
+
 fn validate_selection(
     engine: &Engine,
     request: &MemoryJobRequest,
@@ -654,19 +678,9 @@ impl Store {
         let tx = self.connection.transaction()?;
         let engine = Self::memory_engine(&tx, &request.scope, cancel)?;
         validate_job(&engine, request, method, Some(selected), cancel)?;
-        let info = match find_job(&tx, request, &self.memory_job_owner, method)? {
-            None => None,
-            Some(job) => {
-                let mut info = job.info;
-                if info.status != MemoryJobStatus::Cancelled
-                    && (engine.revision() != info.basis_revision
-                        || basis(&tx, &engine, cancel)? != job.basis)
-                {
-                    info.status = MemoryJobStatus::Stale;
-                }
-                Some(info)
-            }
-        };
+        let info = find_job(&tx, request, &self.memory_job_owner, method)?
+            .map(|job| status_at_source(&tx, &engine, job, cancel))
+            .transpose()?;
         check(cancel)?;
         tx.commit()?;
         Ok(info)
@@ -681,16 +695,7 @@ impl Store {
         let tx = self.connection.transaction()?;
         let job = read_job(&tx, handle)?;
         let engine = Self::memory_engine(&tx, &handle.scope, cancel)?;
-        if !engine.state().actors.contains_key(&handle.observer) {
-            return Err(MemoryError::NotFound);
-        }
-        let mut info = job.info;
-        if info.status != MemoryJobStatus::Cancelled
-            && (engine.revision() != info.basis_revision
-                || basis(&tx, &engine, cancel)? != job.basis)
-        {
-            info.status = MemoryJobStatus::Stale;
-        }
+        let info = status_at_source(&tx, &engine, job, cancel)?;
         check(cancel)?;
         tx.commit()?;
         Ok(info)
@@ -797,14 +802,22 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let job = read_job(&tx, handle)?;
-        // A completed publication is not rolled back by a late cancellation.
-        if !matches!(
-            job.info.status,
-            MemoryJobStatus::Complete | MemoryJobStatus::Cancelled
-        ) {
-            tx.execute("UPDATE memory_jobs SET status='cancelled',generation=?2,last_error=NULL WHERE job_id=?1",params![integer(handle.id)?,integer(next_generation(job.info.generation)?)?])?;
-        }
-        let info = read_job(&tx, handle)?.info;
+        let info = match job.info.status {
+            MemoryJobStatus::Complete => {
+                // Report the same current-source view as Status, without reopening
+                // the transaction or changing the completed publication.
+                let engine = Self::memory_engine(&tx, &handle.scope, cancel)?;
+                status_at_source(&tx, &engine, job, cancel)?
+            }
+            MemoryJobStatus::Cancelled => job.info,
+            _ => {
+                tx.execute(
+                    "UPDATE memory_jobs SET status='cancelled',generation=?2,last_error=NULL WHERE job_id=?1",
+                    params![integer(handle.id)?, integer(next_generation(job.info.generation)?)?],
+                )?;
+                read_job(&tx, handle)?.info
+            }
+        };
         check(cancel)?;
         tx.commit()?;
         Ok(info)

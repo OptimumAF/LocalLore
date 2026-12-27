@@ -721,8 +721,10 @@ export function TurnDebugger({
                 </p>
                 <p>
                     Private capture and exact export require separate consent.
-                    Pause/step and generation rerun are unavailable. Accepted
-                    history{" "}
+                    This debugger cannot pause/step through a turn or rerun
+                    generation. A turn trace does not show whether summary
+                    maintenance finished. A memory job status, when available,
+                    describes the current revision. Accepted history{" "}
                     {s.playV2
                         ? "is not reconstructed by this metadata debugger."
                         : "can be inspected through Memory & evidence without an LLM."}

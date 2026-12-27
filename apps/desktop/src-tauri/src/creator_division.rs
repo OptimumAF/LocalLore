@@ -1892,6 +1892,82 @@ pub(super) fn answer_record(
     Some((format!("Open scene: {wire}"), role.source))
 }
 
+/// Distinguish the audience of the previous exchange from the cast that
+/// happens to be here now. Questions about a different event stay with the
+/// ordinary history reader. Only the witness names enter the voice request.
+pub(super) fn audience_account(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?;
+    let terms = named_parties::tokens(question);
+    let has = |s: &str| terms.iter().any(|w| w == s);
+    if terms.len() > 20 || !(has("who") || has("did") || has("was")) {
+        return None;
+    }
+    let visual = has("saw") || has("see");
+    let witnesses = if visual {
+        let (action, people) = scene.last_saw_with.as_ref()?;
+        let details = named_parties::tokens(action);
+        if !terms.iter().any(|t| t.len() > 3 && details.contains(t))
+            && !has("that") && !has("it")
+        {
+            return None;
+        }
+        people
+    } else if (has("hear") || has("heard")) && (has("us") || has("that") || has("this")) {
+        scene.last_heard_with.as_ref()?
+    } else {
+        return None;
+    };
+    let subject = scene.shared_cue_context.first()?;
+    let intent = ask_model(
+        format!("Last turn: {}. Follow-up: {}. Is this asking WHO witnessed that last action or conversation (audience), WHAT was said or done (content), or another subject (other)?", json!(subject), json!(question)),
+        "intent", &["audience", "content", "other"], 16, generate,
+    )?;
+    if intent != "audience" {
+        return None;
+    }
+    let names = witnesses.join(", ");
+    let prompts = match (visual, witnesses.is_empty()) {
+        (true, true) => [
+            "My friend showed me something in private. Tell my friend that I alone saw it. Write one direct sentence addressed to you, using I, only, you.".into(),
+            "I was the only witness. Say this to my friend in one sentence about seeing their gesture, using I and only.".into(),
+        ],
+        (false, true) => [
+            format!("You are {}. Someone assumes a third party heard your reply. Correct that impression. Tell the visitor that you spoke only to them, in a short sentence with I and you. No names or other details.", scene.speaker),
+            "Describe a private conversation in first person. Who heard you? Only the person you are addressing. Write one short line with I, only and you.".into(),
+        ],
+        (_, false) => {
+            let act = if visual { "saw the gesture" } else { "heard the idea" };
+            [
+                format!("I {act}. So did {names}. Tell the person who asked who {act}. Use both I and the names, one sentence."),
+                format!("We {act} together. Tell a friend who we are. Include {names} and yourself. Just one sentence."),
+            ]
+        }
+    };
+    for prompt in prompts {
+        let Some(line) = utter(prompt, generate) else { continue };
+        let words = named_parties::tokens(&line);
+        let contains = |word: &str| words.iter().any(|w| w.eq_ignore_ascii_case(word));
+        let named = |p: &String| p.split_whitespace().next().is_some_and(contains);
+        if !contains("I") || !spoken_question::displayable_speech(&line, &scene.own_persona)
+            || !witnesses.iter().all(named)
+            || scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+                .any(|p| named(p) && !witnesses.contains(p))
+            || (witnesses.is_empty() && !contains("only") && !contains("alone"))
+            || (visual && !(contains("saw") || contains("witness")))
+            || (!visual && !contains("heard") && !contains("spoke"))
+            || words.iter().any(|w| matches!(w.as_str(), "not" | "never" | "will" | "agreed"))
+        {
+            continue;
+        }
+        return Some(format!("Open scene: {}", json!({"act":"respond","line":line,"original":draft})));
+    }
+    None
+}
+
 pub(super) fn private_work_account(
     scene: &WayfindingScene,
     draft: &str,

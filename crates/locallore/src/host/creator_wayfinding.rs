@@ -246,6 +246,13 @@ pub struct WayfindingScene {
     pub division: Option<crate::engine::WorkDivisionView>,
     #[serde(skip)]
     pub private_work_reply: bool,
+    /// Other witnesses to the last exchange with this speaker. A visible
+    /// act has its own witness set, independent of the spoken audience.
+    /// Never serialize these names into unrelated generation prompts.
+    #[serde(skip)]
+    pub last_heard_with: Option<Vec<String>>,
+    #[serde(skip)]
+    pub last_saw_with: Option<(String, Vec<String>)>,
     #[serde(skip)]
     pub needs_recipient_in_audience: bool,
     #[serde(skip)]
@@ -705,6 +712,12 @@ impl Host {
             .collect();
         let shared = |e: &crate::contracts::AcceptedEvent| {
             e.witnesses().contains(&seed.player) && audience.is_subset(e.witnesses())
+        };
+        let others = |event: &crate::contracts::AcceptedEvent| {
+            event.witnesses().iter()
+                .filter(|id| **id != seed.player && id.as_str() != speaker)
+                .map(|id| engine.state().actors.get(id).map(|a| a.name.clone()))
+                .collect::<Option<Vec<_>>>()
         };
         // Inspect the last arrival, never an older journey that happened
         // to have a more convenient audience. Co-location is not travel.
@@ -1210,6 +1223,24 @@ impl Host {
                     Intent::Dialogue { interpretation: Some(i), .. }
                     | Intent::GroupDialogue { interpretation: Some(i), .. }
                         if i.label == "Discuss possible terms")
+            }),
+            last_heard_with: engine.receipts().last().and_then(|r| {
+                let first = r.events().iter().find(|e| matches!(e.outcome(),
+                    Effect::Said(line) if line.speaker == seed.player))?;
+                let last = r.events().last()?;
+                if !shared(first) || !shared(last) || first.witnesses() != last.witnesses()
+                    || !matches!(last.outcome(), Effect::Said(line) if line.speaker == speaker)
+                {
+                    return None;
+                }
+                others(last)
+            }),
+            last_saw_with: engine.receipts().last().and_then(|r| {
+                r.events().iter().rev().filter(|e| shared(e)).find_map(|e| {
+                    let Effect::CreatorDialogue(fx) = e.outcome() else { return None };
+                    let action = fx.gameplay.iter().find_map(|g| g.demonstration.as_ref())?;
+                    Some((bounded(action, 180), others(e)?))
+                })
             }),
             shared_previous_reply: engine.receipts().last().and_then(|r| {
                 r.events().iter().rev().find_map(|event| {

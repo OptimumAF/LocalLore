@@ -2631,8 +2631,14 @@ pub(super) fn check_perception(
         if terms.windows(2).any(|w| w[0] == "to"
             && matches!(w[1].as_str(), "see" | "hear" | "feel" | "notice" | "sense"))
         {
+            let context = scene.opening_evidence.as_deref()
+                .filter(|_| scene.opening_belongs_to_speaker)
+                .and_then(|text| text.split_inclusive(['.', '!', '?']).find(|sentence|
+                    super::named_parties::tokens(sentence).iter().any(|word|
+                        word.len() > 3 && terms.contains(word))))
+                .unwrap_or("");
             let prompts = [
-                format!("A friend makes a gesture: {motion}. The question is {query} Give an instruction to check that exact detail with and without the gesture. Use the name of the detail from the question and the object from the gesture. One sentence."),
+                format!("Scene: {context} A friend demonstrates: {motion}. They ask: {query} Suggest a comparison to see whether that exact feature is easier to detect. Mention the feature. One short instruction."),
                 format!("They ask: {} What can they compare? Ask them to compare the view or sensation before and after removing the effect of their movement. Mention a detail from the question. One instruction of 15 words.", json!(draft)),
             ];
             for prompt in prompts {

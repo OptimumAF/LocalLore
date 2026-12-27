@@ -1286,6 +1286,28 @@ pub(super) fn pointed_possession(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let lower = draft.trim().to_lowercase();
+    // A short answer can finish a question without restating the verb
+    // and location. Only public opening evidence supplies the actor.
+    if let Some(question) = &scene.object_question {
+        let original = question.trim().to_lowercase();
+        let (target, repeated) = lower.split_once('.').unwrap_or((&lower, ""));
+        let target = target.trim();
+        if bounded_location_target(target) && (repeated.trim().is_empty() || repeated.trim() == original) {
+            let (verb, place) = original.strip_prefix("who ")?.strip_suffix('?')?.split_once(" it ")?;
+            let mut sources = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|s| {
+                let (actor, past, _) = named_opening_placement(s.strip_suffix('.')?, target, Some(place))?;
+                (verb == past).then_some((actor, s))
+            });
+            let (actor, source) = sources.next()?;
+            if sources.next().is_some() || placement_actor_matches(&scene.speaker, actor) { return None; }
+            let prompt = format!("Source: {}. Who {} {} {}? Reply with the name alone.",json!(source),verb,target,place);
+            let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
+            if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
+                return Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})));
+            }
+            return None;
+        }
+    }
     // The last shared pointing action can also bind a subsequent "it".
     // Require its matching reply and a single matching opening placement.
     if let Some((verb, location)) = lower.strip_prefix("who ")
@@ -1314,7 +1336,7 @@ pub(super) fn pointed_possession(
         // just because a later one was private, or after changing rooms.
         if scene.observed_action != scene.shared_observation {
             // Never put the hidden item, speaker or action in this prompt.
-            let prompt = "A visitor asks about an unclear pronoun. Ask which object they mean in a short question. No examples or names.".to_string();
+            let prompt = "You see several objects. Your friend says it. Ask your friend which one they mean. Use the word object. One short question.".to_string();
             let schema = json!({"type":"object","properties":{"reply":{
                 "type":"string","pattern":r"^(Which|What|Could|Can) [a-z ,']{6,73}[?]$"
             }},"required":["reply"],"additionalProperties":false});
@@ -1325,7 +1347,7 @@ pub(super) fn pointed_possession(
             let line = result["reply"].as_str()?.trim();
             let plain = line.to_lowercase();
             if line.ends_with('?') && line.len() <= 100 && !line.contains(['.', '!', ':', ';'])
-                && tokens(&plain).any(|w| matches!(w, "mean" | "object" | "item" | "referring"))
+                && tokens(&plain).any(|w| matches!(w, "mean" | "object" | "item" | "referring" | "one"))
             {
                 return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
             }

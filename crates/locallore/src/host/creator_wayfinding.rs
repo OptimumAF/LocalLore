@@ -151,6 +151,9 @@ pub struct WayfindingScene {
     /// Only this speaker's last question, heard by the entire current audience.
     #[serde(skip)]
     pub last_question: Option<String>,
+    /// The player question behind a request to identify an object. Use only
+    /// the immediately preceding receipt, with all current listeners present.
+    pub object_question: Option<String>,
     pub props: Vec<(String, Vec<String>)>,
     pub evidence: Vec<String>,
     #[serde(skip)]
@@ -1407,6 +1410,19 @@ impl Host {
             },
             present_helpers,
             question_for_me,
+            object_question: engine.receipts().last().and_then(|receipt| {
+                let (Intent::Dialogue { interpretation: Some(i), .. }
+                    | Intent::GroupDialogue { interpretation: Some(i), .. }) = &receipt.request().intent
+                    else { return None };
+                let [ask, _, answer] = receipt.events() else { return None };
+                let (Effect::Said(input), Effect::Said(line)) = (ask.outcome(), answer.outcome())
+                    else { return None };
+                (i.label == "Identify the indicated item" && i.model_profile.is_some()
+                    && receipt.events().iter().all(shared) && line.speaker == speaker
+                    && input.speaker == seed.player && input.text == i.original
+                    && line.text.trim_end().ends_with('?') && i.original.len() <= 240)
+                    .then(|| i.original.clone())
+            }),
             last_question: engine.receipts().last().and_then(|receipt| {
                 let event = receipt.events().last()?;
                 let Effect::Said(line) = event.outcome() else { return None; };

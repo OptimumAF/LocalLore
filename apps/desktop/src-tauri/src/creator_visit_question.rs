@@ -231,7 +231,7 @@ fn offered_idea<'a>(
     if address.is_empty() || topic.len() < 3 || draft.contains(['“', '"', ';'])
         || !address.iter().any(|s| matches!(s.as_str(), "tell" | "explain" | "share" | "pitch"))
         || named_parties::tokens(draft).iter().any(|s| matches!(s.as_str(),
-            "not" | "don" | "never" | "wait" | "later" | "before" | "after" | "unless" |
+            "not" | "don" | "never" | "wait" | "later" | "before" | "after" | "unless" | "if" | "when" |
             "saw" | "heard" | "agreed" | "promised" | "decided" | "private" | "secret"))
     {
         return None;
@@ -326,7 +326,7 @@ pub(super) fn speak(
         // into a question about one witness's sightline. Keep that
         // instruction for collective decisions only.
         let prompt = if pitch && attempt == 0 {
-            format!("Ask {first} for their opinion about {topic}. One direct question, addressing {first} by name and including the specific idea.")
+            format!("Proposed method: {topic}. Ask the person next to you whether that method might work. Use the key words of the method. One short direct question in the present tense.")
         } else if pitch {
             format!("Your friend's suggestion: {topic}. Ask them if the idea would work. Mention the actual method. Just the question, no names.")
         } else if solo && attempt == 0 {
@@ -457,6 +457,14 @@ pub(super) fn respond(
         .filter(|(_, name)| scene.speaker.eq_ignore_ascii_case(name.trim())
             || scene.speaker.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
         .map_or(body, |(question, _)| question));
+    // Tokenization splits an interrogative contraction at the apostrophe.
+    // Keep the rest of the question, including any new subject.
+    let terms = match terms.as_slice() {
+        [wh, s, rest @ ..] if s == "s" && matches!(wh.as_str(), "what" | "how" | "which")
+            && body.contains(['\'', '’']) => std::iter::once(wh.clone())
+                .chain(rest.iter().cloned()).collect(),
+        _ => terms,
+    };
     let subject = named_parties::tokens(question);
     // This is the first turn since the visitor's question. The listener
     // can say what they need now, but has not yet answered the visitor.

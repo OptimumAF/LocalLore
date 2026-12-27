@@ -340,7 +340,10 @@ pub(super) fn inspect_alone(
 ) -> Option<(String, &'static str)> {
     // An imperative with no new target cannot settle the speaker's
     // question. Only continue an exchange that this audience heard.
-    let direct = Engine::individual_inspection(draft);
+    let clarified = scene.shared_cue_context.first().and_then(|previous| {
+        Engine::clarified_inspection(previous, scene.shared_previous_reply.as_deref()?, draft)
+    });
+    let direct = Engine::individual_inspection(draft).or(clarified.as_deref());
     let task = direct.or_else(|| {
         let previous = scene.shared_cue_context.first()?;
         let task = Engine::individual_inspection(previous)?;
@@ -354,10 +357,7 @@ pub(super) fn inspect_alone(
     }
     // Don't change the historical parser. An accepted job must still
     // replay, even if the new director would ask for its target.
-    let missing = !words.iter().skip(1).any(|w| !matches!(w.as_str(),
-        "at" | "for" | "it" | "that" | "this" | "them" | "these" | "those"
-        | "there" | "again" | "now" | "please" | "more" | "once"));
-    if missing {
+    if Engine::missing_inspection_target(task) {
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!(
@@ -380,15 +380,21 @@ pub(super) fn inspect_alone(
         return Some((format!("Open scene: {wire}"), "Scene conversation"));
     }
     direct?;
+    let request = if clarified.is_some() {
+        format!("My request: {}. Your question: {}. My answer: {}.",
+            scene.shared_cue_context.first()?, scene.shared_previous_reply.as_deref()?, draft)
+    } else {
+        draft.to_owned()
+    };
     let intent = ask_model(format!(
-        "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(draft)),
+        "Read the whole message {}. Choose inspection for a request for you to examine an object, other for a hypothetical, a question about your knowledge, a transfer or changing the world.", json!(request)),
         "intent", &["inspection", "other"], 18, &mut generate)?;
     if intent != "inspection" { return None; }
     // Decide first. Retrying a narrator must never turn a refusal into
     // acceptance, or authorize more than the requested inspection.
     let decision = ask_model(format!(
         "As {}, {} Your friend asks {}. Do you agree to {}? Accept or decline based on your own priorities. No result yet.",
-        scene.speaker, scene.own_persona, json!(draft), task),
+        scene.speaker, scene.own_persona, json!(request), task),
         "decision", &["accept", "decline"], 14, &mut generate)?;
     let (step, title, tense) = match decision.as_str() {
         "accept" => ("accept", "Roles agreed", "I will"),

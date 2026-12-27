@@ -595,19 +595,28 @@ impl ConversationMove<'_> {
     // about testing it without having to turn a different fact from the
     // opening into a joint undertaking.
     pub fn proposed_method(&self) -> Option<&str> {
-        if self.requires_lead() || !self.addressed_request || self.accepted.is_some()
-            || !self.player.trim_end().ends_with('?')
+        if self.requires_lead() || !self.addressed_request || self.accepted.is_some() {
+            return None;
+        }
+        // Purpose can follow a question. The method still belongs to
+        // the visitor, including when they ask someone to supervise.
+        let (request, purpose) = self.player.split_once('?')?;
+        if request.contains(['.', '!']) || purpose.contains('?')
+            || words(self.player).any(|w| matches!(w.as_str(), "borrow" | "lend" | "permission"))
         {
             return None;
         }
-        let terms = words(self.player).collect::<Vec<_>>();
-        if !matches!(terms.get(1)?.as_str(), "i" | "we")
-            || terms.iter().any(|w| matches!(w.as_str(), "borrow" | "lend" | "permission"))
-        {
-            return None;
-        }
-        let method = terms.iter().skip(3).position(|w| matches!(w.as_str(), "with" | "using" | "by"))? + 4;
-        terms[method..].iter().any(|word| voice_keyword(word)).then_some(self.player)
+        let terms = words(request).collect::<Vec<_>>();
+        let visitor = terms.windows(2).position(|pair| {
+            matches!(pair[0].as_str(), "can" | "could" | "would" | "will" | "shall" | "may" | "might")
+                && matches!(pair[1].as_str(), "i" | "we")
+                || pair[0] == "let" && pair[1] == "me"
+        })?;
+        let action = terms.get(visitor + 3..)?;
+        let method = action.iter().position(|w| {
+            matches!(w.as_str(), "with" | "using" | "by" | "without" | "while")
+        })?;
+        action[method + 1..].iter().any(|word| voice_keyword(word)).then_some(self.player)
     }
 
     pub fn asks_about_method(&self, line: &str) -> bool {

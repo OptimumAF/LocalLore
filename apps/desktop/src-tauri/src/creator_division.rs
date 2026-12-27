@@ -689,7 +689,29 @@ fn terms(
         .ok()?;
         serde_json::from_str(&raw).ok()?
     };
-    let roles = sequential.or_else(|| concurrent_roles(draft)).or_else(|| {
+    // Once the model sees a proposal, recover two separately offered
+    // parts from the original. Its helper field can contain just the
+    // person's name. This grants no consent and records no performance.
+    let offered = || {
+        if v["kind"] != "divide" || draft.contains(['?', '"', '“', '”']) {
+            return None;
+        }
+        let mut parts = draft.split(['.', '!', ';', '\n']).map(str::trim).filter(|s| !s.is_empty());
+        let (first, second) = (parts.next()?, parts.next()?);
+        if parts.next().is_some() {
+            return None;
+        }
+        [(first, second), (second, first)].into_iter().find_map(|(mine, theirs)| {
+            let task = offered_part(mine)?;
+            let (actor, rest) = theirs.split_once(char::is_whitespace)?;
+            let (modal, help) = rest.trim_start().split_once(char::is_whitespace)?;
+            if !actor.eq_ignore_ascii_case("you") || !modal.eq_ignore_ascii_case("can") {
+                return None;
+            }
+            Some((exact(draft, help.trim())?, exact(draft, task)?))
+        })
+    };
+    let roles = sequential.or_else(|| concurrent_roles(draft)).or_else(offered).or_else(|| {
         split.and_then(|(i, b)| {
             let left = draft[..i].trim().trim_end_matches([',', '?', '.', ';']);
             let boundary = i;

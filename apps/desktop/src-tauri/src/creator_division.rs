@@ -2690,7 +2690,19 @@ pub(super) fn agreed_part(
         let wire = json!({"act":"respond","original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), None));
     }
-    if progress_question(&words) {
+    // After asking what the helper *saw*, the player may contrast it
+    // with the helper's own action. A discourse connective doesn't change
+    // the subject. Keep any extra object, actor, time or condition for
+    // the ordinary model reading. Recall only their own verified words.
+    let direct = match clause.as_slice() {
+        ["and" | "so" | "then", rest @ ..] => rest,
+        rest => rest,
+    };
+    let own_action = matches!(direct,
+        ["what", "did", "you", modifiers @ .., "do"]
+        | ["what", "have", "you", modifiers @ .., "done"]
+        if modifiers.iter().all(|w| matches!(*w, "just" | "actually" | "really")));
+    if progress_question(&words) || own_action {
         if role.step != "perform" { return None; }
     } else if role.step != "accept" || !role_subject(&clause) || !asks_for_role(&clause, draft, generate) {
         return None;

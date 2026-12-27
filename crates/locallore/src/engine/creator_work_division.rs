@@ -3301,7 +3301,7 @@ impl Engine {
 
     /// Only a first-person commitment can put an agreement on hold.
     /// "Can't wait" can even express eagerness to begin.
-    pub fn affirms_wait(line: &str) -> bool {
+    pub fn affirms_wait(draft: &str, line: &str) -> bool {
         let line = normalized(line);
         let line = line.trim().trim_end_matches(['.', '!']);
         let mut tokens = line.split_whitespace();
@@ -3311,8 +3311,18 @@ impl Engine {
             Some("i") => tokens.next().unwrap_or_default(),
             _ => return false,
         };
-        matches!((head, tokens.next()), ("will", Some("wait")) | ("am", Some("waiting")))
-            && !tokens.any(|t| t.ends_with("n't") || matches!(t, "not" | "never" | "cannot" | "but"))
+        if !matches!((head, tokens.next()), ("will", Some("wait")) | ("am", Some("waiting"))) {
+            return false;
+        }
+        // A new condition would change what releases the helper. Accept
+        // a shorter account, but keep its participants and actions in
+        // source order rather than treating a shared name as sufficient.
+        let mut source = words(draft);
+        tokens.all(|term| {
+            matches!(term, "for" | "to" | "the" | "a" | "an" | "here")
+                || (!term.ends_with("n't") && !matches!(term, "not" | "never" | "cannot" | "but")
+                    && source.any(|word| word == term))
+        })
     }
 
     pub(crate) fn defers_restart(
@@ -7160,7 +7170,7 @@ pub(super) fn accept(
         // legacy receipts and requires affirmative timing.
         if !Engine::pauses_agreed_task(&role, original)
             && !engine.has_timing_question(&role, speaker, audience)
-            && !Engine::affirms_wait(line)
+            && !Engine::affirms_wait(original, line)
         {
             return Err(Error::Rule);
         }

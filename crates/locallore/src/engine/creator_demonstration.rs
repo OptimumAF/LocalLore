@@ -87,6 +87,27 @@ fn action_tokens(sentence: &str) -> Option<Vec<String>> {
     Some(tokens)
 }
 
+// A witness can describe the path of a hand without establishing contact,
+// ownership or a finding about the surface. Keep the landmark bounded to
+// geometry. The director must propose this observation on the wire.
+fn traced_path(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else { return None; };
+    let pivot = rest.iter().position(|word| matches!(
+        word.as_str(), "along" | "across" | "around" | "over" | "between" | "past"
+    ))?;
+    let limb = owned_surface(&rest[..pivot])?;
+    let [_, quantifier, shape] = &rest[pivot..] else { return None; };
+    if excluded_pose_verb(verb)
+        || !verb.chars().all(char::is_alphabetic)
+        || !matches!(quantifier.as_str(), "the" | "both" | "each" | "one" | "two")
+        || !matches!(shape.trim_end_matches('s'), "edge" | "side" | "corner" | "line" | "rim" | "seam" | "end")
+    {
+        return None;
+    }
+    Some(format!("you moved your {limb} {}", rest[pivot..].join(" ")))
+}
+
 fn movement(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = &tokens[..] else {
@@ -1641,7 +1662,7 @@ impl Engine {
             let second = second.strip_prefix("i ").unwrap_or(second);
             let second = format!("i {second}");
             let a = Self::visible_player_action(first)?;
-            let b = Self::visible_player_action(&second)?;
+            let b = Self::visible_player_action(&second).or_else(|| traced_path(&second))?;
             let b = b.strip_prefix("you ")?;
             Some(format!("{a} and {b}"))
         })

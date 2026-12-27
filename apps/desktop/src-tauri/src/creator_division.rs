@@ -4485,7 +4485,8 @@ fn interpret_plan(
             // A changed gesture need not satisfy the agreed job. Keep the
             // witness's observation separate from consent to the next step.
             let pose = Engine::proposed_player_pose(draft).or_else(|| {
-                let motion = Engine::motion_at_landmark(draft)?;
+                let motion = Engine::coordinated_gesture(draft)
+                    .or_else(|| Engine::motion_at_landmark(draft))?;
                 let prompt = format!(
                     "Player turn: {}. Does the player physically make a visible gesture now consistent with this observation: {}? Choose gesture for performed movement, other for a plan, reported speech, negation, pretend action or condition.",
                     json!(draft), json!(motion)

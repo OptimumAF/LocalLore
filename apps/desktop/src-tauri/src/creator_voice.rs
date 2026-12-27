@@ -1636,12 +1636,15 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 {
                     // A group question can be answered even when there is no
                     // literal effect. Keep the whole draft, including any aside.
-                    let mut counter = || {
+                    let counter = || {
                         if listeners.is_empty() || !conversational || scene.question_for_me.is_some()
                             || wayfinding::stated_goal(&draft).is_some()
                             || !draft.trim_end().ends_with('?') || draft.matches('?').count() != 1
                         {
                             return None;
+                        }
+                        if let Some(line) = wayfinding::ownership_of_choice(&scene, &draft, &mut |r| attempt.generate(r)) {
+                            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
                         }
                         let words = wayfinding::tokens(&draft);
                         if !words.windows(2).any(|w| w[1] == "we"

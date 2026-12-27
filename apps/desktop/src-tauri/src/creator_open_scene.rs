@@ -347,7 +347,7 @@ fn spoken_line_in_context(raw: &str, draft: &str, scene: &WayfindingScene, share
     Some(line.to_owned())
 }
 
-fn commitment(line: &str, choice: &str) -> bool {
+pub(super) fn commitment(line: &str, choice: &str) -> bool {
     let lower = line.to_lowercase().replace('’', "'");
     let clean = lower.trim_start_matches(|c: char| !c.is_alphanumeric());
     let words = clean.split_whitespace().count();

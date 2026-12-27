@@ -639,6 +639,39 @@ pub(super) fn first_person_activity(draft: &str) -> bool {
             "you" | "your" | "we" | "us" | "together" | "they"))
 }
 
+// Only an immediately shared suggestion can supply the missing subject.
+// An opinion about who should decide does not settle the choice.
+pub(super) fn ownership_of_choice(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = tokens(draft);
+    if terms.len() > 12 || !terms.iter().any(|s| s == "whose" || s == "who")
+        || !terms.iter().any(|s| s == "choice" || s == "decide" || s == "decision")
+    {
+        return None;
+    }
+    let proposal = scene.shared_cue_context.first()?;
+    if !proposal.ends_with('?') || !collective_option(proposal, generate) {
+        return None;
+    }
+    let speaker = &scene.speaker;
+    let prompt = format!(
+        "Someone suggested {}. They ask {}. As {speaker}, say who should choose under this proposal. Include their name from the suggestion if given. Just one sentence, no decision on their behalf.",
+        json!(proposal), json!(draft)
+    );
+    let line = super::free_voice::spoken_reply(speaker, draft, prompt, generate)?;
+    let words = tokens(&line);
+    if line.ends_with('?') || super::open_scene::commitment(&line, "accept")
+        || !tokens(proposal).iter().any(|s| s.len() > 3 && words.contains(s))
+        || scene.unsupported_object(proposal, &line).is_some()
+    {
+        return None;
+    }
+    Some(line)
+}
+
 pub(super) fn consider_option(
     scene: &WayfindingScene,
     draft: &str,
@@ -648,10 +681,12 @@ pub(super) fn consider_option(
     // joining the group should not learn a private reason for the change.
     [
         "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
+        "Weigh the proposed method in your own voice. What is one reason to try it? Leave the other person's decision open. No promises.",
         "Ask about one practical difficulty in my suggestion. One short question.",
     ].into_iter().find_map(|task| {
         super::free_voice::draft(&scene.speaker, &scene.own_persona, draft, task, generate)
             .filter(|line| scene.unsupported_object(draft, line).is_none()
+                && !line.split_inclusive(['.', '!', '?']).any(|s| super::open_scene::commitment(s, "accept"))
                 && !super::spoken_question::echoes_player(draft, line)
                 && !scene.assigns_self_as_other(line))
     })

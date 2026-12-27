@@ -525,12 +525,14 @@ pub(super) fn revisit_withdrawal(
     }
     let fact = format!("The visitor called off your plan and now says {}. Nobody has acted.", json!(draft));
     for prompt in [
-        format!("You are {}. {} {fact} Ask the visitor what you should do instead now that they cancelled the plan. Address them as you. One question.", scene.speaker, scene.disposition),
-        "Ask the person who cancelled our plan what they want to do instead. Mention the cancellation in one direct question.".to_owned(),
+        format!("You are {}. {} {fact} Ask about their NEXT idea after they called off the plan. Address the visitor as you, mention the plan in the past tense. One question.", scene.speaker, scene.disposition),
+        "The old plan was cancelled. Ask what to do next. Mention that the plan was cancelled in the same question.".to_owned(),
     ] {
         let Some(line) = free_voice::single_question(prompt, generate) else { continue; };
         let lower = line.to_lowercase();
-        if lower.contains("you") && (lower.contains("cancel") || lower.contains("called off")) {
+        if ["called off", "cancelled", "canceled"].iter().any(|term| lower.contains(term))
+            && !lower.contains("why ")
+        {
             return Some(line);
         }
     }

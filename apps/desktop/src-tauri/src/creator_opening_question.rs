@@ -1321,6 +1321,78 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
         .then(|| question.trim()).filter(|q| q.ends_with('?'))
 }
 
+/// A question about a person at a fixture can point back to an
+/// opening action. That evidence does not establish where they are now.
+pub(super) fn nearby_actor(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if question.contains([',', ':', '"', '“', '”']) { return None; }
+    let words: Vec<_> = tokens(&question).collect();
+    let ["who", "is" | "was", "by" | "at" | "near" | "beside", place @ ..] =
+        words.as_slice() else { return None; };
+    let place = place.strip_prefix(&["the"]).unwrap_or(place);
+    if !(1..=4).contains(&place.len()) || place.iter().any(|w| connective(w)) {
+        return None;
+    }
+    let opening = scene.opening_evidence.as_deref()?;
+    let anchor = *place.last()?;
+    // A new account of this spot takes priority over the opening. An
+    // unrelated conversation should not displace the shared evidence.
+    if scene.recent.iter().any(|s| tokens(&s.to_lowercase()).any(|w| w == anchor)) {
+        return None;
+    }
+    let mut matches = opening_sentences(opening).filter(|fact| {
+        let fact = fact.to_lowercase();
+        let terms: Vec<_> = tokens(&fact).collect();
+        terms.ends_with(place)
+    });
+    let fact = matches.next()?;
+    if matches.next().is_some() || tokens(fact).any(|word|
+        matches!(word, "not" | "never" | "away" | "from" | "left" | "if" | "might" | "or"))
+    {
+        return None;
+    }
+    let mut cast = scene.present_helpers.iter().chain(std::iter::once(&scene.speaker))
+        .filter_map(|name| name.split_whitespace().next())
+        .filter(|name| tokens(fact).any(|word| word == *name));
+    let name = cast.next();
+    if cast.next().is_some() || name.is_some_and(|n| Some(n) != tokens(fact).next()
+        || scene.speaker.split_whitespace().next() == Some(n))
+    {
+        return None;
+    }
+    let prompt = if name.is_some() {
+        format!("You are {}. Asked {}. Your sole evidence at the start: {}. Answer with the person's name and their action at that spot in past tense. One short sentence. No current whereabouts.", scene.speaker, json!(draft), json!(fact))
+    } else {
+        format!("As {}, answer {}. You cannot identify that person. Speak in first person and mention the place. One short sentence without names.", scene.speaker, json!(draft))
+    };
+    let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+    let lower = line.to_lowercase();
+    let reply: Vec<_> = tokens(&lower).collect();
+    if !reply.contains(&anchor) || scene.assigns_self_as_other(&line)
+        || super::spoken_question::names_another_place(scene, draft, &line) {
+        return None;
+    }
+    if let Some(name) = name {
+        if !tokens(&line).any(|w| w == name)
+            || reply.iter().any(|w| matches!(*w, "now" | "currently" | "still" | "is" | "will"))
+        {
+            return None;
+        }
+    } else if scene.present_helpers.iter().any(|n| n.split_whitespace().next()
+        .is_some_and(|name| tokens(&line).any(|word| word == name)))
+        || !reply.iter().any(|w| matches!(*w, "not" | "no" | "unsure" | "uncertain"))
+        && !reply.windows(2).any(|p| matches!(p, ["don" | "can", "t"]))
+    {
+        return None;
+    }
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some((format!("Open scene: {wire}"), "Ask who was there"))
+}
+
 /// A timing digression asks for information, not permission to advance
 /// the clock. A shared opening can supply an earlier estimate, never a live
 /// countdown. Keep this answer independent of a previous role or gesture.

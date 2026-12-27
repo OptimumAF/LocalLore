@@ -2443,13 +2443,16 @@ pub(super) fn assess_attempt(
     // A demonstrative can point to the action just taken while
     // asking about an effect that has not yet been established.
     // A named person's future decision remains theirs.
-    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
-        || query.first().is_some_and(|w| w == "will")
-            && query.get(1).is_some_and(|w| matches!(w.as_str(), "this" | "it" | "that"));
+    let prediction = query.first().is_some_and(|w| w == "will")
+        && query.get(1).is_some_and(|w| matches!(w.as_str(), "this" | "it" | "that"));
+    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
     let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
-    let proposed_use = !tentative && (proposal || asks_method);
-    let advice = (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten()
+    let proposed_use = !tentative && (proposal || asks_method || prediction);
+    let advice = (!tentative && prediction).then(|| format!(
+        "You are {} at {}. A visitor has just done this: {}. They ask: {}? Neither of you knows the outcome yet. Suggest a physical comparison with and without the material to find out. Use the purpose from their question. Give one short practical suggestion, starting with Try.",
+        scene.speaker, scene.here, json!(lead), question.trim()
+    )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(
             "Look at these two frames of an experiment. Frame 1: {} Frame 2: {}. {}? Reply in one sentence, beginning with Your and describing a physical detail.",
             before.trim(), attempt.replacen("I ", "You ", 1), question.trim(),

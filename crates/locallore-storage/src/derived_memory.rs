@@ -485,9 +485,22 @@ fn literal_query(text: &str) -> Result<Option<String>> {
     if text.len() > MAX_QUERY_BYTES || text.chars().any(char::is_control) {
         return Err(MemoryError::InvalidInput);
     }
+    use unicode_general_category::{get_general_category, GeneralCategory};
+
+    // The bundled FTS5 tokenizer can keep a combining accent inside one word.
+    // Splitting it here would turn that word into two independent AND terms.
+    let word_char = |c: char| c.is_alphanumeric() || c == '_';
     let terms = text
-        .split(|c: char| !c.is_alphanumeric() && c != '_')
-        .filter(|v| !v.is_empty())
+        .split(|c| {
+            !word_char(c)
+                && !matches!(
+                    get_general_category(c),
+                    GeneralCategory::NonspacingMark
+                        | GeneralCategory::SpacingMark
+                        | GeneralCategory::EnclosingMark
+                )
+        })
+        .filter(|term| term.chars().any(word_char))
         .collect::<Vec<_>>();
     if terms.len() > MAX_SEARCH_TERMS {
         return Err(MemoryError::InvalidInput);

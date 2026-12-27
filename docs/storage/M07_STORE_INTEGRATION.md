@@ -35,6 +35,15 @@ observed content, entry classes, effect tags, entity identifiers and source even
 IDs. Structural JSON keys and packet-level scope, revision, visibility and
 extraction provenance do not contribute search terms. Search still returns the
 complete verified packet with its original metadata and source evidence.
+
+The literal query builder keeps combining marks attached to the term that
+contains them. For example, the bundled FTS5 tokenizer matches `caféine` and
+`cafe\u{301}ine` (an e followed by a combining acute accent) as one word.
+The separate fragments `cafe` and `ine` do not satisfy this search. A mark by
+itself contributes no term. The existing byte and term limits, quoted literals
+and SQL parameters still apply. Matching follows the SQLite tokenizer and can
+differ for other scripts and accents.
+
 Stored packets never widen knowledge or become canon; no global rank/count or
 hidden exclusion metadata is returned.
 

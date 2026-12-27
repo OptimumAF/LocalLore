@@ -3506,7 +3506,24 @@ impl Engine {
     // the audience or turn an unaccepted proposal into a performance.
     fn verbal_handoff(&self, role: &WorkDivisionView, draft: &str) -> Option<String> {
         let action = self.direct_handoff(role, draft)?;
-        Self::paired_motion(role, action, true)
+        if let Some(motion) = Self::paired_motion(role, action, true) {
+            return Some(motion);
+        }
+        // The player may specify a means in place of the intended effect.
+        // Require the same predicate and target, an actual personal gesture
+        // and a separate explicit cue. Record the means only, never success.
+        let input = work_terms(action);
+        let agreed = work_terms(&role.player_task);
+        let [who, verb, object, with, ..] = &input[..] else { return None; };
+        if who != "i" || with != "with" || Self::blocked_pair_terms(&input)
+            || verb == "give" || !matches!(&agreed[..], [v, n, prep, _]
+                if v == verb && n == object && prep == "from")
+        {
+            return None;
+        }
+        Self::motion_at_landmark(draft)?;
+        let own = action.split_once(' ')?.1;
+        Some(format!("You {}.", Self::reciprocal_task(own)?))
     }
 
     fn direct_handoff<'a>(&self, role: &WorkDivisionView, draft: &'a str) -> Option<&'a str> {
@@ -3550,7 +3567,17 @@ impl Engine {
         }
         let receipt = self.receipts().last()?;
         if !receipt.events().iter().any(|e| e.sequence() == role.source && audience.is_subset(e.witnesses())) {
-            return None;
+            // A hold rules out automatic starts. The same private pair can
+            // still choose to restart with an explicit, directed handoff.
+            let held = audience.len() == 1 && role.cover_line.is_none()
+                && receipt.events().iter().any(|e| {
+                    e.witnesses().len() == 2 && e.witnesses().contains(&self.seed.player)
+                        && audience.is_subset(e.witnesses())
+                        && matches!(e.outcome(), Effect::CreatorDialogue(turn)
+                            if turn.gameplay.iter().any(|item| item.title == "Duty on hold"
+                                && item.agreement == Some(role.source)))
+                });
+            return held.then(|| self.verbal_handoff(role, draft)).flatten();
         }
         if let Some(motion) = self.verbal_handoff(role, draft) {
             return Some(motion);

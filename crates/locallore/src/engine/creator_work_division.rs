@@ -97,6 +97,11 @@ pub(super) struct Reading {
 }
 
 impl Reading {
+    pub(super) fn player_signal_pause(&self, original: &str) -> bool {
+        self.step == "pause" && self.source.is_some()
+            && Engine::player_signal(&normalized(original)).is_some()
+    }
+
     // A permission question can also be a paired proposal. Admit only
     // the original two clauses, never speech on the recipient's behalf.
     pub(super) fn paired_delegation(&self, original: &str) -> bool {

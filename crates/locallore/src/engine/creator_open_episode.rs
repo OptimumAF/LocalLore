@@ -1910,10 +1910,13 @@ pub(in crate::engine) fn accept(
     }
     if recipe.scoped_inquiries() {
         if let Some(inquiry) = engine.scoped_inquiry(speaker, audience, &p.original, recipe) {
-            if inquiry.validated_title() == "Choice remains open"
-                && p.division.as_ref().is_some_and(|d| d.paired_delegation(&p.original))
-            {
-                // Continue to the ordinary proposal, audience and runner checks below.
+            if p.division.as_ref().is_some_and(|d| match inquiry.validated_title() {
+                "Choice remains open" => d.paired_delegation(&p.original),
+                "Duty on hold" => d.player_signal_pause(&p.original),
+                _ => false,
+            }) {
+                // An explicit role reading still needs the source and audience
+                // checks below. Keep prior inquiry receipts on their original path.
             } else if p.act != Act::Respond || !(inquiry.lines.iter().any(|answer| answer == line)
                 || inquiry.accepts_pause(engine, line))
             {

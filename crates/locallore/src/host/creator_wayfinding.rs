@@ -948,41 +948,40 @@ impl Host {
         let mut rehearsal = Vec::new();
         let mut shared_improv = Vec::new();
         let mut shared_attempts = Vec::new();
-        // A scene detail supplied by the player is labelled as a claim in
-        // the reader, even on older receipts that use the observation title.
-        // It must not replace an action someone actually saw. Find the last
-        // action for this pair first. Never skip a newer private action to
-        // answer a wider audience from stale, previously shared evidence.
-        let observed_action = engine.state().creator.iter()
-            .flat_map(|s| s.open_scenes.iter().rev())
-            .take(12)
-            .filter(|beat| beat.speaker == speaker && beat.location == *here)
-            .find_map(|beat| {
-                let receipt = engine.receipts().iter().rev().find(|r| {
-                    r.events().iter().any(|e| e.sequence() == beat.source)
-                })?;
-                let observed = receipt.events().iter().find(|e| {
-                    e.sequence() == beat.source && matches!(e.outcome(), Effect::CreatorDialogue(fx)
-                        if fx.gameplay.iter().any(|g| g.source == beat.source && g.title == "Shared observation"))
-                })?;
-                let intent = &receipt.request().intent;
+        // The reader labels supplied scene details as claims even on old
+        // receipts that called them observations. Do not let a claim replace
+        // an action. Conversely a newer demonstrated action must supersede
+        // an older observation, even if this audience cannot see the new one.
+        let observed_action = engine.receipts().iter().rev().take(12)
+            .take_while(|r| !r.events().iter().any(|e| {
+                matches!(e.outcome(), Effect::Moved { actor, .. }
+                    if actor == speaker || actor == &seed.player)
+            }))
+            .find_map(|r| {
+                let intent = &r.request().intent;
                 if Engine::is_player_scene_claim(intent) {
                     return None;
                 }
-                Some((beat, receipt, observed))
+                let source = r.events().iter().find(|e| {
+                    e.witnesses().contains(&seed.player) && e.witnesses().contains(speaker)
+                        && matches!(e.outcome(), Effect::CreatorDialogue(fx)
+                            if fx.gameplay.iter().any(|g| g.source == e.sequence()
+                                && (g.title == "Shared observation" || g.demonstration.is_some())))
+                })?;
+                Some((r, source))
             })
-            .and_then(|(beat, receipt, observed)| {
+            .and_then(|(receipt, source)| {
                 let (Intent::Dialogue { interpretation: Some(i), .. }
                     | Intent::GroupDialogue { interpretation: Some(i), .. }) = &receipt.request().intent
                 else { return None };
-                let heard = |from: &str, text: &str| receipt.events().iter().any(|e| {
-                    shared(e) && matches!(e.outcome(), Effect::Said(line)
-                        if line.speaker == from && line.text == text)
-                });
-                (shared(observed) && audience.is_subset(&beat.audience)
-                    && i.original.len() <= 320 && i.model_profile.is_some()
-                    && heard(&seed.player, &i.original) && heard(speaker, &beat.line))
-                    .then(|| (i.original.clone(), beat.line.clone()))
+                let [ask, effect, reply] = receipt.events() else { return None };
+                let (Effect::Said(input), Effect::Said(response)) = (ask.outcome(), reply.outcome())
+                    else { return None };
+                (effect.sequence() == source.sequence() && receipt.events().iter().all(shared)
+                    && input.speaker == seed.player && input.text == i.original
+                    && response.speaker == speaker && response.audience.contains(&seed.player)
+                    && i.original.len() <= 320 && i.model_profile.is_some())
+                    .then(|| (i.original.clone(), response.text.clone()))
             });
         let mut shared_observation = None;
         for beat in engine

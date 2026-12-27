@@ -322,11 +322,13 @@ function workshopNotice({ workshopItem, definition, installed }: TitleImportRevi
     const titleId = definition.publication?.titleId;
     const otherItems = new Set<string>();
     let changedIdentity = false;
+    let previousLegacyTitle: string | undefined;
     for (const title of creatorLibrary.get().titles) {
         if (title.rehearsalFor) continue;
         for (const item of workshopItemsFor(title.id)) {
             if (item === workshopItem) {
                 if (title.publication?.titleId !== titleId) changedIdentity = true;
+                else if (!titleId && title.id !== installed?.id) previousLegacyTitle ??= title.title;
             } else if (titleId && title.publication?.titleId === titleId) {
                 otherItems.add(item);
             }
@@ -335,6 +337,7 @@ function workshopNotice({ workshopItem, definition, installed }: TitleImportRevi
     return [
         `Workshop item ${workshopItem}.`,
         changedIdentity && "This item previously supplied a different title ID in My Titles.",
+        previousLegacyTitle && `This item previously supplied “${previousLegacyTitle}”. Neither file declares a public title ID, so LocalLore cannot verify whether these files are editions of the same title. Your installed copy and its saves stay in My Titles.`,
         otherItems.size && `Other Workshop items use this title ID: ${[...otherItems].join(", ")}. Check the source and credits.`,
         installed && "This exact title is already installed. You can remember this item for reporting on this device without adding a second copy.",
     ].filter(Boolean).join(" ");

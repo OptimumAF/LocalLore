@@ -213,15 +213,9 @@ pub(super) fn indirect_topic(speaker: &str, draft: &str) -> Option<String> {
     target(speaker, ["him", "her", "them"].into_iter(), draft).map(|(_, topic)| topic)
 }
 
-// A companion can bring up a new idea with an explicitly selected listener.
-// Never use this reading to add a listener, quote the earlier private visit
-// or turn the player's separate promise into an observation.
-fn offered_idea<'a>(
-    scene: &'a WayfindingScene,
-    draft: &str,
-    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<(&'a str, String)> {
-    let [listener] = scene.visit_listeners.as_slice() else { return None };
+// Finding a possible listener can offer a choice, never authorize it.
+// Preview and performance use the same clause and privacy boundaries.
+pub(super) fn suggestion_topic(listener: &str, draft: &str) -> Option<String> {
     let clause = draft.split(['.', '!', '?']).next()?;
     let words = named_parties::tokens(clause);
     let name = named_parties::tokens(listener);
@@ -236,11 +230,24 @@ fn offered_idea<'a>(
     {
         return None;
     }
+    Some(topic.join(" "))
+}
+
+// A companion can bring up a new idea with an explicitly selected listener.
+// Never use this reading to add a listener, quote the earlier private visit
+// or turn the player's separate promise into an observation.
+fn offered_idea<'a>(
+    scene: &'a WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(&'a str, String)> {
+    let [listener] = scene.visit_listeners.as_slice() else { return None };
+    let topic = suggestion_topic(listener, draft)?;
     let kind = super::division::ask_model(
         format!("Is the visitor asking you to share a suggestion with a listener now (idea), report something you saw (memory), or neither (other)? A plan is an idea. Never share if told to wait. Visitor: {}", json!(draft)),
         "decision", &["idea", "memory", "other"], 16, generate,
     )?;
-    (kind == "idea").then(|| (listener.as_str(), topic.join(" ")))
+    (kind == "idea").then(|| (listener.as_str(), topic))
 }
 
 pub(super) fn speak(

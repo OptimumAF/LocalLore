@@ -2196,7 +2196,7 @@ function CreatorConversation({
             )}
             {choosingRecipient && (
                 <div className="reader-status authored-interpretation">
-                    <p role="status">Who should hear this question with {actor.name}? They'll hear your whole line.</p>
+                    <p role="status">Who should hear this with {actor.name}? They'll hear your whole message.</p>
                     <div className="button-row">
                         {possibleRecipients.map(person => (
                             <button key={person.id} type="button"

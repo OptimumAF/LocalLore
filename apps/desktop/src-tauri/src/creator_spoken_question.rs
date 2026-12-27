@@ -2998,7 +2998,13 @@ pub(super) fn respond_to_motion(
             }
         }
     }
-    let mut prompt = if follow_through && speech.contains('?') && speech != draft {
+    // Unquoted prose carries the same question as a quoted line. Keep
+    // the first-person movement with its author when giving advice.
+    let direct_question = follow_through && speech == draft && draft.trim_end().ends_with('?')
+        && draft.matches('?').count() == 1;
+    let mut prompt = if direct_question {
+        format!("A friend demonstrates an idea and asks you a question: {}. Answer their last question with a concrete possibility in one short sentence. Speak directly to them as you. They made the movement, you only watched.", json!(draft))
+    } else if follow_through && speech.contains('?') && speech != draft {
         let aim = scene.speaker_aim.as_ref().unwrap_or(&scene.own_persona);
         format!("Goal: {aim}. You see a visitor making a gesture. Their movement: {motion}. They ask you: {}. Answer the question in a short spoken sentence. Refer to the gesture and say how it could help or why you doubt it. Speak only for yourself.", json!(speech))
     } else if follow_through {
@@ -3057,7 +3063,11 @@ pub(super) fn respond_to_motion(
             .as_deref()
             .and_then(|s| scene.unsupported_object(draft, s))
         {
-            prompt.push_str(&format!(" No evidence for {object:?}. Stick to what you saw. Say whether you could recognize this movement next time and what would help. Do not introduce any equipment."));
+            if direct_question {
+                prompt.push_str(" Use only details in their question and movement. No extra equipment.");
+            } else {
+                prompt.push_str(&format!(" No evidence for {object:?}. Stick to what you saw. Say whether you could recognize this movement next time and what would help. Do not introduce any equipment."));
+            }
             line = None;
             continue;
         }

@@ -2424,12 +2424,30 @@ fn heard_proposal(
     {
         return None;
     }
+    // The small director tends to select "idea" even for unrelated
+    // noises if it sees an earlier question first. Look for the subject
+    // independently and require it in both sides of the exchange.
+    let topic = generate(request(
+        Role::Narrator,
+        format!("What specifically is someone asking to recall in this question? {}. Answer in three words.", json!(draft)),
+        json!({"text":{"type":"string","maxLength":180}}), &["text"],
+    )).ok()?;
+    let topic = serde_json::from_str::<Value>(&topic).ok()?;
+    let source = super::named_parties::tokens(prior);
+    let anchors = super::named_parties::tokens(topic["text"].as_str()?);
+    let stem = |s: &str| s.trim_end_matches('s').to_owned();
+    if !anchors.iter().any(|w| w.len() >= 4 && words.contains(w)
+        && !matches!(w.as_str(), "what" | "hear" | "heard" | "about" | "that" | "your")
+        && source.iter().any(|v| stem(v) == stem(w)))
+    {
+        return None;
+    }
     let raw = generate(request(
         Role::Director,
-        format!("A visitor asks you {}. Which answers their question? Choose proposal to repeat this suggestion they made in your presence: {}. Choose sound for a noise or physical test, other for an unrelated question.", json!(draft), json!(prior)),
-        json!({"answer":{"enum":["proposal","sound","other"]}}), &["answer"],
+        format!("I said: {}. Now I ask: {}. Am I asking you to repeat my idea, or to describe an actual sound?", json!(prior), json!(draft)),
+        json!({"answer":{"enum":["idea","sound","other"]}}), &["answer"],
     )).ok()?;
-    if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "proposal" {
+    if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "idea" {
         return None;
     }
 
@@ -2440,11 +2458,10 @@ fn heard_proposal(
         format!("You are {}. You heard a visitor ask {}. They now ask {}. Tell them what they suggested, addressing them as you. Use the details from their question. One short sentence, no decision or result.", scene.speaker, json!(prior), json!(draft)),
         json!({"text":{"type":"string","maxLength":180}}), &["text"],
     )).ok()?;
-    let source = super::named_parties::tokens(prior);
     let line = spoken_reply(&raw, draft, &scene.speaker).filter(|line| {
         let reply = super::named_parties::tokens(line);
         reply.iter().any(|w| w == "you")
-            && reply.iter().any(|w| matches!(w.as_str(), "suggested" | "proposed" | "asked"))
+            && reply.iter().any(|w| matches!(w.as_str(), "suggested" | "suggest" | "proposed" | "asked"))
             && reply.iter().filter(|w| w.len() >= 4 && source.contains(w)).count() >= 2
             && !reply.iter().any(|w| matches!(w.as_str(), "accepted" | "agreed" | "decided" | "promised"))
             && !line.ends_with('?')

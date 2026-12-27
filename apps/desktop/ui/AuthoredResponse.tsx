@@ -277,7 +277,15 @@ export function AuthoredTurnControls({
         <div
             className="authored-turn-controls"
             onKeyDown={(event) => {
-                if (event.key !== "Escape" || !panel || event.defaultPrevented)
+                // The first Escape belongs to the input method while the
+                // player is still composing a report or another turn edit.
+                if (
+                    event.key !== "Escape" ||
+                    !panel ||
+                    event.defaultPrevented ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229
+                )
                     return;
                 event.preventDefault();
                 event.stopPropagation();
@@ -791,12 +799,12 @@ export function AuthoredResponse({
                         <p>Describe the problem with a fictional example. You decide whether to share the preview.</p>
                         <label>
                             What went wrong?
-                            <textarea rows={2} maxLength={1200} value={reportProblem}
+                            <textarea rows={2} maxLength={1200} value={reportProblem} spellCheck={false}
                                 onChange={(event) => setReportProblem(event.currentTarget.value)} />
                         </label>
                         <label>
                             Response report preview
-                            <textarea readOnly rows={3} value={[
+                            <textarea readOnly rows={3} spellCheck={false} value={[
                                 "LocalLore Windows reader",
                                 "Recorded voice: " + (localVoice?.provenance ?? "unavailable"),
                                 "Problem observed: " + reportProblem,

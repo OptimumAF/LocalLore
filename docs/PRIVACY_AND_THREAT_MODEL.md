@@ -24,6 +24,10 @@ The UI's explicit author operation is a higher-trust instruction than text insid
 
 The app cannot guarantee confidentiality against a compromised/rooted operating system, malicious input method, screen capture by another privileged component, someone with an unlocked device, or a user deliberately exporting to a cloud-backed location. Document these limits rather than making an absolute 'nothing can ever leave the phone' claim.
 
+### Windows response reports
+
+In **Response options → Report a response**, use a fictional example. The preview includes the recorded voice source and your description. The app requests that the WebView skip spellchecking both report fields. The operating system and any installed keyboard may still process what you type. While an input method is composing text, Escape stays with that input method. A normal Escape closes Response options and returns focus to its button. Reopening the panel shows your draft while the turn remains mounted.
+
 ## Main threats and mitigations
 
 | Threat | Required mitigation / verification |

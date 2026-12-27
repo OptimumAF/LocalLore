@@ -1779,6 +1779,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
                         }
                     }
                 }
+                if listeners.is_empty() && scene.inquiry.is_none()
+                    && original.as_ref().is_some_and(|p| p.last_effect.is_none() && !p.witnessed_reply)
+                {
+                    if let Some((text, source)) = personal_voice::named_movement(&scene, &draft, &mut |r| attempt.generate(r)) {
+                        let label = "Recall the movement";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_record(
+                            &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                        ).is_some_and(|e| e.agreement == Some(source) && e.title == "Witness recalls demonstration") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                            };
+                        }
+                    }
+                }
                 if let Some(answer) = choice_question::earlier_preference(&scene, &draft, |r| attempt.generate(r))
                     .and_then(|(line, source)| preference(line, source))
                 {

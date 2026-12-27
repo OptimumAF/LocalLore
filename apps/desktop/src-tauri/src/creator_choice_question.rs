@@ -937,6 +937,21 @@ fn uses_instrument(name: &str, line: &str) -> bool {
     })
 }
 
+fn attached_detail<'a>(context: &'a str, name: &str) -> Option<&'a str> {
+    let mut sentences = context.split_inclusive(['.', '!', '?']);
+    sentences.find(|s| uses_instrument(name, s))?;
+    let detail = sentences.next()?.trim();
+    let words = named_parties::tokens(detail);
+    let [relation, det, ..] = words.as_slice() else { return None; };
+    if !matches!(relation.as_str(), "on" | "under" | "inside" | "along" | "across")
+        || !matches!(det.as_str(), "its" | "the")
+        || detail.contains(['?', '"', '“', '”']) || words.len() < 6
+    {
+        return None;
+    }
+    Some(detail)
+}
+
 /// The next sentence can describe a feature of the very thing we
 /// are discussing. Keep it attached rather than inviting the model to
 /// arrange the object and that feature side by side.
@@ -949,17 +964,8 @@ fn visible_feature(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let mut sentences = context.split_inclusive(['.', '!', '?']);
-    sentences.find(|s| uses_instrument(name, s))?;
-    let detail = sentences.next()?.trim();
+    let detail = attached_detail(context, name)?;
     let words = named_parties::tokens(detail);
-    let [relation, det, ..] = words.as_slice() else { return None; };
-    if !matches!(relation.as_str(), "on" | "under" | "inside" | "along" | "across")
-        || !matches!(det.as_str(), "its" | "the")
-        || detail.contains(['?', '"', '“', '”']) || words.len() < 6
-    {
-        return None;
-    }
     // Address the choice, not the object's acquisition. Lead with
     // what the speaker can see rather than the name of the person
     // addressed, which the narrator can mistake for the addressee.
@@ -967,7 +973,8 @@ fn visible_feature(
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
     for prompt in [
         format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
+        format!("Look at the {name} we have. {detail} Give one brief piece of advice to compare the specific detail with what the witness saw. Mention the {name}."),
+        format!("Question: {} Only shared evidence: {name}. {detail} What would you ask them to compare? Give one short suggestion.", json!(request)),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
@@ -979,6 +986,11 @@ fn visible_feature(
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
         let reply = named_parties::tokens(&line);
         let anchors = words.iter().skip(3).filter(|w| w.len() > 2 && reply.contains(w));
+        if reply.windows(2).any(|p| p[1] == "your" && matches!(p[0].as_str(), "show" | "use" | "take"))
+            && !uses_instrument(name, &line)
+        {
+            continue;
+        }
         // A direction to *show that* something matches presupposes
         // the answer. Keep the check open and let the witness decide.
         if line.len() <= 150 && anchors.take(2).count() == 2
@@ -1017,23 +1029,19 @@ pub(super) fn opening_advice(
     if !purpose {
         return None;
     }
-    // The instrument can be named indirectly by asking about something
-    // on it. Require a single shared referent before asking about intent.
-    let object = if let Some(at) = question_words.iter().position(|word| word == "use") {
-        question_words[at + 1..].iter().find(|word|
-            word.len() > 3 && opening_words.contains(word))?
-    } else {
-        let mut objects = question_words.windows(3).filter(|w| {
-            matches!(w[0].as_str(), "on" | "inside" | "under" | "along" | "across")
-                && matches!(w[1].as_str(), "this" | "the" | "that" | "these" | "those")
-                && opening_words.contains(&w[2])
-        });
-        let object = &objects.next()?[2];
-        if objects.next().is_some() {
+    // Resolve by shared evidence instead of a particular wording. Several
+    // words can describe one instrument. Prefer the head of that same
+    // phrase, but don't pick between two distinct pieces of evidence.
+    let mut candidates = question_words.iter().filter(|word| word.len() > 3
+        && opening_words.contains(word))
+        .filter_map(|word| attached_detail(setting, word).map(|detail| (word, detail)));
+    let (mut object, attached) = candidates.next()?;
+    for (word, detail) in candidates {
+        if detail != attached {
             return None;
         }
-        object
-    };
+        object = word;
+    }
     // Keep the object's own description. The detail can refer to the
     // object indirectly while the reader still needs the named topic.
     let start = opening_words.iter().position(|word| word == object)?;

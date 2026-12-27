@@ -971,22 +971,18 @@ fn visible_feature(
     // addressed, which the narrator can mistake for the addressee.
     let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
         .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
-    // If the first idea needs an unestablished prop, keep the evidence
-    // on the next attempt. Let the speaker put the question to the
-    // witness directly instead of reinterpreting the player's turn.
-    for (prompt, pattern) in [
-        (format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
-            r"^(Show |Point |Let |Ask |Try |We could |You could )[^.!?*:\n]{12,211}[.]$"),
-        (format!("We have the {name}. {detail} Ask the witness if they saw this exact detail. Mention the detail itself, one question in 15 words."),
-            r"^[^.!?*:\n()]{12,158}[?]$"),
-        (format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
-            r"^[^.!?*:\n()]{12,158}[.]$"),
+    // If a suggestion needs an unestablished prop, keep the same
+    // evidence on retry. The witness can still disagree.
+    for prompt in [
+        format!("We have the {name}. {detail} They ask: {} Suggest asking them whether this matches what they saw. Use 15 words, mention the specific feature.", json!(request)),
+        format!("We have the {name}. {detail} Suggest asking the witness if they saw this exact detail. Mention the detail itself. One short instruction in 15 words."),
+        format!("{detail} Suggest asking whether that detail on the {name} matches what they saw. One short instruction."),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt,
             max_tokens: 105,
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{
-                "text":{"type":"string","pattern":pattern}
+                "text":{"type":"string","pattern":r"^[^.!?*:\n()]{12,170}[.]$"}
             },"required":["text"]})),
         }).ok()?;
         let Some(line) = spoken_question::spoken_reply(&raw, draft, speaker) else { continue };
@@ -999,7 +995,7 @@ fn visible_feature(
         // A direction to *show that* something matches presupposes
         // the answer. Keep the check open and let the witness decide.
         if line.len() <= 150 && anchors.take(2).count() == 2
-            && (line.ends_with('?') || reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare")))
+            && reply.iter().any(|w| matches!(w.as_str(), "ask" | "whether" | "if" | "compare"))
             && spoken_question::displayable_speech(&line, persona)
             // A rejected noun in one attempt must not discard the evidence.
             && supported(&line)

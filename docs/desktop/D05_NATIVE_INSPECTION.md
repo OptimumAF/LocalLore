@@ -36,7 +36,10 @@ identity of the original player from a row alone.
 The initial view is a table, not a raw JSON dump. Selecting a record opens readable
 detail; exact JSON is a collapsed secondary disclosure. Mutable fields link to
 seed or eligible event sources. Withheld evidence is labelled and cannot be
-followed. **Why is this true?** opens the matching field provenance. Removed fields use
+followed. A seed link searches revision zero under the same lens. It selects a
+record only when its key and seed match. If the result page lacks that evidence,
+the inspector explains the gap and leaves the selection empty.
+**Why is this true?** opens the matching field provenance. Removed fields use
 the prior head, explicitly show absence at the after-head, and offer separate
 observer-filtered completed-turn history. Event/message records route to accepted
 event sources instead of nonexistent field-provenance keys; unavailable evidence

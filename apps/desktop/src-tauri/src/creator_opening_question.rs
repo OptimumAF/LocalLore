@@ -1329,7 +1329,7 @@ pub(super) fn observed_detail(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (player, observation) = scene.shared_observation.as_ref()?;
+    let (player, observation) = scene.observed_action.as_ref()?;
     let q = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let words: Vec<_> = tokens(&q).collect();
     if !matches!(words.first()?, &"what" | &"which")

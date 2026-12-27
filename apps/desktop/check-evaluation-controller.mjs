@@ -518,6 +518,17 @@ assert.equal(cu.get().curatedTurn, null);
 // A retained checkpoint can remain readable after a later operation failed.
 // Its failure belongs to the run, whereas a bad evidence page belongs to one turn.
 const failedRun = structuredClone(curatedStatus);
+const [gift] = failedRun.snapshot.report.cases[0].turns;
+gift.intent = { kind: "free_text", value: { kind: "action", text: "Give <gift> to Mira." } };
+gift.repairs = 0;
+failedRun.snapshot.report.cases[0].turns.push({
+    ...gift,
+    id: "mock-turn-1",
+    intent: { kind: "choice", value: "second-choice" },
+    phase: "failed",
+    error: "Inventory",
+    narration: "Unaccepted text should stay hidden",
+});
 failedRun.phase = "error";
 failedRun.error = "EvaluationIo";
 failedRun.completed = false;
@@ -542,6 +553,18 @@ await feedback.show();
 await feedback.curatedShow();
 await feedback.curatedOpen(id);
 assert(feedbackHtml().includes("EvaluationIo"));
+feedback.curatedSelectTurn("gift-0");
+const accepted = feedbackHtml();
+assert(accepted.includes("Give &lt;gift&gt; to Mira."));
+assert(accepted.includes("Repairs: 0"));
+assert(accepted.includes("&lt;img src=x onerror=alert(1)&gt;"));
+assert(!accepted.includes("<img"));
+feedback.curatedSelectTurn("mock-turn-1");
+const refused = feedbackHtml();
+assert(refused.includes("second-choice"));
+assert(!refused.includes("Unaccepted text should stay hidden"));
+assert(!refused.includes("Accepted narration"));
+assert(!refused.includes("Give &lt;gift&gt;"));
 feedback.curatedSelectTurn("gift-0");
 await feedback.curatedInspect();
 assert(feedback.get().curatedEvidence);
@@ -569,6 +592,7 @@ assert(feedback.get().curatedEvidence);
 assert(!feedbackHtml().includes("EvaluationInvalidReply"));
 assert(feedbackHtml().includes("EvaluationIo"));
 feedback.contextChanged("curated|play|player", false);
+assert(!feedbackHtml().includes("Give &lt;gift&gt;"));
 assert.equal(feedback.get().curatedEvidence, null);
 assert.equal(feedback.get().curatedEvidenceError, null);
 assert.equal(feedback.get().curatedStatus, null);

@@ -70,6 +70,31 @@ function expectedRefusal(row: EvaluationCase, turn: EvaluationTurn): boolean {
     return matches("phase", "failed") && matches("error", turn.error);
 }
 
+function RecordedTurn({ turn }: { turn: EvaluationTurn }) {
+    const input = turn.intent;
+    const text =
+        object(input) && input.kind === "free_text" && object(input.value)
+            ? input.value.text
+            : undefined;
+    const repairs = turn.repairs;
+    return (
+        <>
+            <h5>Original input</h5>
+            <pre>{typeof text === "string" ? text : json(input)}</pre>
+            {turn.phase === "committed" && (
+                <>
+                    <h5>Accepted narration</h5>
+                    <pre>{turn.narration ?? "No narration recorded."}</pre>
+                    <p>
+                        Repairs: {typeof repairs === "number" && Number.isSafeInteger(repairs) && repairs >= 0
+                            ? repairs : "not recorded"}
+                    </p>
+                </>
+            )}
+        </>
+    );
+}
+
 function turnOutcome(turn: EvaluationTurn, native: boolean, expected: boolean, failure?: string): string {
     if (turn.phase === "failed") {
         if (native && failure) return `Turn failed. ${failure}`;
@@ -589,6 +614,7 @@ export function EvaluationEvidencePanel({
                                     )}
                                 </p>
                             )}
+                            {turn && <RecordedTurn turn={turn} />}
                             {turn && s.curatedEvidenceError && (
                                 <p role="alert">
                                     Could not inspect {selected.id} / {turn.id} ({s.curatedEvidenceError}).

@@ -3264,12 +3264,39 @@ impl Engine {
     ) -> bool {
         if audience.len() != 1 || !audience.contains(speaker)
             || draft.contains(['?', '"', '“', '”', ';', '\n'])
-            || !matches!(normalized(draft).trim().trim_end_matches(['.', '!']).replace(',', "").as_str(),
-                "yes" | "yes please" | "please do" | "yes now")
         {
             return false;
         }
-        self.has_timing_question(role, speaker, audience)
+        let text = normalized(draft);
+        let reply = text.trim().trim_end_matches(['.', '!']).replace(',', "");
+        if matches!(reply.as_str(), "yes" | "yes please" | "please do" | "yes now") {
+            return self.has_timing_question(role, speaker, audience);
+        }
+        // A helper reminding me who they are waiting for is not an
+        // invitation to recruit them again. Require a complete handoff
+        // with explicit timing and the same pair's current hold.
+        let cue = reply.strip_prefix("yes ").unwrap_or(&reply);
+        let cue = cue.strip_prefix("please ").unwrap_or(cue);
+        if !Self::simple_pair(role, draft) || role.cover_line.is_some()
+            || Self::handoff_tail(cue).is_none_or(|tail| tail.trim() != "now")
+        {
+            return false;
+        }
+        if self.has_timing_question(role, speaker, audience) {
+            return true;
+        }
+        let Some(last) = self.receipts().last() else { return false; };
+        let Some(held) = last.events().iter().find_map(|event| {
+            let Effect::CreatorDialogue(turn) = event.outcome() else { return None; };
+            if !audience.is_subset(event.witnesses()) { return None; }
+            turn.gameplay.iter().find(|step| step.title == "Duty pause recalled")?.agreement
+        }) else { return false; };
+        self.receipts().iter().rev().flat_map(|r| r.events().iter().rev())
+            .take_while(|event| event.sequence() > role.source)
+            .any(|event| event.sequence() == held && audience.is_subset(event.witnesses())
+                && matches!(event.outcome(), Effect::CreatorDialogue(turn)
+                    if turn.gameplay.iter().any(|step| step.title == "Duty on hold"
+                        && step.agreement == Some(role.source))))
     }
 
     pub(crate) fn defers_restart(

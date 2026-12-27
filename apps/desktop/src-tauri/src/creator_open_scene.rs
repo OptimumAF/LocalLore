@@ -2450,7 +2450,7 @@ pub(super) fn assess_attempt(
         && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     let advice = (!tentative && prediction).then(|| format!(
-        "You are {} at {}. A visitor has just done this: {}. They ask: {}? Neither of you knows the outcome yet. Suggest a simple physical comparison that tests exactly what they ask. Give a brief instruction of at most twelve words.",
+        "You are {} at {}. A visitor has just done this: {}. They ask: {}? Neither of you knows the outcome yet. Propose a practical check for the effect they hope for. Start with an action verb. Give one short instruction using their materials.",
         scene.speaker, scene.here, json!(lead), question.trim()
     )).or_else(|| (!tentative).then(|| paired_advice(scene, lead, question, &mut generate)).flatten())
         .or_else(|| earlier.filter(|_| !tentative).map(|before| format!(

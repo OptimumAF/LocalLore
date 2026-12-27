@@ -3951,7 +3951,7 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
             prompt: if context.shared_audience() {
                 format!("You are {}. Say you can't answer here in front of everyone. One brief sentence.", context.speaker())
             } else {
-                format!("You are {}. Someone asks what they did. You lack any information about the {}. Say so to them in a short sentence, mentioning the {}. No guess or explanation.", context.speaker(), subject, subject)
+                format!("You are {}. The visitor asks about their action involving the {}. You have no evidence. Tell the visitor directly that you lack information about the {}. Mention the topic. Refer to the visitor as you. No guesses or explanation.", context.speaker(), subject, subject)
             },
             schema: Some(json!({
                 "type":"object","additionalProperties":false,

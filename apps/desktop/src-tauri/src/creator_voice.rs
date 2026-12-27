@@ -797,12 +797,26 @@ pub(crate) async fn creator_turn_voice_for_player(
                     // The first attempt can copy a paraphrase from the
                     // question. On retry keep the exact source and no other
                     // story material. The original evidence checks still run.
-                    request.prompt = format!(
-                        "Recount this sentence to the speaker: {} Begin with \"I remember you saying you\", change the action to past tense and \"my\" to \"your\". Keep every noun. Do not paraphrase.",
-                        json!(account.detail)
-                    );
+                    let verb = account.detail.split_whitespace().nth(1)
+                        .filter(|w| (3..=24).contains(&w.len()) && w.bytes().all(|b| b.is_ascii_alphabetic()))
+                        .map(str::to_ascii_lowercase);
+                    let stem = verb.as_deref()
+                        .filter(|s| !s.ends_with("ed") && !s.ends_with("ing"))
+                        .map(|s| s.strip_suffix('e').unwrap_or(s));
+                    let pattern = if let Some(root) = stem {
+                        request.prompt = format!(
+                            "Convert this to indirect speech: {}. Tell the visitor what they described doing. Keep the entire action in the same order, including all materials and the result. Use the -ing form of the verb. Change my to your. Only report their description.",
+                            json!(account.detail)
+                        );
+                        format!(r"^(You described |You mentioned |I remember you describing ){}[a-z]?ing [^.!?\n]{{2,175}}[.]$", root)
+                    } else {
+                        request.prompt = format!(
+                            "Recount this sentence to the speaker: {}. Use you and your, keep every noun and retain the original action.", json!(account.detail)
+                        );
+                        r"^(I remember you saying you |I heard you say you |You mentioned you )[^.?!\n]{7,195}[.]$".into()
+                    };
                     if let Some(schema) = &mut request.schema {
-                        schema["properties"]["text"]["pattern"] = json!(r"^(I remember you saying you |I heard you say you |You mentioned you )[^.?!\n]{7,195}[.]$");
+                        schema["properties"]["text"]["pattern"] = json!(pattern);
                     }
                 } else if let Some(prompt) = opening_prompt {
                     request.prompt = prompt;

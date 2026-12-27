@@ -179,12 +179,20 @@ pub(super) fn firsthand(
             // The receipt can be a base verb even for an action in the
             // past. Compare inflections only after the whole object/count
             // has matched. No word outside the observed clause may change.
-            if let Some(stem) = verb.strip_suffix("ed") {
-                let doubled = base.chars().last().is_some_and(|c|
-                    c.is_ascii_alphabetic() && stem.strip_suffix(c) == Some(base));
-                if stem == base || stem == base.strip_suffix('e').unwrap_or(base) || doubled {
-                    return Some(line);
-                }
+            let regular_past = |past: &str, present: &str| {
+                past.strip_suffix("ed").is_some_and(|stem| {
+                    let doubled = present.chars().last().is_some_and(|c|
+                        c.is_ascii_alphabetic() && stem.strip_suffix(c) == Some(present));
+                    stem == present || stem == present.strip_suffix('e').unwrap_or(present) || doubled
+                })
+            };
+            // Perception takes a bare verb: “I saw you move” and “you
+            // moved” can describe exactly the same saved movement.
+            if regular_past(verb, base)
+                || (matches!(prefix, "i saw " | "i watched " | "i noticed ")
+                    && regular_past(base, verb))
+            {
+                return Some(line);
             }
             let replay = format!("I {}", action.replace("your ", "my "));
             let normalized = Engine::visible_player_action(&replay)

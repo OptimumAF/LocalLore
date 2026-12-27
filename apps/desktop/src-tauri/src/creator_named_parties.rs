@@ -500,7 +500,16 @@ pub(crate) async fn creator_named_parties_for_player(
             // The player, not the model, decides whether another person hears
             // this request. No listener is granted by the preview itself.
             if !indirect && listeners.is_empty()
-                && super::visit_question::indirect_topic(&selected.name, &draft).is_some()
+                && (super::visit_question::indirect_topic(&selected.name, &draft).is_some()
+                    || (vocative.is_none_or(|person| person.id == selected.id)
+                        && people.iter().any(|person| {
+                            person.id != selected.id
+                                && super::visit_question::suggestion_topic(&person.name, &draft).is_some()
+                                && host.creator_wayfinding_scene(
+                                    &session, &scope, revision, &speaker, &draft,
+                                    std::slice::from_ref(&person.id),
+                                ).is_ok_and(|scene| scene.visit_listeners.contains(&person.name))
+                        })))
             {
                 return Some(Parties {
                     speaker: selected.id.clone(),

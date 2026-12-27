@@ -213,15 +213,9 @@ pub(super) fn indirect_topic(speaker: &str, draft: &str) -> Option<String> {
     target(speaker, ["him", "her", "them"].into_iter(), draft).map(|(_, topic)| topic)
 }
 
-// A companion can bring up a new idea with an explicitly selected listener.
-// Never use this reading to add a listener, quote the earlier private visit
-// or turn the player's separate promise into an observation.
-fn offered_idea<'a>(
-    scene: &'a WayfindingScene,
-    draft: &str,
-    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
-) -> Option<(&'a str, String)> {
-    let [listener] = scene.visit_listeners.as_slice() else { return None };
+// Finding a possible listener can offer a choice, never authorize it.
+// Preview and performance use the same clause and privacy boundaries.
+pub(super) fn suggestion_topic(listener: &str, draft: &str) -> Option<String> {
     let clause = draft.split(['.', '!', '?']).next()?;
     let words = named_parties::tokens(clause);
     let name = named_parties::tokens(listener);
@@ -236,11 +230,24 @@ fn offered_idea<'a>(
     {
         return None;
     }
+    Some(topic.join(" "))
+}
+
+// A companion can bring up a new idea with an explicitly selected listener.
+// Never use this reading to add a listener, quote the earlier private visit
+// or turn the player's separate promise into an observation.
+fn offered_idea<'a>(
+    scene: &'a WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(&'a str, String)> {
+    let [listener] = scene.visit_listeners.as_slice() else { return None };
+    let topic = suggestion_topic(listener, draft)?;
     let kind = super::division::ask_model(
         format!("Is the visitor asking you to share a suggestion with a listener now (idea), report something you saw (memory), or neither (other)? A plan is an idea. Never share if told to wait. Visitor: {}", json!(draft)),
         "decision", &["idea", "memory", "other"], 16, generate,
     )?;
-    (kind == "idea").then(|| (listener.as_str(), topic.join(" ")))
+    (kind == "idea").then(|| (listener.as_str(), topic))
 }
 
 pub(super) fn speak(
@@ -330,7 +337,7 @@ pub(super) fn speak(
         // into a question about one witness's sightline. Keep that
         // instruction for collective decisions only.
         let prompt = if pitch && attempt == 0 {
-            format!("An idea to try: {topic}. Ask me for my opinion of the idea. Make it a short question using the full phrase and no answers.")
+            format!("Someone proposes: {topic}. Ask if I would like to try the proposed method. Address me as you. One short spoken question using the method, no names or answers.")
         } else if pitch {
             format!("Your friend's suggestion: {topic}. Ask them if the idea would work. Mention the actual method. Just the question, no names.")
         } else if solo && attempt == 0 {
@@ -443,7 +450,7 @@ pub(super) fn respond(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let question = scene.question_for_me.as_deref()?;
+    let (visitor, question) = scene.question_for_me.as_ref()?;
     let prompt = draft.trim();
     let body = prompt
         .split_once(',')
@@ -524,10 +531,22 @@ pub(super) fn respond(
         && !tail.contains('?')
         && !body.contains(['“', '"'])
         && locallore::engine::Engine::visible_player_action(draft).is_none();
+    // The host bound the speaker to the exact question everybody heard.
+    // A player can refer to the visitor's suggestion by name. A separate
+    // question about that person isn't an invitation to answer for them.
+    let named_follow = !pending && !echoed && body.ends_with('?')
+        && terms.len() <= 14 && !body.contains(['.', '!', '\n', '“', '"'])
+        && terms.contains(named_parties::tokens(visitor).first()?)
+        && locallore::engine::Engine::visible_player_action(draft).is_none()
+        && super::division::ask_model(
+            format!("A visitor asked you a question. Classify the follow-up.\nWhere is Lee? -> other\nWould you try Lee's suggestion? -> answer\nWhat is Lee holding? -> other\nHow do you feel about what Lee said? -> answer\nWas Lee there? -> other\n{body} ->"),
+            "decision", &["answer", "other"], 16, &mut generate,
+        ).as_deref() == Some("answer");
     if !body.ends_with('?')
         || terms.is_empty()
         || !pending
             && !echoed
+            && !named_follow
             && (terms.len() > 9
                 || !terms.iter().all(|w| {
                     matches!(

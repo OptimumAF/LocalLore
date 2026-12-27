@@ -2733,15 +2733,16 @@ pub(super) fn job_status(
         let shifted = Engine::reciprocal_task(job);
         let task = shifted.as_deref().unwrap_or(job);
         let topic = ask_model(format!(
-            "They ask {}. Your earlier commitment: {}. Is this checking your readiness (timing), giving a new instruction (request), or changing subject (other)?",
-            json!(question), json!(role.answer)), "topic", &["timing","request","other"], 16, &mut generate)?;
+            "Your friend asks {}. Does this question ask if you are next or prepared for your job? timing = whose turn it is or readiness. request = they say to perform an action. other = unrelated subject.",
+            json!(question)), "topic", &["timing","request","other"], 16, &mut generate)?;
         if topic == "timing" {
             let prompt = format!("You are {}. You agreed to {}. They ask {}. Tell them whether you are ready to do that exact job. You have not begun. One brief first person sentence. Keep the full task.", scene.speaker, json!(task), json!(question));
             if let Some(line) = utter(prompt, &mut generate) {
                 let lower = line.to_lowercase().replace('’', "'");
                 let line_end = lower.trim_end_matches(['.', '!']);
+                let line_end = line_end.strip_suffix(" yet").or_else(|| line_end.strip_suffix(" now")).unwrap_or(line_end);
                 if let Some(lead) = line_end.strip_suffix(&task.to_lowercase()) {
-                    if lead.trim_end().ends_with("ready to") && lead.contains('i')
+                    if lead.trim_end().ends_with("ready to") && lead.split_whitespace().any(|w| matches!(w, "i" | "i'm"))
                         && !lead.contains(['.', '!', '?', ';', '\n'])
                         && !scene.assigns_self_as_other(&line)
                     {
@@ -2970,14 +2971,15 @@ pub(super) fn pending_answer(
                 utter_with_minimum(prompt.clone(), 2, &mut generate)
             } else {
                 let schema = json!({"type":"object","properties":{"reply":{"type":"string",
-                    "pattern":r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$"}},
+                    "pattern":if pass == 1 { r"^I('ll| will) wait( for [^,;?!.\n]{1,45})?[.!]$" }
+                    else { r"^I('ll| will) wait[^,;?!.\n]{0,10}[.!]$" }}},
                     "required":["reply"],"additionalProperties":false});
                 let raw = generate(Generation {
                     role: Role::Narrator,
                     prompt: if pass == 1 { prompt.clone() } else {
                         // A named bystander in the explanation is not the
                         // person who volunteered to do the player's part.
-                        format!("Your partner says {}. They will handle their own action first. Tell your partner you will wait. Address your partner as you. Do not add conditions. Keep the reason brief or omit it.", json!(draft))
+                        format!("You need to wait. Your partner says {}. Promise only to wait for your partner. Refer to the partner as you. Use at most five words.", json!(draft))
                     },
                     schema: Some(schema), max_tokens: 94,
                 }).ok()?;

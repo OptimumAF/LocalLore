@@ -3371,15 +3371,10 @@ impl Engine {
         // A new condition would change what releases the helper. Accept
         // a shorter account, but keep its participants and actions in
         // source order rather than treating a shared name as sufficient.
-        // The waiting helper can address the player directly. Keep the
-        // player's own verb (and its object) in order. Never substitute
-        // a third person's task, or turn a reason into an observed fact.
-        if let Some(action) = line.split_once(" wait for you to ").map(|(_, a)| a) {
-            let action = words(action).collect::<Vec<_>>();
-            let source = words(draft).collect::<Vec<_>>();
-            return !action.is_empty() && source.windows(action.len()).enumerate().any(|(i, part)| {
-                part == action && source[..i].ends_with(&["i".into(), "want".into(), "to".into()])
-            });
+        // Addressing the player directly adds no third party or condition.
+        // Longer explanations still need the named terms in source order.
+        if tokens.clone().eq(["for", "you"]) {
+            return true;
         }
         let mut source = words(draft);
         tokens.all(|term| {

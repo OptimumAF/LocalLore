@@ -9,6 +9,7 @@
 #include "schema_order.h"
 #include "worker_launch.h"
 #include "worker_generation.h"
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -37,6 +38,9 @@ static clock_type::time_point deadline;
 static std::atomic<uint32_t> model_loads{0}, contexts_created{0};
 static std::atomic<uint32_t> abort_callbacks{0};
 static std::mutex output_lock;
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+static bool evaluation_thinking = false;
+#endif
 static bool interrupted() { return cancelled.load() || clock_type::now() >= deadline; }
 static void checkpoint() { if (interrupted()) throw failure("cancelled"); }
 static double elapsed(clock_type::time_point start) { return std::chrono::duration<double,std::milli>(clock_type::now()-start).count(); }
@@ -59,9 +63,24 @@ static json parse(const std::string & raw) {
         return true;
     });
 }
+#ifdef LOCALLORE_VULKAN_WORKER
+#include "vulkan.inc"
+#endif
 #include "generate.inc"
+#ifdef LOCALLORE_CONFIGURED_WORKER
+#include "configured_memory.inc"
+static constexpr size_t request_frame_bytes = 512 * 1024;
+static constexpr uint32_t max_context_tokens = 32768;
+#else
+static constexpr size_t request_frame_bytes = 32768;
+#endif
 
-static int worker(const std::string & model_path) {
+static int worker(const std::string & model_path, uint32_t context_tokens = 4096) {
+#ifdef LOCALLORE_VULKAN_WORKER
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    // Resolve the OS loader from System32, with no search of player directories.
+    if (!LoadLibraryExW(L"vulkan-1.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return 3;
+#endif
     common_log_pause(common_log_main());
     llama_log_set([](ggml_log_level,const char *,void *){},nullptr);
     llama_backend_init();
@@ -73,7 +92,7 @@ static int worker(const std::string & model_path) {
     char byte;
     while (std::cin.get(byte)) {
         if (byte != '\n') {
-            if (raw.size() >= 32768) break;
+            if (raw.size() >= request_frame_bytes) break;
             raw.push_back(byte); continue;
         }
         uint64_t id = 0;
@@ -109,7 +128,19 @@ static int worker(const std::string & model_path) {
                     if (op=="load") {
                         if (model) throw failure("busy");
                         const auto started=clock_type::now();
-                        auto mp=llama_model_default_params(); mp.n_gpu_layers=0;
+                        auto mp=llama_model_default_params();
+#ifdef LOCALLORE_VULKAN_WORKER
+                        auto offload = fit_vulkan(model_path, mp, context_tokens);
+                        mp.devices = offload.devices.data();
+                        mp.tensor_split = offload.tensor_split.data();
+                        mp.tensor_buft_overrides = offload.overrides.data();
+                        running_device = offload.devices[0];
+#else
+                        mp.n_gpu_layers=0;
+#endif
+#ifdef LOCALLORE_CONFIGURED_WORKER
+                        check_host_memory(model_path, mp, context_tokens);
+#endif
                         mp.progress_callback=[](float,void *) { const bool stop=interrupted(); if(stop) ++abort_callbacks; return !stop; };
                         model.reset(llama_model_load_from_file(model_path.c_str(),mp));
                         checkpoint();
@@ -117,7 +148,10 @@ static int worker(const std::string & model_path) {
                         ++model_loads;
                         result=response(nullptr); result["metrics"]["load_ms"]=elapsed(started);
                         result["metrics"]["total_ms"]=elapsed(started);
-                    } else result=generate(model.get(),req["generation"],limits);
+#ifdef LOCALLORE_VULKAN_WORKER
+                        result["text"] = offload.details.dump();
+#endif
+                    } else result=generate(model.get(),req["generation"],limits,context_tokens);
                 } catch (const failure & e) { result=response(e.what()); }
                   catch (...) { result=response("runtime_failed"); }
                 // Publish only after per-call RAII contexts/samplers have been destroyed.
@@ -133,13 +167,35 @@ static int worker(const std::string & model_path) {
 }
 #ifdef _WIN32
 int wmain(int argc,wchar_t **argv) {
+#ifdef LOCALLORE_CONFIGURED_WORKER
+    if (argc!=5 || std::wstring(argv[1])!=L"--model" || std::wstring(argv[3])!=L"--context") return 2;
+    const std::wstring context_arg(argv[4]);
+    if (context_arg.size() < 4 || context_arg.size() > 5 || context_arg.front() == L'0') return 2;
+    uint32_t context_tokens = 0;
+    for (const wchar_t digit : context_arg) {
+        if (digit < L'0' || digit > L'9') return 2;
+        context_tokens = context_tokens * 10 + (digit - L'0');
+    }
+    if (context_tokens < 4096 || context_tokens > max_context_tokens) return 2;
+#else
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    if (argc==4 && std::wstring(argv[3])==L"--thinking") { evaluation_thinking = true; --argc; }
+#endif
     if (argc!=3 || std::wstring(argv[1])!=L"--model") return 2;
+    constexpr uint32_t context_tokens = 4096;
+#endif
     const int count=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,nullptr,0,nullptr,nullptr);
     if (!count) return 2;
     std::string path(count,'\0');
     WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,argv[2],-1,&path[0],count,nullptr,nullptr); path.pop_back();
-    return worker(path);
+    return worker(path, context_tokens);
 }
 #else
-int main(int argc,char **argv) { if (argc!=3 || std::string(argv[1])!="--model") return 2; return worker(argv[2]); }
+int main(int argc,char **argv) {
+#ifdef LOCALLORE_DIALOGUE_EVALUATION
+    if (argc==4 && std::string(argv[3])=="--thinking") { evaluation_thinking = true; --argc; }
+#endif
+    if (argc!=3 || std::string(argv[1])!="--model") return 2;
+    return worker(argv[2]);
+}
 #endif

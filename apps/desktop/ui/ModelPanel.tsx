@@ -1,5 +1,6 @@
 import type { Controller } from "./controller";
 import type { ModelState, State } from "./model";
+import { activeModelBackend, modelPackageRecovery } from "./player-model-status";
 
 export function importFailureMessage(
     model: ModelState,
@@ -47,32 +48,44 @@ export function ModelPanel({
 }) {
     if (!s.modelShown) return null;
     const model = s.model;
+    const pickerUnavailable = model?.file_picker_available === false;
+    const loadLabel = model?.hardware_acceleration
+        ? "Load model"
+        : "Load CPU model";
+    const backend = !s.modelBusy && activeModelBackend(model);
     return (
         <section className="model-panel" aria-label="Local model management">
             <h2>Local model</h2>
             <p>
-                Experimental Windows x64 CPU profile. One verified Qwen3-0.6B
+                Experimental Windows x64 profile. One verified Qwen3-0.6B
                 Q8_0 model serves separate director and narrator contexts.
                 Constrained English scene actions only. Quality and offline
                 qualification remain pending. No downloads or cloud fallback.
             </p>
-            <p>
-                Import copies approximately 640 MB into app-local storage. Only
-                the approved artifact is accepted; your source file stays
-                unchanged.
-            </p>
+            {model &&
+                (pickerUnavailable ? (
+                    <p>This session uses installed model files.</p>
+                ) : (
+                    <p>
+                        Import copies approximately 640 MB into app-local storage.
+                        Only the approved artifact is accepted; your source file
+                        stays unchanged.
+                    </p>
+                ))}
             <div className="export-actions">
-                <button
-                    disabled={s.modelBusy || model?.resident}
-                    onClick={() => void c.modelAction("model_import")}
-                >
-                    Choose GGUF & import local copy
-                </button>
+                {model && !pickerUnavailable && (
+                    <button
+                        disabled={s.modelBusy || model.resident}
+                        onClick={() => void c.modelAction("model_import")}
+                    >
+                        Choose GGUF & import local copy
+                    </button>
+                )}
                 <button
                     disabled={s.modelBusy || !model?.imported || model.resident}
                     onClick={() => void c.modelAction("model_load")}
                 >
-                    Load CPU model
+                    {loadLabel}
                 </button>
                 <button
                     disabled={s.modelBusy || !model?.resident}
@@ -104,6 +117,10 @@ export function ModelPanel({
                     : (model?.phase ?? "Checking status")}
                 {s.modelBusy ? ` - ${model?.percent ?? 0}%` : ""}
             </p>
+            {backend && <p>Active backend: {backend}</p>}
+            {pickerUnavailable && !model?.imported && !model?.error && (
+                <p role="alert">{modelPackageRecovery}</p>
+            )}
             {s.modelBusy && (
                 <progress
                     max={100}
@@ -119,8 +136,17 @@ export function ModelPanel({
                             Unload model to retry cleanup before loading another
                             model.
                         </>
+                    ) : pickerUnavailable ? (
+                        <>
+                            {model.error}.{" "}
+                            {model.resident
+                                ? "Unload the model to finish stopping it before loading again."
+                                : model.imported
+                                  ? "Retry loading after checking the installed runtime."
+                                  : modelPackageRecovery}
+                        </>
                     ) : (
-                        (importFailureMessage(model) ?? (
+                        (importFailureMessage(model, undefined, loadLabel) ?? (
                             <>
                                 {model.error}. Choose the approved artifact,
                                 free disk space or retry loading. Real-model

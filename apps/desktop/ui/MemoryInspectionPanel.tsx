@@ -1,6 +1,14 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { MemoryInspectionController } from "./memory-inspection-controller";
-import type { MemoryInspectionContext } from "./memory-inspection-model";
+import {
+    memorySourceIdentity,
+    type MemoryInspectionContext,
+    type MemorySourceRef,
+} from "./memory-inspection-model";
+import type { RowV2 } from "./v2-view-model";
+
+import { MemoryActorRecap } from "./MemoryActorRecap";
+import { MemoryRangeRecap } from "./MemoryRangeRecap";
 
 const words = (value: string) => value.replaceAll("_", " ");
 const inert = {
@@ -8,6 +16,18 @@ const inert = {
     overflowWrap: "anywhere" as const,
     maxWidth: "100%",
 };
+
+function HistoryRow({ row }: { row: RowV2 }) {
+    return (
+        <pre
+            tabIndex={0}
+            style={{ ...inert, maxHeight: "20rem", overflow: "auto" }}
+        >
+            {JSON.stringify(row, null, 2)}
+        </pre>
+    );
+}
+
 export function MemoryInspectionPanel({
     inspection: c,
     context,
@@ -16,9 +36,55 @@ export function MemoryInspectionPanel({
     context: MemoryInspectionContext | null;
 }) {
     const state = useSyncExternalStore(c.subscribe, c.get, c.get);
-    if (!context || !c.matchesContext(context)) return null;
+    const current = !!context && c.matchesContext(context);
+    const sourceHeading = useRef<HTMLHeadingElement>(null);
+    const pendingCitation = useRef<{
+        identity: string;
+        context: MemoryInspectionContext | null;
+    } | null>(null);
+    const reply = state.source;
+    const citation = reply && memorySourceIdentity(reply.source);
+    // Reading disables the originating button. Transfer focus only for the
+    // requested citation, and yield if the reader moved while IPC was pending.
+    useLayoutEffect(() => {
+        const wanted = pendingCitation.current;
+        if (!wanted) return;
+        const cancel = () => { pendingCitation.current = null; };
+        if (!current || wanted.context !== state.context || c.get() !== state) {
+            cancel();
+            return;
+        }
+        if (state.busy && state.action === "source") {
+            const events = new AbortController();
+            const options = { capture: true, signal: events.signal };
+            document.addEventListener("focusin", cancel, options);
+            document.addEventListener("pointerdown", cancel, options);
+            document.addEventListener("keydown", cancel, options);
+            window.addEventListener("blur", cancel, { signal: events.signal });
+            return () => events.abort();
+        }
+        cancel();
+        if (wanted.identity === citation) sourceHeading.current?.focus();
+    }, [c, current, state, citation]);
+    if (!context || !current) return null;
+    function follow(ref: MemorySourceRef) {
+        if (!c.canRead() || !c.matchesContext(context)) return;
+        pendingCitation.current = {
+            identity: memorySourceIdentity(ref),
+            context: state.context,
+        };
+        void c.source(ref);
+    }
     const coverage = state.packets?.coverage,
         selected = state.selected;
+    // Search can also return sequence hits in other scopes or nested data.
+    // The checked reply guarantees at least one event with the full identity.
+    const cited = reply?.page.rows.find(
+        (row) =>
+            row.kind === "event" &&
+            memorySourceIdentity(row.event) === citation,
+    );
+    const related = reply?.page.rows.filter((row) => row !== cited) ?? [];
     return (
         <section
             aria-labelledby="memory-inspection-title"
@@ -140,8 +206,51 @@ export function MemoryInspectionPanel({
             {state.entries && (
                 <div aria-label="Extractive packet entries">
                     <h3>Packet entries</h3>
+                    {selected && (
+                        <MemoryRangeRecap
+                            pages={state.entryPages}
+                            packet={selected}
+                            enabled={c.canRead()}
+                            read={(page, ref) => {
+                                if (!c.matchesContext(context)) return;
+                                c.reviewEntryPage(page);
+                                if (c.get().entries === page)
+                                    follow(ref);
+                            }}
+                        />
+                    )}
+                    {selected && (
+                        <MemoryActorRecap
+                            page={state.entries}
+                            through={selected.through_revision}
+                            enabled={c.canRead()}
+                            read={(ref) => {
+                                if (c.get().entries === state.entries) follow(ref);
+                            }}
+                        />
+                    )}
                     {state.entries.total === 0 && (
                         <p>No eligible entries in this packet.</p>
+                    )}
+                    {state.entryPages.length > 1 && (
+                        <nav aria-label="Entry pages already read">
+                            {state.entryPages.map((page, index) => (
+                                <button
+                                    key={index}
+                                    aria-current={
+                                        state.entries === page
+                                            ? "page"
+                                            : undefined
+                                    }
+                                    disabled={
+                                        !c.canRead() || state.entries === page
+                                    }
+                                    onClick={() => c.reviewEntryPage(page)}
+                                >
+                                    Page {index + 1}
+                                </button>
+                            ))}
+                        </nav>
                     )}
                     <ol>
                         {state.entries.rows.map((row) => {
@@ -178,7 +287,7 @@ export function MemoryInspectionPanel({
                                                 <button
                                                     disabled={!c.canRead()}
                                                     onClick={() =>
-                                                        void c.source(ref)
+                                                        follow(ref)
                                                     }
                                                 >
                                                     Read source{" "}
@@ -204,52 +313,56 @@ export function MemoryInspectionPanel({
                     </button>
                 </div>
             )}
-            {state.source && (
-                <div aria-label="Actual shared history source">
-                    <h3>Original scope and event</h3>
+            {reply && cited?.kind === "event" && (
+                <section
+                    key={citation}
+                    aria-label="Actual shared history source"
+                >
+                    <h3 ref={sourceHeading} tabIndex={-1}>Original scope and event</h3>
                     <p>
-                        {state.source.source.scope.story} /{" "}
-                        {state.source.source.scope.branch} · event{" "}
-                        {state.source.source.sequence}. Exact scope and sequence
-                        matched an actual returned event.
+                        {reply.source.scope.story} / {reply.source.scope.branch}{" "}
+                        · event {reply.source.sequence}. Exact scope and
+                        sequence matched an actual returned event.
                     </p>
                     <p>
                         Selected story {context.scope.story} /{" "}
-                        {context.scope.branch}. Selected head{" "}
-                        {state.source.head}; inspected completed revision{" "}
-                        {state.source.page.revision}. Observer: Player (
-                        {state.source.observer}).
+                        {context.scope.branch}. Selected head {reply.head};
+                        inspected completed revision {reply.page.revision}.
+                        Observer: Player ({reply.observer}).
                     </p>
-                    <ol>
-                        {state.source.page.rows.map((row, index) => (
-                            <li key={`${row.kind}-${index}`}>
-                                {row.kind === "event" &&
-                                    row.event.consequence.effect === "said" && (
-                                        <p>
-                                            Recorded statement:{" "}
-                                            <q>{row.event.consequence.text}</q>
-                                        </p>
-                                    )}
-                                <pre
-                                    tabIndex={0}
-                                    style={{
-                                        ...inert,
-                                        maxHeight: "20rem",
-                                        overflow: "auto",
-                                    }}
-                                >
-                                    {JSON.stringify(row, null, 2)}
-                                </pre>
-                            </li>
-                        ))}
-                    </ol>
-                    {state.source.page.next_cursor && (
+                    {cited.event.consequence.effect === "said" && (
+                        <p>
+                            Recorded statement by{" "}
+                            <bdi>{cited.event.consequence.speaker}</bdi>:{" "}
+                            <q style={inert}>{cited.event.consequence.text}</q>
+                        </p>
+                    )}
+                    <HistoryRow row={cited} />
+                    {related.length > 0 && (
+                        <details>
+                            <summary>
+                                Other history search results ({related.length})
+                            </summary>
+                            <p>
+                                These rows also matched the search. Only the
+                                event above supports this citation.
+                            </p>
+                            <ol>
+                                {related.map((row, index) => (
+                                    <li key={index}>
+                                        <HistoryRow row={row} />
+                                    </li>
+                                ))}
+                            </ol>
+                        </details>
+                    )}
+                    {reply.page.next_cursor && (
                         <p>
                             More eligible matching rows exist. This source read
                             shows the first bounded page.
                         </p>
                     )}
-                </div>
+                </section>
             )}
             <p>
                 Job status is separate and is not inferred from these packets.

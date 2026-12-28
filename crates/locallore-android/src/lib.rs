@@ -38,6 +38,10 @@ const MAX_TURNS: usize = 64;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Keep the existing request representation at the Android boundary."
+)]
 enum Control {
     Create {
         version: u16,

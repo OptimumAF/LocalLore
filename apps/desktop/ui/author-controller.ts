@@ -732,6 +732,7 @@ export class AuthorController {
             return;
         try {
             await this.effects.openChild({ ...outcome.scope });
+            return outcome;
         } catch (error) {
             this.fail(error);
         }

@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontFamily
@@ -111,7 +112,7 @@ internal fun LocalLoreScreen(
     val renderedControls = remember { RenderedControlLifetime() }
     DisposableEffect(renderedControls) { onDispose { renderedControls.active = false } }
     val draftScope = if (state.persistent) renderedStory?.let { PlayDraftScope(it.story, it.branch) } else null
-    val draftPending = state.persistent && renderedStory == null && (state.busy || state.recoveryRequired)
+    val draftPending = state.awaitingDraftScope
     val observedDraft = playDraft
     val resolvedDraft = observedDraft.resolve(draftScope, draftPending)
     SideEffect {
@@ -343,9 +344,11 @@ internal fun LocalLoreScreen(
                             if (archiveAvailable && state.persistent) {
                                 key(renderedControlKey) {
                                     OutlinedButton(onClick = {
-                                        if (renderedControls.active && currentRenderedState.value === state) onArchive()
-                                    }, enabled = !actionBlocked,
-                                        modifier = Modifier.testTag("story-archive")) { Text("Story archive") }
+                                        if (state.canOpenArchive && renderedControls.active && currentRenderedState.value === state) onArchive()
+                                    }, enabled = state.canOpenArchive,
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("story-archive")) {
+                                        Text(if (state.selectedStory == null) "Import story archive" else "Story archive")
+                                    }
                                 }
                             }
                             if (deletionAvailable && state.persistent && state.selectedStory != null) {
@@ -428,10 +431,19 @@ internal fun LocalLoreScreen(
                         ) {
                             Text(
                                 if (message.isPlayer) "You" else "Narrator",
-                                modifier = if (exposeTestTags) Modifier.testTag("message-role-${message.id}") else Modifier,
+                                modifier = Modifier.semantics { heading() }.then(
+                                    if (exposeTestTags) Modifier.testTag("message-role-${message.id}") else Modifier,
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            message.address?.let { address ->
+                                Text(
+                                    "Addressed to · ${address.audience}" +
+                                        (address.requestedSpeaker?.let { "\nAsked to answer · $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                             Text(
                                 message.text,
                                 modifier = Modifier.testTag("message-body-${message.id}"),
@@ -442,6 +454,9 @@ internal fun LocalLoreScreen(
                                     FontFamily.Serif
                                 },
                             )
+                            message.witnessedRecall?.let {
+                                Text("Recalled from this conversation · $it", style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                     item(key = "notice") {
@@ -483,10 +498,10 @@ internal fun LocalLoreScreen(
                                         playDraft = latest.edit(draftScope, currentDraftScope, latest.input.copy(text = text))
                                     }
                                 },
-                                onInput = { input ->
+                                onExample = {
                                     if (canEditDraft()) {
                                         playDraft = playDraft.resolve(currentDraftScope, pending = false)
-                                            .edit(draftScope, currentDraftScope, input)
+                                            .applyPotionExample(draftScope, playInput)
                                     }
                                 },
                                 sendControlKey = renderedControlKey,
@@ -581,11 +596,22 @@ internal fun LocalLoreScreen(
                     }
                 }
                 if (transcriptNavigation.showLatest) {
-                    TextButton(
-                        onClick = transcriptNavigation.latest,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            .testTag("transcript-latest"),
-                    ) { Text("Latest") }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        transcriptNavigation.replyStart?.let { goToStart ->
+                            TextButton(
+                                onClick = goToStart,
+                                modifier = Modifier.weight(1.4f).heightIn(min = 48.dp)
+                                    .testTag("transcript-reply-start")
+                                    .semantics { onClick(label = "Read the latest reply from the start", action = null) },
+                            ) { Text("Reply start") }
+                        }
+                        TextButton(
+                            onClick = transcriptNavigation.latest,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                .testTag("transcript-latest")
+                                .semantics { onClick(label = "Jump to the end of the latest message", action = null) },
+                        ) { Text("Latest") }
+                    }
                 }
                 }
             }

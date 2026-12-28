@@ -22,6 +22,15 @@ export function MemoryMaintenancePanel({
     );
     if (!context || !maintenance.matchesContext(context)) return null;
     const job = s.reply?.maintenance.job;
+    const actorLabels =
+        s.actors?.choices.map(
+            (actor) => actor.label.trim() || actor.observer,
+        ) ?? [];
+    const actorNames = actorLabels.map((label) => label.toLowerCase());
+    const selectedActor =
+        context.actorRoot && !statusOnly && s.actorSlot !== null
+            ? s.actors?.choices[s.actorSlot]
+            : undefined;
     const title = statusOnly
         ? "current-memory-job-status-title"
         : "memory-maintenance-title";
@@ -54,21 +63,56 @@ export function MemoryMaintenancePanel({
                 </dd>
                 <dt>Accepted revision</dt>
                 <dd>{context.expected_head}</dd>
-                <dt>Player</dt>
-                <dd>
-                    <code>{context.player}</code>
-                </dd>
+                {!context.actorRoot && (
+                    <>
+                        <dt>Player</dt>
+                        <dd>
+                            <code>{context.player}</code>
+                        </dd>
+                    </>
+                )}
                 <dt>Inspection observer</dt>
                 <dd>
                     <code>{context.observer}</code> ({context.view})
                 </dd>
+                {selectedActor && (
+                    <>
+                        <dt>Selected memory actor</dt>
+                        <dd>
+                            <code>{selectedActor.observer}</code>
+                            {selectedActor.observer === context.player
+                                ? " (player)"
+                                : " (character)"}
+                        </dd>
+                        <dt>Ordinary player generation</dt>
+                        <dd>
+                            {selectedActor.observer === context.player
+                                ? "A completed player job may supply verified history. Check recorded context coverage on the accepted turn when available."
+                                : "Character maintenance job. Ordinary player generation checks the player's completed job."}
+                        </dd>
+                    </>
+                )}
                 <dt>Job status</dt>
                 <dd>{job?.status ?? (s.reply ? "No job" : "Not read")}</dd>
                 {job && (
                     <>
-                        <dt>Processed through revision</dt>
+                        <dt>Job generation</dt>
+                        <dd>{job.generation}</dd>
+                        <dt>Job basis</dt>
+                        <dd>
+                            r{job.basis_revision}
+                            {job.basis_revision < context.expected_head
+                                ? ` · earlier than accepted head r${context.expected_head}`
+                                : ""}
+                        </dd>
+                        <dt>Job progress through revision</dt>
                         <dd>
                             {job.next_from} of {job.basis_revision}
+                        </dd>
+                        <dt>Progress meaning</dt>
+                        <dd>
+                            Recorded job progress. Verified summary coverage
+                            and freshness require a separate inspection.
                         </dd>
                         {job.last_error && (
                             <>
@@ -100,8 +144,50 @@ export function MemoryMaintenancePanel({
                     accepted revision {receipt.revision}.
                 </p>
             )}
+            {context.actorRoot && !statusOnly && (
+                <div
+                    style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}
+                >
+                    <button
+                        disabled={!maintenance.canChooseActor()}
+                        onClick={() => void maintenance.readActors()}
+                    >
+                        Read available actors
+                    </button>
+                    {s.actors && (
+                        <label>
+                            Memory to maintain
+                            <select
+                                value={s.actorSlot ?? ""}
+                                disabled={!maintenance.canChooseActor()}
+                                onChange={(event) =>
+                                    maintenance.selectActor(
+                                        event.target.value === ""
+                                            ? null
+                                            : Number(event.target.value),
+                                    )
+                                }
+                            >
+                                <option value="">Choose a character</option>
+                                {s.actors.choices.map((actor, slot) => (
+                                    <option value={slot} key={actor.observer}>
+                                        {actorLabels[slot]}
+                                        {actorNames.indexOf(
+                                            actorNames[slot],
+                                        ) !==
+                                        actorNames.lastIndexOf(actorNames[slot])
+                                            ? " (" + actor.observer + ")"
+                                            : ""}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
+                </div>
+            )}
             {(!context.persistent ||
-                (context.view !== "play" &&
+                (!context.actorRoot &&
+                    context.view !== "play" &&
                     context.observer !== context.player)) && (
                 <p>
                     Open a saved story in the player view to use these controls.
@@ -159,7 +245,10 @@ export function MemoryMaintenancePanel({
                             type="checkbox"
                             checked={s.consent}
                             disabled={
-                                s.busy || !!s.operation?.running || s.uncertain
+                                s.busy ||
+                                !!s.operation?.running ||
+                                s.uncertain ||
+                                (!!context.actorRoot && s.actorSlot === null)
                             }
                             onChange={(e) =>
                                 maintenance.consent(e.target.checked)

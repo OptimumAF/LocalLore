@@ -1,10 +1,11 @@
-import { useNamedAudience } from "./useNamedAudience";
+import { handoffAddress, privateAddress, useNamedAudience } from "./useNamedAudience";
 import {
     ReaderInventory,
     ReaderRelationships,
     ReaderTimeline,
 } from "./ReaderConnections";
 import { CastDirectory } from "./CastDirectory";
+import { CreatorHistoryRecord } from "./CreatorHistoryRecord";
 import { CharacterStatus } from "./CharacterStatus";
 import {
     useEffect,
@@ -40,8 +41,9 @@ import type { CreatorEndingValue } from "./creator-play-effects";
 import {
     acceptCreatorExchange,
     closeCreator,
-    creatorCast,
     creatorActorHere,
+    creatorCast,
+    creatorDepartureAfterLine,
     creatorPlayError,
     creatorRequest,
     creatorTravelRequest,
@@ -125,6 +127,7 @@ export function CreatorSessionList({
     const [unavailable, setUnavailable] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [openingId, setOpeningId] = useState("");
+    const descriptionPrefix = useId();
     const openings = allowOpeningChoice ? creatorOpenings(title) : [];
     useEffect(() => {
         let active = true;
@@ -144,20 +147,28 @@ export function CreatorSessionList({
     }, [title.scope.story, title.scope.branch, attempt]);
 
     const names = readTimelineNames();
-    const labelCounts = new Map<string, number>();
-    const visible = rows
-        ?.filter(
-            ({ scope }) =>
-                includeOriginal || scope.branch !== title.scope.branch,
-        )
-        .map(({ scope }) => {
-            const label =
-                names.get(scopeKey(scope)) ??
-                creatorSessionName(title, scope.branch);
-            const count = (labelCounts.get(label) ?? 0) + 1;
-            labelCounts.set(label, count);
-            return { scope, name: count > 1 ? `${label} ${count}` : label };
-        });
+    const visible = rows?.filter(
+        ({ scope }) => includeOriginal || scope.branch !== title.scope.branch,
+    );
+    // Reserve actual names before numbering repeated ones. A player may
+    // already have called another branch "Rehearsal 2".
+    const labels = new Map(
+        visible?.map(({ scope }) => [
+            scope.branch,
+            names.get(scopeKey(scope)) ??
+                creatorSessionName(title, scope.branch),
+        ]),
+    );
+    const reserved = new Set(labels.values());
+    const counts = new Map<string, number>();
+    for (const [branch, label] of labels) {
+        let count = (counts.get(label) ?? 0) + 1;
+        if (count > 1) {
+            while (reserved.has(`${label} ${count}`)) count++;
+            labels.set(branch, `${label} ${count}`);
+        }
+        counts.set(label, count);
+    }
     return (
         <section className="creator-sessions" aria-label="Saved sessions">
             {!!openings.length && (
@@ -202,16 +213,34 @@ export function CreatorSessionList({
                 <p role="status">Loading saved sessions.</p>
             ) : visible.length > 0 ? (
                 <ul className="shell-timeline-list">
-                    {visible.map(({ scope, name }) => {
+                    {visible.map((row, index) => {
+                        const { scope, parent_branch, fork_revision } = row;
+                        const name = labels.get(scope.branch);
+                        const description = `${descriptionPrefix}-source-${index}`;
+                        const parent = parent_branch
+                            ? labels.get(parent_branch) ?? "an earlier session"
+                            : null;
                         return (
                             <li key={scope.branch}>
-                                <strong>{name}</strong>
+                                <div>
+                                    <strong>{name}</strong>
+                                    <small id={description}>
+                                        {!parent
+                                            ? "Original"
+                                            : fork_revision === 0
+                                              ? `Opening · From ${parent} at step 0`
+                                              : `From ${parent} at step ${fork_revision}`}
+                                        {" · Saved step "}
+                                        {row.revision}
+                                    </small>
+                                </div>
                                 {scope.branch === current ? (
                                     <span aria-current="true">Current</span>
                                 ) : (
                                     <button
                                         type="button"
                                         aria-label={`Open ${name}`}
+                                        aria-describedby={description}
                                         className="shell-secondary"
                                         disabled={opening}
                                         onClick={() => onOpen(scope.branch)}
@@ -260,6 +289,36 @@ type SheetKind =
     | "relationships"
     | "openings"
     | "abilities";
+
+// The archive carries the exchange, but local drafts and audience preferences
+// stay on the original device. Only infer a reply to one present visitor.
+function arrivalSpeaker(history: CreatorHistory) {
+    const last = history.exchanges.at(-1);
+    if (!last?.arrival || last.earlierArrivalVoices?.length) return;
+    const visitor = last.arrivalVoice?.actor;
+    if (visitor && history.creator?.direction?.partners[visitor.id]?.role === "visiting" &&
+        creatorActorHere(visitor, history.actor.placeId, history.scheduledActorPresence)) {
+        return visitor;
+    }
+}
+
+// If the player quit after committing a decision but before hearing it,
+// recover the voice on that receipt. Never resubmit the signed action.
+function decisionReply(exchange: CreatorExchange | undefined) {
+    const outcome = exchange?.creator;
+    if (outcome?.ending) {
+        // Keep a private instructor's terms out of a group conversation.
+        if (exchange?.listenerIds?.length === 1 && outcome.gameplay?.length === 1
+            && outcome.gameplay[0].title === "Invitation answered") return true;
+        if (!outcome.gameplay?.length && !outcome.stats.length && !outcome.notes.length
+            && !outcome.scenes?.length && outcome.ending.epilogue?.trim()) return true;
+    }
+    return exchange?.creator?.gameplay?.some(effect => [
+        "Invitation record", "Assignment completed", "Completed assignment",
+        "Witness offers a handoff", "Witness signs the handoff",
+        "Witness keeps the account private",
+    ].includes(effect.title)) === true;
+}
 
 type PendingExchange = { request: Request; committed: boolean; expectVoice?: boolean; arrivalDraft?: string };
 type ReaderDraft = {
@@ -388,6 +447,7 @@ function AuthoredTurn({
     title,
     session,
     ending,
+    termComplete,
     disabled,
     onOpenProfile,
     onAnswerArrival,
@@ -401,6 +461,7 @@ function AuthoredTurn({
     title: CreatorTitle;
     session: CreatorSession | null;
     ending?: CreatorEndingValue;
+    termComplete: boolean;
     disabled: boolean;
     onOpenProfile: (opener: HTMLButtonElement, person?: CreatorActor) => void;
     onAnswerArrival?: () => void;
@@ -513,6 +574,7 @@ function AuthoredTurn({
                     (original !== undefined && original !== exchange.input)
                 }
                 ending={ending}
+                termComplete={termComplete}
                 replaceReply={Boolean(
                     ending &&
                     exchange.reply &&
@@ -536,7 +598,7 @@ function AuthoredTurn({
                                             audience: {
                                                 speaker: actor.id,
                                                 listeners: creatorCast(title).filter(person =>
-                                                    exchange.witnesses?.includes(person.name)
+                                                    person.id !== actor.id && exchange.listenerIds?.includes(person.id)
                                                 ).map(person => person.id),
                                             },
                                             subject:
@@ -574,6 +636,7 @@ function AuthoredTurn({
 }
 
 function CharacterDetails({
+    onEarlier,
     actor,
     history,
     knowledge,
@@ -583,13 +646,15 @@ function CharacterDetails({
     history: CreatorHistory | null;
     knowledge: CreatorKnowledge | null;
     onOpenExchange: (boundary: number) => void;
+    onEarlier?: () => void;
 }) {
+    const older = history?.earlier ?? 0;
     const exchanges =
         history?.exchanges
             .filter(
                 (exchange) =>
                     (exchange.actor.id === actor.id ||
-                        exchange.witnesses?.includes(actor.name)) &&
+                        exchange.listenerIds?.includes(actor.id)) &&
                     !exchange.arrival,
             )
             .reverse() ?? [];
@@ -597,23 +662,65 @@ function CharacterDetails({
         ({ text }) => text === actor.confidence,
     );
     const dialogue = exchanges.filter(
-        (exchange) => exchange.creator?.input_kind !== "action",
+        (exchange) =>
+            exchange.listenerIds?.includes(actor.id) &&
+            exchange.creator?.input_kind !== "action",
     );
-    // Accepted authored effects are witnessed by the co-located player and listener.
-    const records = exchanges.flatMap(({ id, originalScope, creator }) =>
+    // Receiving an account does not make the listener its original observer.
+    const nameOf = (id: string) =>
+        history?.participants?.find((person) => person.id === id)?.name;
+    const accountLabel = (report: { observer: string; listeners: string[] }) => {
+        if (report.observer !== actor.id)
+            return "Heard from " + (nameOf(report.observer) ?? "another witness");
+        const people = report.listeners.map(nameOf).filter(Boolean);
+        return people.length ? "Shared with " + people.join(", ") : "Firsthand account";
+    };
+    // A repeated private recollection of one demonstration needs a
+    // single entry here. Every exchange is still available in Timeline.
+    const recalled = new Set<string>();
+    const records = (history?.exchanges ?? []).slice().reverse().filter(
+        (exchange) => !exchange.arrival,
+    ).flatMap(({ id, originalScope, creator, actor: addressed, listenerIds }) =>
         (creator?.gameplay ?? [])
             .filter(
-                ({ kind }) =>
+                ({ kind, testimony }) =>
+                    !!testimony ||
                     kind === "performed" ||
                     kind === "entrusted" ||
                     kind === "returned" ||
                     kind === "applied" ||
                     kind === "shared",
             )
-            .map(({ kind, title, detail, source }, index) => ({
+            // An exchange may include a wider audience than the account itself.
+            // Explicit testimony supersedes the exchange's participant list.
+            .filter(({ testimony, event_witness_ids, heard_question_by }) => {
+                if (testimony)
+                    return testimony.observer === actor.id || testimony.listeners.includes(actor.id);
+                if (heard_question_by === actor.id) return true;
+                if (event_witness_ids) return event_witness_ids.includes(actor.id);
+                return addressed.id === actor.id || listenerIds?.includes(actor.id);
+            })
+            .filter(({ kind, testimony, agreement }) => {
+                if (kind !== "lead" || !testimony || agreement == null) return true;
+                const key = JSON.stringify([originalScope, agreement, testimony.observer,
+                    testimony.listeners, testimony.evidence]);
+                if (recalled.has(key)) return false;
+                recalled.add(key);
+                return true;
+            })
+            .map(({ kind, title, detail, source, testimony, division, heard_question_by }, index) => ({
                 key: `${id}-${source}-${index}`,
-                shared: kind === "shared",
-                text: detail || title,
+                // A private recollection is recorded as a lead. A refusal
+                // to demonstrate can include testimony too. Neither made
+                // the people hearing the report witnesses of the original.
+                shared: !!testimony || kind === "shared" || heard_question_by === actor.id,
+                account: testimony ? accountLabel(testimony)
+                    : heard_question_by === actor.id ? "Asked by " + addressed.name : undefined,
+                text: !testimony && division && heard_question_by === actor.id
+                    ? `“${division.answer}”`
+                    : testimony && (testimony.observer !== actor.id || kind === "lead")
+                    ? `“${testimony.evidence}”`
+                    : detail || title,
                 source,
                 originalScope,
             })),
@@ -628,6 +735,9 @@ function CharacterDetails({
                 {knowledge?.persona && (
                     <div>
                         <p>{knowledge.persona.text}</p>
+                        {knowledge.persona.fromSeed && (
+                            <small className="sheet-dim">Starting character profile</small>
+                        )}
                         <CreatorSource
                             history={history}
                             source={knowledge.persona.source?.sequence}
@@ -644,6 +754,9 @@ function CharacterDetails({
                 <section className="sheet-section">
                     <h3>Shared privately with you</h3>
                     <p>{confidence.text}</p>
+                    {confidence.fromSeed && (
+                        <small className="sheet-dim">Starting private information</small>
+                    )}
                     <CreatorSource
                         history={history}
                         source={confidence.source?.sequence}
@@ -653,19 +766,37 @@ function CharacterDetails({
                     />
                 </section>
             )}
+            {older > 0 && (
+                <section className="sheet-section">
+                    <h3>Recent exchanges</h3>
+                    <p className="sheet-dim">
+                        This profile shows recent interactions only. Your story record
+                        includes {older === 1 ? "one earlier turn" : `${older} earlier turns`},
+                        including conversations this character may have missed.
+                    </p>
+                    {onEarlier && (
+                        <button type="button" onClick={onEarlier}>
+                            See earlier turns in Timeline
+                        </button>
+                    )}
+                </section>
+            )}
             {[false, true].map((shared) => {
                 const items = records.filter((record) => record.shared === shared);
                 return items.length > 0 && <section key={String(shared)} className="sheet-section">
                     <h3>{shared ? "What was shared" : "Witnessed actions"}</h3>
                     <ul className="sheet-records">
-                        {items.map(({ key, text, source, originalScope }) => (
+                        {items.map(({ key, text, source, originalScope, account }) => (
                             <li key={key}>
-                                <span>{text}</span>
+                                <span>
+                                    {account && <><strong>{account}</strong><br /></>}
+                                    {text}
+                                </span>
                                 <CreatorSource
                                     history={history}
                                     source={source}
                                     originalScope={originalScope}
-                                    context={`${shared ? "Shared account" : "Witnessed action"}. ${text}`}
+                                    context={`${account ?? (shared ? "Shared account" : "Witnessed action")}. ${text}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>
@@ -679,14 +810,17 @@ function CharacterDetails({
                     <ul className="sheet-records">
                         {dialogue.map((exchange) => {
                             const text = playerWords(exchange);
+                            const participation = exchange.actor.id === actor.id
+                                ? `You addressed ${actor.name}`
+                                : `Heard your exchange with ${exchange.actor.name}`;
                             return (
                                 <li key={exchange.id}>
-                                    <span>{text}</span>
+                                    <span><strong>{participation}</strong><br />{text}</span>
                                     <CreatorSource
                                         history={history}
                                         source={exchange.after}
                                         originalScope={exchange.originalScope}
-                                        context={`Witnessed player dialogue. ${text}`}
+                                        context={`${participation}. ${text}`}
                                         onOpen={onOpenExchange}
                                     />
                                 </li>
@@ -694,7 +828,7 @@ function CharacterDetails({
                         })}
                     </ul>
                 ) : (
-                    <p className="sheet-dim">No accepted dialogue yet.</p>
+                    <p className="sheet-dim">{older ? "No dialogue witnessed in recent turns." : "No direct exchange with you yet."}</p>
                 )}
             </section>
         </>
@@ -703,15 +837,27 @@ function CharacterDetails({
 
 function WorldDetails({
     actor,
+    cast,
     history,
     knowledge,
     onOpenExchange,
 }: {
     actor: CreatorActor;
+    cast: CreatorActor[];
     history: CreatorHistory | null;
     knowledge: CreatorKnowledge | null;
     onOpenExchange: (boundary: number) => void;
 }) {
+    // Compare only facts the player has actually observed. A confidence
+    // is shared with the player, not necessarily with the rest of the cast.
+    function origin(text: string) {
+        const sources = cast
+            .filter((member) => member.confidence === text)
+            .map((member) => member.name);
+        return sources.length
+            ? `Private at the start · ${sources.join(", ")}`
+            : "Starting story information";
+    }
     const notes = history?.creator?.notes;
     const stats = history?.creator?.stats;
     return (
@@ -720,13 +866,17 @@ function WorldDetails({
                 <h3>{actor.place}</h3>
                 {knowledge?.facts.length ? (
                     <ul className="sheet-records">
-                        {knowledge.facts.map(({ id, text, source }) => (
+                        {knowledge.facts.map(({ id, text, source, fromSeed }) => (
                             <li key={id}>
                                 <span>{text}</span>
+                                {fromSeed && (
+                                    <small className="sheet-dim">{origin(text)}</small>
+                                )}
                                 <CreatorSource
                                     history={history}
                                     source={source?.sequence}
                                     originalScope={source?.original_scope}
+                                    context={`Observed world information. ${text}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>
@@ -753,6 +903,7 @@ function WorldDetails({
                                     <CreatorSource
                                         history={history}
                                         source={source}
+                                        context={`Story stat: ${name}`}
                                         onOpen={onOpenExchange}
                                     />
                                 </dd>
@@ -775,6 +926,7 @@ function WorldDetails({
                                 <CreatorSource
                                     history={history}
                                     source={source}
+                                    context={`Discovered note: ${title}`}
                                     onOpen={onOpenExchange}
                                 />
                             </li>
@@ -800,10 +952,11 @@ function Abilities({
                 Techniques you learn from characters appear here.
             </p>
         );
-    const link = (source: number) => (
+    const link = (source: number, context: string) => (
         <CreatorSource
             history={history}
             source={source}
+            context={context}
             onOpen={onOpenExchange}
         />
     );
@@ -811,7 +964,7 @@ function Abilities({
         <section className="sheet-section" key={source}>
             <h3>{name}</h3>
             <p>
-                Learned from {teacher}. {link(source)}
+                Learned from {teacher}. {link(source, `${name} · Learned from ${teacher}`)}
             </p>
             {purpose && <p>{purpose}</p>}
             {!!activities.length && (
@@ -830,7 +983,7 @@ function Abilities({
                                     <br />
                                     {purpose}
                                 </span>
-                                {link(event)}
+                                {link(event, `${name} · ${kind} · ${actor} · ${purpose}`)}
                             </li>
                         ),
                     )}
@@ -885,6 +1038,9 @@ function CreatorConversation({
         { target: number } | { restore: ReadingPosition } | null
     >(null);
     const composer = useRef<HTMLTextAreaElement>(null);
+    const editWordingButton = useRef<HTMLButtonElement>(null);
+    const focusInterpretation = useRef(false);
+    const interpretationPrompt = useId();
     const focusDraft = useRef(Boolean(initialDraft));
     const feed = useRef<HTMLDivElement>(null);
     const follow = useRef(true);
@@ -894,9 +1050,14 @@ function CreatorConversation({
     const sheetPlace = useRef<ReadingPosition | null>(null);
     const sending = useRef(false);
     const { text: draft, pending, original, clarification } = readerDraft;
+    const interpreting = Boolean(clarification && !pending && !busy);
     const persona = useAuthoredPersona({ story: title.scope.story, branch });
     const playerName = persona.name || history?.playerName || "You";
     const invalid = utf8.encode(draft).length > byteLimit;
+    const course = history?.creator?.advancement;
+    const completedAt = course?.invitation_source && course.performance_source
+        ? Math.max(course.invitation_source, course.performance_source)
+        : undefined;
     const ending = history?.creator?.ending;
     const endingExchange =
         ending &&
@@ -922,6 +1083,7 @@ function CreatorConversation({
         : "Local dialogue unavailable · Your draft stays here";
     const direct = title.kind === "character";
     const [invited, setInvited] = useState<string[]>([]);
+    const [draftSource, setDraftSource] = useState<{ speaker: string; session: string; revision: number }>();
     const cast = creatorCast(title, history?.creator?.direction, history?.timedVisitor);
     const actor = history?.actor ?? cast[0];
     const character = cast.find(({ id }) => id === characterId) ?? actor;
@@ -929,6 +1091,10 @@ function CreatorConversation({
     const present = cast.filter((person) =>
         creatorActorHere(person, actor.placeId, history?.scheduledActorPresence),
     );
+    const otherDraft = draftSource && !composerLocked && !interpreting &&
+        draftSource.session === session?.session && draftSource.revision === session.revision
+        ? present.find(person => person.id === draftSource.speaker)
+        : undefined;
     const listeners = present
         .filter(
             (person) => person.id !== actor.id && invited.includes(person.id),
@@ -979,7 +1145,10 @@ function CreatorConversation({
         void saveDraft(readerDraft, draftKey.current, actor, false, next);
     }
     function address(person: CreatorActor) {
-        if (!history || composerLocked || !draftKey.current) return;
+        if (!history || !session || composerLocked || !draftKey.current || person.id === actor.id) return;
+        setDraftSource(draft.trim()
+            ? { speaker: actor.id, session: session.session, revision: session.revision }
+            : undefined);
         setInvited([]);
         setHistory({ ...history, actor: person });
         void saveDraft(
@@ -996,14 +1165,55 @@ function CreatorConversation({
         );
     }
 
+    function useOtherDraft() {
+        const key = draftKey.current;
+        if (!otherDraft || !key || composerLocked) return;
+        if (draft) {
+            focusDraft.current = true;
+            address(otherDraft);
+            return;
+        }
+        const text = readLocalDraft(key).text[draftSlots(title, otherDraft).reply];
+        if (!text) return;
+        setDraftSource(undefined);
+        focusDraft.current = true;
+        void saveDraft({ text, pending: null });
+    }
+
     const readDestination = (text: string) => creatorWrittenDestination(
         text, writtenDestinations, present, history?.creator?.direction?.partners ?? {},
+        history && !listeners.length ? { speaker: actor, exchanges: history.exchanges } : undefined,
     );
     const writtenDestination = readDestination(draft);
     const deferredHandoff = writtenDestination ? undefined : creatorTravelHandoff(draft, readDestination);
-    const namedAudience = useNamedAudience(session, actor, present, listeners, draft,
-        !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && !readerDraft.clarification,
-        !pending && (!session || waitingForModel));
+    const departure = !direct && !writtenDestination && !deferredHandoff && !readerDraft.confirmed
+        ? creatorDepartureAfterLine(draft, readDestination) : undefined;
+    const splitLabel = "Send the first part";
+    const beforeLeaving = departure && clarification?.candidates.find(option =>
+        option.label === splitLabel && option.text === departure.line);
+    const firstPart = beforeLeaving ?? clarification?.candidates.find(option =>
+        option.label === "Send the cue first" && draft.trimStart().startsWith(option.text));
+    const remaining = beforeLeaving && departure
+        ? departure.departure
+        : firstPart
+          ? draft.trimStart().slice(firstPart.text.length).replace(/^;?\s*/u, "")
+          : "";
+    const aside = !direct && !pending ? privateAddress(draft, cast, present, actor) : undefined;
+    const handoff = !direct && !pending && !aside && !deferredHandoff
+        ? handoffAddress(draft, cast, present) : undefined;
+    const handoffListeners = listeners.length
+        ? [actor.id, ...listeners].filter(id => id !== handoff?.target?.id) : [];
+    const handoffNames = present.filter(person => handoffListeners.includes(person.id)).map(person => person.name);
+    const handoffLabel = handoff?.target
+        ? `To ${handoff.target.name}${handoffNames.length ? " · heard by " + handoffNames.join(", ") : " · private"}`
+        : handoff?.problem ? "Check the recipient" : undefined;
+    const asideLabel = aside?.target ? `To ${aside.target.name} · private`
+        : aside?.problem ? "Private · check the listener" : undefined;
+    const visiting = !pending && !direct && !aside && !clarification &&
+        history?.creator?.direction?.partners[actor.id]?.role === "visiting";
+    const namedAudience = useNamedAudience(session, actor, present, listeners, departure?.line ?? draft,
+        !aside && !handoff && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
+        !pending && (!session || waitingForModel), visiting);
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
         ? history?.exchanges.find(({ id }) => id === pending.request.turn)
@@ -1015,6 +1225,12 @@ function CreatorConversation({
         ? cast.filter(({ id }) => id !== pendingSpeaker && pendingIntent.value.audience.includes(id)).map(({ name }) => name)
         : []);
     const savedAudience = addressed ? `To ${addressed.name}${pendingListeners.length ? " · heard by " + pendingListeners.join(", ") : " · private"}` : undefined;
+    // The toolbar selects defaults. A named recipient or private aside
+    // can change this turn alone. Don't label that draft with the defaults.
+    const defaultAudience = `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`;
+    const effectiveAudience = savedAudience ?? asideLabel ?? handoffLabel ?? namedAudience.label ?? defaultAudience;
+    const retryAudience = namedAudience.retry;
+    const showTurnAudience = !direct && !aloneHere && effectiveAudience !== defaultAudience;
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
         ({ id }) => id === (selectedOpening?.image_id ?? "cover"),
@@ -1118,13 +1334,14 @@ function CreatorConversation({
                 "dialogue:address": owner.id,
                 "dialogue:first-local-reply": value.pending?.expectVoice ? request?.turn : undefined,
                 "dialogue:arrival-draft": value.pending?.arrivalDraft,
+                "dialogue:private-target": request?.intent.kind === "dialogue"
+                    ? request.intent.value.audience[0] : undefined,
                 "dialogue:solo-travel": movement?.op === "move_alone" ? "yes" : undefined,
-                "dialogue:listeners":
-                    request?.intent.kind === "group_dialogue"
-                        ? request.intent.value.audience
-                              .filter((id) => id !== owner.id)
-                              .join(",")
-                        : audience.join(",") || undefined,
+                // A turn may add a listener or address someone other than the
+                // toolbar speaker. Retrying it must not change the next draft.
+                "dialogue:listeners": audience.join(",") || undefined,
+                "dialogue:group-targets": request?.intent.kind === "group_dialogue"
+                    ? JSON.stringify(request.intent.value.audience) : undefined,
                 [slots.reply]: value.text,
                 [slots.original]: value.original,
                 [slots.confirmed]: value.confirmed
@@ -1182,7 +1399,14 @@ function CreatorConversation({
                 const restored = readLocalDraft(key);
                 const edited = incomingDraft.current && !restored.text["dialogue:address"] ? editAudience : undefined;
                 const address = edited?.speaker ?? restored.text["dialogue:address"];
-                const invited = edited?.listeners ?? restored.text["dialogue:listeners"]?.split(",") ?? [];
+                const groupTargets = restored.text["dialogue:group-targets"];
+                const previousListeners = restored.text["dialogue:listeners"]?.split(",") ?? [];
+                // Older pending group requests saved their actual recipients in
+                // the listener slot. Use those for replay only. With no record
+                // of the prior room, resume the next conversation privately.
+                const legacyGroup = restored.attempt && restored.attempt.slot !== "action" &&
+                    !restored.text["dialogue:private-target"] && !groupTargets && previousListeners.length > 0;
+                const invited = edited?.listeners ?? (legacyGroup ? [] : previousListeners);
                 const restoredCast = creatorCast(title, accepted.creator?.direction, accepted.timedVisitor);
                 const restoredActor = restoredCast.find(
                     (person) =>
@@ -1190,6 +1414,10 @@ function CreatorConversation({
                         creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence),
                 );
                 if (restoredActor) accepted.actor = restoredActor;
+                else if (!address && !invited.length && !incomingDraft.current &&
+                    !restored.attempt && !Object.keys(restored.text).length) {
+                    accepted.actor = arrivalSpeaker(accepted) ?? accepted.actor;
+                }
                 const savedListeners = restoredCast
                     .filter(
                         (person) =>
@@ -1229,11 +1457,14 @@ function CreatorConversation({
                         ({ id, before }) =>
                             id === attempt.basis && before === attempt.revision,
                     );
-                    const expectVoice = restored.text["dialogue:first-local-reply"] === attempt.basis;
+                    const privateId = !pendingMove && restored.text["dialogue:private-target"];
+                    const recipient = privateId && restoredCast.find(person => person.id === privateId);
+                    if (privateId && !recipient) throw Error("Stale");
+                    const expectVoice = restored.text["dialogue:first-local-reply"] === attempt.basis || decisionReply(exchange);
                     const storedVoice = exchange && parseSavedCreatorTurnVoice(
                         getPlayerPreference(creatorTurnVoiceKey(opened.scope, accepted.playerId, exchange)) ?? null,
                     );
-                    const needsVoice = !!exchange && expectVoice && !pendingMove && !exchange.creator?.ending
+                    const needsVoice = !!exchange && expectVoice && !pendingMove && (!exchange.creator?.ending || decisionReply(exchange))
                         && exchange.after === opened.revision && (!storedVoice || localReplyFailed(storedVoice));
                     if (exchange && !needsVoice) {
                         if (!pendingMove) {
@@ -1247,7 +1478,7 @@ function CreatorConversation({
                         }
                         void saveDraft(
                             pendingMove ? { ...loaded, text: loaded.text || restored.text["dialogue:arrival-draft"] || "" }
-                                : { text: "", pending: null },
+                                : { text: restored.text["dialogue:arrival-draft"] ?? "", pending: null },
                             key,
                             accepted.actor,
                             false,
@@ -1258,10 +1489,23 @@ function CreatorConversation({
                         const resolved = parseConfirmedCreatorInterpretation(
                             attempt.resolved,
                         );
+                        let replaySpeaker = recipient || accepted.actor;
+                        let replayListeners = privateId ? [] : savedListeners;
+                        if (!pendingMove && !privateId && (groupTargets || legacyGroup)) {
+                            const targets: unknown = groupTargets
+                                ? JSON.parse(groupTargets) : [address, ...previousListeners];
+                            if (!Array.isArray(targets) || targets.length < 2 ||
+                                new Set(targets).size !== targets.length ||
+                                !targets.every(id => restoredCast.some(person => person.id === id &&
+                                    creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence))))
+                                throw Error("Stale");
+                            replaySpeaker = restoredCast.find(person => person.id === targets[0])!;
+                            replayListeners = targets.slice(1);
+                        }
                         const request = pendingMove
                             ? creatorTravelRequest(opened, destination, restored.text["dialogue:solo-travel"] === "yes")
                             : creatorRequest(
-                                  accepted.actor,
+                                  replaySpeaker,
                                   opened,
                                   resolved?.accepted ?? loaded.text.trim(),
                                   resolved?.label
@@ -1272,7 +1516,7 @@ function CreatorConversation({
                                                 resolved.model_profile,
                                         }
                                       : undefined,
-                                  savedListeners,
+                                  replayListeners,
                               );
                         setReaderDraft({
                             ...loaded,
@@ -1284,7 +1528,7 @@ function CreatorConversation({
                                 },
                                 committed: !!exchange,
                                 expectVoice,
-                                arrivalDraft: pendingMove ? restored.text["dialogue:arrival-draft"] : undefined,
+                                arrivalDraft: restored.text["dialogue:arrival-draft"],
                             },
                         });
                     }
@@ -1394,7 +1638,12 @@ function CreatorConversation({
                 composer.current.scrollTop = edit.scroll;
             }
         }
-    }, [session, opening]);
+    }, [session, opening, actor.id, draft]);
+    useLayoutEffect(() => {
+        if (!interpreting || !focusInterpretation.current) return;
+        focusInterpretation.current = false;
+        editWordingButton.current?.focus();
+    }, [interpreting]);
     useLayoutEffect(() => {
         if (sheet) return;
         const pane = feed.current;
@@ -1556,6 +1805,11 @@ function CreatorConversation({
         setError("");
     }
 
+    function editWording() {
+        void saveDraft({ ...readerDraft, clarification: undefined });
+        composer.current?.focus({ preventScroll: true });
+    }
+
     function useSuggestion(text: string) {
         if (composerLocked) return;
         editDraft(draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text);
@@ -1574,11 +1828,23 @@ function CreatorConversation({
         composer.current?.focus({ preventScroll: true });
     }
 
+    const possibleRecipients = visiting && !listeners.length && !readerDraft.confirmed
+        ? present.filter(person => person.id !== actor.id)
+        : [];
+    const [choosingFor, setChoosingFor] = useState<string>();
+    const visitKey = JSON.stringify([session?.session, session?.revision, actor.id, draft]);
+    const choosingRecipient = possibleRecipients.length > 0 && choosingFor === visitKey;
+    const choiceButton = useRef<HTMLButtonElement>(null);
+    useEffect(() => {
+        if (choosingRecipient) choiceButton.current?.focus({ preventScroll: true });
+    }, [choosingRecipient]);
+
     async function send(
         destination?: string,
         selected?: CreatorCandidate,
         asWritten = false,
         acceptStoryReply = false,
+        recipient?: string,
     ) {
         const typedMove =
             !pending &&
@@ -1611,6 +1877,12 @@ function CreatorConversation({
             return;
         }
         if (selectedMove) destination = selectedMove.placeId;
+        const problem = aside?.problem ?? handoff?.problem;
+        if (!destination && problem) {
+            setError(problem);
+            composer.current?.focus({ preventScroll: true });
+            return;
+        }
         if (aloneHere && !pending && !destination && !deferredHandoff) {
             setError("Nobody is here to hear that. Choose a place to visit or edit your draft.");
             composer.current?.focus({ preventScroll: true });
@@ -1637,9 +1909,17 @@ function CreatorConversation({
             !selected &&
             !asWritten
         ) {
-            composer.current?.focus({ preventScroll: true });
+            editWordingButton.current?.focus();
             return;
         }
+        if (recipient && !possibleRecipients.some(person => person.id === recipient)) return;
+        setChoosingFor(undefined);
+        const splitting = remaining && selected === firstPart ? firstPart : undefined;
+        if (selected?.label === splitLabel && !splitting) {
+            setError("The route has changed. Edit your draft before leaving.");
+            return;
+        }
+        const part = splitting?.text ?? draft;
         const sendingDraft: ReaderDraft = asWritten
             ? { text: draft, pending: null }
             : readerDraft;
@@ -1653,12 +1933,16 @@ function CreatorConversation({
         onSending(true);
         setError("");
         try {
-            if (!work && !destination && !asWritten && !selected && deferredHandoff) {
+            const firstStep = deferredHandoff
+                ? { label: "Travel before the handoff", text: deferredHandoff.departure }
+                : departure && { label: splitLabel, text: departure.line };
+            if (!work && !destination && !asWritten && !selected && firstStep) {
+                focusInterpretation.current = true;
                 await saveDraft({
                     ...readerDraft,
                     clarification: {
                         kind: "clarification",
-                        candidates: [{ label: "Travel before the handoff", text: deferredHandoff.departure }],
+                        candidates: [firstStep],
                         original: draft,
                         revision: session.revision,
                     },
@@ -1675,21 +1959,26 @@ function CreatorConversation({
             }
             if (!work) {
                 let accepted = sendingDraft.confirmed;
-                let addressed = actor;
-                let audience = listeners;
-                if (!asWritten && !accepted && present.length > 1) {
+                let addressed = aside?.target ?? handoff?.target ?? actor;
+                let audience = recipient ? [recipient] : aside ? [] : handoff ? handoffListeners : listeners;
+                if (!recipient && !aside && !handoff && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
                     const named = await namedAudience.resolve();
+                    if (possibleRecipients.length && named?.label === "Select a listener for this question") {
+                        setChoosingFor(visitKey);
+                        choiceButton.current?.focus();
+                        return;
+                    }
                     const target = named && present.find(person => person.id === named.speaker);
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
                         addressed = target;
                         audience = named.listeners;
-                        if (named.accepted !== draft) {
-                            accepted = {original: draft, accepted: named.accepted, label: named.label,
+                        if (!asWritten && named.accepted !== part) {
+                            accepted = {original: part, accepted: named.accepted, label: named.label,
                                 model_profile: named.profile || undefined};
                         }
                     }
                 }
-                if (selected && clarification) {
+                if (selected && clarification && !splitting) {
                     accepted = {
                         original: draft,
                         accepted: selected.text,
@@ -1700,10 +1989,17 @@ function CreatorConversation({
                     const interpretation = await readCreatorInterpretation(
                         addressed,
                         session,
-                        draft,
+                        part,
                         audience,
                     );
+                    if (splitting && interpretation.kind !== "local_model" && interpretation.kind !== "checked") {
+                        setError(beforeLeaving
+                            ? "I couldn’t tell what to do first. Say the first part as dialogue or edit the draft."
+                            : "The cue is still unclear. Both parts are in your draft.");
+                        return;
+                    }
                     if (interpretation.kind === "clarification") {
+                        focusInterpretation.current = true;
                         await saveDraft({
                             ...readerDraft,
                             clarification: {
@@ -1715,12 +2011,12 @@ function CreatorConversation({
                         setToolsOpen(false);
                         return;
                     }
-                    if (interpretation.kind === "local_model") {
+                    if (interpretation.kind === "local_model" || interpretation.kind === "checked") {
                         accepted = {
-                            original: draft,
+                            original: part,
                             accepted: interpretation.candidate.text,
                             label: interpretation.candidate.label,
-                            model_profile: interpretation.modelProfile,
+                            model_profile: interpretation.kind === "local_model" ? interpretation.modelProfile : undefined,
                         };
                     } else {
                         if (interpretation.reason === "stale")
@@ -1733,7 +2029,7 @@ function CreatorConversation({
                     request: creatorRequest(
                         addressed,
                         session,
-                        accepted?.accepted ?? draft,
+                        accepted?.accepted ?? part,
                         accepted && {
                             original: accepted.original,
                             label: accepted.label ?? "Confirmed wording",
@@ -1742,6 +2038,7 @@ function CreatorConversation({
                         audience,
                     ),
                     committed: false,
+                    arrivalDraft: splitting ? remaining : undefined,
                     expectVoice: !!model?.loaded && history?.exchanges.length === 0,
                 };
             }
@@ -1778,8 +2075,9 @@ function CreatorConversation({
                 !traveling &&
                 newest?.id === request.turn &&
                 newest.after === latest.revision &&
-                !newest.creator?.ending
+                (!newest.creator?.ending || decisionReply(newest))
             ) {
+                if (decisionReply(newest) && model?.loaded) work.expectVoice = true;
                 const voiceKey = creatorTurnVoiceKey(latest.scope, accepted.playerId, newest);
                 let voice = parseSavedCreatorTurnVoice(getPlayerPreference(voiceKey) ?? null);
                 if (!voice || (work.expectVoice && localReplyFailed(voice) && !acceptStoryReply)) {
@@ -1799,15 +2097,36 @@ function CreatorConversation({
             }
             if (traveling) setInvited([]);
             setSourceReturn(null);
-            // A vocative changes this turn's speaker. The next draft retains
-            // the audience the player selected before addressing someone by name.
-            const nextSpeaker = traveling ? accepted.actor : actor;
+            // A name normally changes only one turn. When a companion
+            // handed over the floor and we privately asked the recipient
+            // for a decision, keep that conversation open for follow-ups.
+            const answered = !traveling && !listeners.length && newest?.id === request.turn &&
+                newest.listenerIds?.length === 1 && newest.actor.id !== actor.id &&
+                newest.listenerIds[0] === newest.actor.id &&
+                creatorActorHere(newest.actor, accepted.actor.placeId, accepted.scheduledActorPresence) &&
+                newest.creator?.gameplay?.some(({ division }) =>
+                    division?.step === "choose" && division.helper === actor.name &&
+                    division.speaker === newest.actor.name && division.recipient === newest.actor.name)
+                ? newest.actor : undefined;
+            // An arriving companion just spoke to the player. Reply privately
+            // to that person, unless a prepared handoff belongs at the destination.
+            // A companion who agreed to put a question to someone here
+            // remains the private addressee of the next line. Delivery is
+            // a separate Send. Explicit addresses still override the default.
+            const pendingQuestion = lastDivision?.step === "accept" && lastDivision.helper === actor.name &&
+                lastDivision.recipient && creatorCast(title, accepted.creator?.direction, accepted.timedVisitor)
+                    .some(person => person.name === lastDivision.recipient &&
+                        creatorActorHere(person, accepted.actor.placeId, accepted.scheduledActorPresence));
+            const arrival = traveling && (!work.arrivalDraft || pendingQuestion) && newest?.id === request.turn
+                ? arrivalSpeaker(accepted) : undefined;
+            const replyTo = arrival?.id === actor.id ? arrival : accepted.actor;
+            const nextSpeaker = traveling ? replyTo : answered ?? actor;
             setHistory({...accepted, actor: nextSpeaker});
             setSession(latest);
             const nextDraft =
-                traveling && draftKey.current
+                (traveling || answered) && draftKey.current
                     ? savedDraftFor(
-                          accepted.actor,
+                          nextSpeaker,
                           readLocalDraft(draftKey.current),
                           "",
                           latest.revision,
@@ -1818,9 +2137,9 @@ function CreatorConversation({
                           ) ? sendingDraft.text : "",
                           pending: null,
                       };
-            if (traveling && work.arrivalDraft && nextDraft.text !== work.arrivalDraft)
+            if (work.arrivalDraft && nextDraft.text !== work.arrivalDraft && (traveling || !nextDraft.text))
                 nextDraft.text = [nextDraft.text, work.arrivalDraft].filter(Boolean).join("\n\n");
-            void saveDraft(nextDraft, draftKey.current, nextSpeaker);
+            void saveDraft(nextDraft, draftKey.current, nextSpeaker, false, traveling ? [] : listeners);
         } catch (failure) {
             const reason = failure instanceof Error ? failure.message : "";
             if (!work?.committed && reason === "Stale") {
@@ -1875,13 +2194,41 @@ function CreatorConversation({
                     </span>
                 </div>
             )}
-            {clarification && !pending && !busy && (
+            {choosingRecipient && (
                 <div className="reader-status authored-interpretation">
-                    <p role="status">
-                        {deferredHandoff
+                    <p role="status">Who should hear this with {actor.name}? They'll hear your whole message.</p>
+                    <div className="button-row">
+                        {possibleRecipients.map(person => (
+                            <button key={person.id} type="button"
+                                disabled={composerLocked || waitingForModel}
+                                onClick={() => void send(undefined, undefined, false, false, person.id)}>
+                                Send with {person.name} listening
+                            </button>
+                        ))}
+                        <button type="button" disabled={composerLocked || waitingForModel}
+                            onClick={() => void send(undefined, undefined, true)}>
+                            Say it privately as written
+                        </button>
+                        <button type="button" ref={choiceButton} onClick={() => {
+                            setChoosingFor(undefined);
+                            composer.current?.focus();
+                        }}>Keep editing</button>
+                    </div>
+                </div>
+            )}
+            {interpreting && clarification && (
+                <div className="reader-status authored-interpretation">
+                    <p id={interpretationPrompt} role="status">
+                        {beforeLeaving && departure
+                            ? <>Send “{departure.line}” here first? “{remaining}” will stay in your draft. You decide when to leave for {departure.place}.</>
+                            : remaining
+                            ? <>Send the cue to {actor.name} first? Keep “{remaining}” in your draft for the next turn.</>
+                            : deferredHandoff
                             ? `Travel to ${deferredHandoff.destination.place} first and keep the handoff as a draft, or edit who holds the item before you go?`
                             : clarification.candidates.length
                             ? "Which meaning should count for this turn?"
+                            : outwardRecipient && listeners.length === 0
+                            ? <>Only {actor.name} is listening. The open question is for {outwardRecipient.name}. Send your words privately to {actor.name}, or keep editing?</>
                             : "I couldn’t identify a specific action. Send your words or revise them."}
                     </p>
                     <div
@@ -1903,6 +2250,15 @@ function CreatorConversation({
                                     {candidate.label}
                                 </button>
                             ))}
+                        {beforeLeaving && (
+                            <button
+                                type="button"
+                                disabled={composerLocked || waitingForModel}
+                                onClick={() => void send(undefined, beforeLeaving, true)}
+                            >
+                                Say the first part
+                            </button>
+                        )}
                         <button
                             type="button"
                             disabled={composerLocked || waitingForModel}
@@ -1914,10 +2270,10 @@ function CreatorConversation({
                         </button>
                         <button
                             type="button"
-                            onClick={() => {
-                                void saveDraft({ ...readerDraft, clarification: undefined });
-                                composer.current?.focus();
-                            }}
+                            ref={editWordingButton}
+                            aria-describedby={interpretationPrompt}
+                            aria-keyshortcuts="Escape"
+                            onClick={editWording}
                         >
                             Edit wording
                         </button>
@@ -1940,9 +2296,16 @@ function CreatorConversation({
                 </div>
             )}
             {pending && !busy && session && (
-                <div className="reader-status">
+                <div className="reader-status authored-turn-recovery">
                     {pending.committed && pending.expectVoice && (
-                        <span>Your turn is saved. The local reply hasn’t finished.</span>
+                        <span role="status">
+                            {pending.arrivalDraft && pending.request.intent.kind !== "actions"
+                                ? <>Your first part is saved. {pending.arrivalDraft === departure?.departure
+                                    ? `Travel to ${departure.place} is still a draft.`
+                                    : "The rest is still a draft."}</>
+                                : "Your turn is saved."}{" "}
+                            The local reply hasn’t finished.
+                        </span>
                     )}
                     <button type="button" disabled={opening || (pending.expectVoice && waitingForModel)}
                         onClick={() => void send()}>
@@ -1979,6 +2342,7 @@ function CreatorConversation({
                             onClick={() => {
                                 const pane = feed.current;
                                 if (!pane) return;
+                                pane.focus({ preventScroll: true });
                                 pane.scrollTop = pane.scrollHeight;
                                 setSourceReturn(null);
                                 rememberScroll(pane);
@@ -2170,10 +2534,8 @@ function CreatorConversation({
                                         {present.length > 1 && (
                                             <details className="creator-conversation-audience">
                                                 <summary>
-                                                    Speak with {actor.name}
-                                                    {heardBy
-                                                        ? ` · also heard by ${heardBy}`
-                                                        : " privately"}
+                                                    {showTurnAudience ? "Audience settings" :
+                                                        `Speak with ${actor.name}${heardBy ? " · also heard by " + heardBy : " privately"}`}
                                                 </summary>
                                                 <label>
                                                     Reply from someone here{" "}
@@ -2317,25 +2679,33 @@ function CreatorConversation({
                         onDraftChange={editDraft}
                         onDraftSelection={rememberSelection}
                         onSend={() => void send()}
+                        onEscape={interpreting ? editWording : undefined}
                         invalid={invalid}
                         disabled={composerLocked}
-                        sendDisabled={waitingForModel && !pending}
+                        sendDisabled={(waitingForModel && !pending) || !!retryAudience}
                         maxLength={characterLimit}
                         placeholder={
                             direct
                                 ? `Message ${actor.name}`
                                 : "What do you do or say?"
                         }
+                        context={showTurnAudience ? effectiveAudience : undefined}
                         label={
                             savedAudience ?? (direct
                                 ? `Message ${actor.name}`
                                 : aloneHere ? "No one here to hear you · Choose a place to visit"
                                 : cast.length > 1
-                                  ? namedAudience.label ?? `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`
+                                  ? effectiveAudience
                                   : "Your turn")
                         }
                         status={
                             <>
+                                {retryAudience && (
+                                    <button type="button" onClick={() => {
+                                        retryAudience();
+                                        composer.current?.focus({preventScroll:true});
+                                    }}>Check audience again</button>
+                                )}
                                 {outwardRecipient && <small className="reader-status">
                                     {outwardRecipient.name} will hear {actor.name}’s question if you give the go-ahead.
                                 </small>}
@@ -2368,6 +2738,13 @@ function CreatorConversation({
                                     )}
                                 </div>
                                 {status}
+                                {otherDraft && (
+                                    <div className="reader-navigation authored-reader-navigation">
+                                        <button type="button" className="reader-jump" onClick={useOtherDraft}>
+                                            {draft ? "Return to" : "Copy"} my draft for {otherDraft.name}
+                                        </button>
+                                    </div>
+                                )}
                                 {needsNewGoal &&
                                     !/^\s*my (?:new )?goal is to(?:\s|$)/i.test(
                                         draft,
@@ -2557,6 +2934,7 @@ function CreatorConversation({
                                     scope={{ story: title.scope.story, branch }}
                                     title={title}
                                     session={session}
+                                    termComplete={completedAt !== undefined && exchange.eventIds.includes(completedAt)}
                                     ending={
                                         exchange === endingExchange
                                             ? ending
@@ -2588,6 +2966,7 @@ function CreatorConversation({
             </StoryReader>
             {sheet && (
                 <CreatorSheet
+                    key={sheet}
                     heading={heading[sheet]}
                     quickView={
                         sheet === "character" ||
@@ -2622,6 +3001,8 @@ function CreatorConversation({
                         ))}
                     {sheet === "character" && (
                         <CharacterDetails
+                            onEarlier={session && session.revision > 0 && !composerLocked
+                                ? () => setSheet("timeline") : undefined}
                             actor={character}
                             history={history}
                             knowledge={knowledge}
@@ -2648,6 +3029,7 @@ function CreatorConversation({
                     {sheet === "world" && (
                         <WorldDetails
                             actor={actor}
+                            cast={cast}
                             history={history}
                             knowledge={knowledge}
                             onOpenExchange={openExchange}
@@ -2679,16 +3061,33 @@ function CreatorConversation({
                     )}
                     {sheet === "relationships" && (
                         <ReaderRelationships
+                            onEarlier={session && session.revision > 0 && !composerLocked
+                                ? () => setSheet("timeline") : undefined}
                             cast={cast}
                             history={history}
                             onOpen={openExchange}
                         />
                     )}
                     {sheet === "timeline" && (
-                        <ReaderTimeline
-                            history={history}
-                            onOpen={openExchange}
-                        />
+                        <>
+                            {history && session && session.revision > 0 && !composerLocked && (
+                                <CreatorHistoryRecord
+                                    key={JSON.stringify([session.session, session.scope, session.revision, history.playerId])}
+                                    session={session}
+                                    playerId={history.playerId}
+                                    title={title}
+                                    onContinue={boundary => {
+                                        closeSheet();
+                                        onFork({ session, boundary, kind: "continue", subject: `event #${boundary}` });
+                                    }}
+                                />
+                            )}
+                            <ReaderTimeline
+                                scope={{ story: title.scope.story, branch }}
+                                history={history}
+                                onOpen={openExchange}
+                            />
+                        </>
                     )}
                     {sheet === "inventory" && (
                         <ReaderInventory
@@ -2701,6 +3100,7 @@ function CreatorConversation({
                     )}
                     {sheet === "record" && (
                         <AuthoredStoryRecord
+                            scope={{ story: title.scope.story, branch }}
                             title={title}
                             history={history}
                             onOpenExchange={openExchange}

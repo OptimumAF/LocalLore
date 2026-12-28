@@ -892,6 +892,17 @@
     border-top: 1px solid var(--shell-line);
 }
 
+.shell-ending-choice {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+.shell-ending-choice select {
+    display: block;
+    max-inline-size: 100%;
+    color: inherit;
+}
+
 .shell-detail-new-opening .opening-excerpt p {
     max-width: 58ch;
     color: var(--shell-soft);
@@ -1058,21 +1069,21 @@
     margin-bottom: 0.56rem;
 }
 
-.shell-reading-settings label {
+:is(.shell-reading-settings, .player-hardware-settings) label {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 0.45rem 0.75rem;
 }
 
-.shell-reading-settings select {
+:is(.shell-reading-settings, .player-hardware-settings) select {
     min-height: 2.75rem;
     color: var(--shell-ink);
     background: var(--shell-bg);
     border-color: var(--shell-line);
 }
 
-.shell-reading-settings select:focus-visible {
+:is(.shell-reading-settings, .player-hardware-settings) select:focus-visible {
     outline-color: var(--shell-gold);
 }
 
@@ -1332,6 +1343,17 @@
 
 .shell-library-browse .shell-filters {
     margin: 0;
+}
+
+.shell-genre-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+}
+
+.shell-genre-picker select {
+    min-width: 0;
 }
 
 .shell-card-description {
@@ -1599,4 +1621,83 @@
 .shell-title-report { margin-block-start: 1rem; }
 .shell-title-report summary { cursor: pointer; }
 .shell-title-report label { display: grid; gap: .25rem; margin-block: .75rem; }
+.shell-title-report label.shell-report-limit { display: flex; align-items: center; gap: .5rem; }
+.shell-title-report .shell-report-limit input { width: auto; margin: 0; }
 .shell-title-report textarea { resize: vertical; min-width: 0; }
+
+.shell-library-browse.discover-browse {
+    margin-bottom: 1rem;
+}
+
+.discover-options {
+    display: contents;
+}
+
+.shell .discover-filter-toggle {
+    display: none;
+}
+
+.shell-feature-copy h2 {
+    text-wrap: balance;
+}
+
+.discover-start-hint {
+    max-width: 40ch;
+    margin: -0.5rem 0 1rem;
+    line-height: 1.4;
+    color: var(--shell-gold);
+}
+
+@media (max-width: 650px) {
+    .shell-library-browse.discover-browse {
+        gap: 0.6rem;
+    }
+
+    .shell .discover-filter-toggle {
+        display: inline-flex;
+        border-radius: 999px;
+        align-items: center;
+        padding: 0.45rem 0.75rem;
+        font-size: 0.84rem;
+        font-weight: 650;
+    }
+
+    .shell .discover-filter-toggle[aria-expanded="true"] {
+        color: var(--shell-gold);
+        border-color: currentColor;
+    }
+
+    .discover-filter-toggle[aria-expanded="false"] + .discover-options {
+        display: none;
+    }
+
+    .discover-options {
+        display: grid;
+        gap: 0.55rem;
+        width: 100%;
+    }
+
+    .discover-options label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+
+    .discover-options select {
+        max-width: 64%;
+    }
+
+    .shell .shell-feature > img {
+        height: 15rem;
+    }
+
+    .shell .shell-feature {
+        background: #111113;
+        padding-top: 6.5rem;
+    }
+
+    .shell .shell-feature::before {
+        background: linear-gradient(180deg, transparent 2rem, #111113a8 8rem, #111113 15rem);
+    }
+}

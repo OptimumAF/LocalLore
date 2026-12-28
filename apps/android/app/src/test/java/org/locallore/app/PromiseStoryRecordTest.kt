@@ -411,6 +411,7 @@ class PromiseStoryRecordTest {
         val event = checkNotNull(detail.entry)
         assertEquals("player promised mira: Return the borrowed brass key.", event.text)
         assertEquals(StoryRecordEvent(3, "original-promise", 90, reference.originalScope), event.event)
+        assertEquals(StoryRecordAttendance("player (you), mira", "player (you), mira"), event.attendance)
         assertEquals(listOf(reference), event.scopedEventSources)
         assertTrue(event.eventSources.isEmpty())
         controller.dispose()
@@ -424,6 +425,8 @@ class PromiseStoryRecordTest {
             { it.getJSONObject("event").put("sequence", 2) },
             { it.getJSONObject("event").put("story_time", 101L) },
             { it.getJSONObject("event").put("witnesses", JSONArray().put("mira")) },
+            { it.getJSONObject("event").put("witnesses", JSONArray().put("player").put("player")) },
+            { it.getJSONObject("event").put("participants", JSONArray().put("player").put("invalid/actor")) },
             { it.getJSONObject("event").put("turn", "invalid/turn") },
             { it.getJSONObject("event").getJSONObject("scope").remove("branch") },
         )

@@ -255,7 +255,7 @@ fn same<T: PartialEq>(a: &T, b: &T) {
 }
 fn verify_retention_empty(store: &Store, path: &Path, scopes: &[Scope]) {
     assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 5);
+    assert_eq!(SCHEMA_VERSION, 6);
     for table in ["memory_jobs", "memory_job_packets"] {
         let count: i64 = read(path)
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))

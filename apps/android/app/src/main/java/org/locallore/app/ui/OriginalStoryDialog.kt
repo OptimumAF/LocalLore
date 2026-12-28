@@ -9,7 +9,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -27,9 +31,47 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
     onCreate: (OriginalStoryUiState,OriginalReview) -> Unit, exposeTestTags: Boolean) {
     val editable=!state.busy && !state.closing && !state.creating
     val input=state.input; val world=state.proposal
+    val latest = rememberUpdatedState(state)
+    val replacement = remember(OriginalConsent(state)) { mutableStateOf<OriginalDraftReplacement?>(null) }
+    val inputIssue = OriginalStoryWire.generationIssue(input)
+    val reviewIssue = when {
+        world == null -> null
+        inputIssue != null -> inputIssue
+        !validStoryTitle(state.title) -> "Enter a save title of 1–80 characters without line breaks or outer spaces."
+        state.job == null -> "Regenerate a draft before requesting another review."
+        else -> OriginalStoryWire.worldIssue(world)
+    }
     fun text(field: OriginalTextField,value: String,row: Int=0)=onEdit(state,OriginalStoryEdit.Text(field,value,row))
     fun select(field: OriginalSelection,value: Int,row: Int=0)=onEdit(state,OriginalStoryEdit.Select(field,value,row))
     Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {
+        replacement.value?.let { request ->
+            DisposableEffect(request) { onDispose { request.keep() } }
+            fun keepDraft() {
+                request.keep()
+                if (replacement.value === request) replacement.value = null
+            }
+            AlertDialog(
+                onDismissRequest = ::keepDraft,
+                title = { Text("Replace your starting world?") },
+                text = {
+                    Text("A new draft will replace your locations, routes, facts, beliefs and possessions. " +
+                        "Your current cast will be used as hints. You will need to review the new draft before creating the story.")
+                },
+                dismissButton = {
+                    TextButton(onClick = ::keepDraft, modifier = Modifier.testTag("original-keep-draft")) {
+                        Text("Keep draft")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (replacement.value === request) {
+                            replacement.value = null
+                            request.accept(latest.value, onGenerate)
+                        }
+                    }, modifier = Modifier.testTag("original-replace-draft")) { Text("Replace draft") }
+                },
+            )
+        }
         Surface(Modifier.fillMaxWidth(0.94f).widthIn(max=560.dp).fillMaxHeight(0.9f)
             .testTag("original-story-dialog").semantics { testTagsAsResourceId=exposeTestTags },shape=MaterialTheme.shapes.large) {
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -60,7 +102,11 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
                         }
                         if(input.cast.size<3) OriginalAction("Add cast hint",editable) { onEdit(state,OriginalStoryEdit.Add(OriginalRows.CAST)) }
                     }
-                    OriginalAction(if(world==null)"Generate draft" else "Regenerate from these inputs",editable && OriginalStoryWire.valid(input),"original-generate") { onGenerate(state) }
+                    if (world == null && inputIssue != null) OriginalGuidance(inputIssue)
+                    OriginalAction(if(world==null)"Generate draft" else "Regenerate from these inputs",editable && inputIssue == null,"original-generate") {
+                        if (world == null) onGenerate(state)
+                        else if (replacement.value == null) replacement.value = OriginalDraftReplacement(state)
+                    }
                     if(world!=null) {
                         Text("Edit the starting world",style=MaterialTheme.typography.titleMedium,modifier=Modifier.semantics { heading() })
                         val locations=world.locations.mapIndexed { i,l -> "${i+1}. ${l.name}" }
@@ -128,8 +174,8 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    if(world!=null) OriginalAction("Review changes",editable && state.job!=null && validStoryTitle(state.title) && OriginalStoryWire.valid(input,world),"original-review") { onReview(state) }
-                    if(!OriginalStoryWire.valid(input,world)) Text("Complete the fields before generating or reviewing. Use a different name for each character, including the player. Keep names and descriptions short; check the locations and who knows each fact.",color=MaterialTheme.colorScheme.error)
+                    if (editable && reviewIssue != null) OriginalGuidance(reviewIssue)
+                    if(world!=null) OriginalAction("Review changes",editable && reviewIssue == null,"original-review") { onReview(state) }
                     state.review?.let { review ->
                         Text("Reviewed starting world",modifier=Modifier.semantics { heading() })
                         review.details.forEach { Text(it) }
@@ -142,6 +188,10 @@ internal fun OriginalStoryDialog(state: OriginalStoryUiState, onDismiss: () -> U
             }
         }
     }
+}
+@Composable private fun OriginalGuidance(message: String) {
+    Text(message, color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag("original-form-guidance").semantics { liveRegion = LiveRegionMode.Polite })
 }
 @Composable private fun OriginalField(label: String,value: String,tag: String,enabled: Boolean,onValue: (String)->Unit) {
     OutlinedTextField(value=value,onValueChange=onValue,label={Text(label)},enabled=enabled,modifier=Modifier.fillMaxWidth().testTag(tag))

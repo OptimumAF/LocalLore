@@ -1,3 +1,4 @@
+import { isCreatorScope } from "./inspection-lenses";
 import {
     category,
     categories,
@@ -546,7 +547,13 @@ export class V2PlayController {
             );
             if (native.player.observer !== checked.player) return false;
             const query = detached(frame.query, 24_576) as InspectionQueryV2;
-            const page = checkedPageV2(frame.page, query, checked.player);
+            const page = checkedPageV2(
+                frame.page,
+                query,
+                checked.player,
+                checked.view === "lab" && isCreatorScope(checked.scope)
+                    ? "lab-history-recheck" : undefined,
+            );
             return (
                 this.queryIdentity(query) === frame.identity &&
                 query.cursor === frame.requestCursor &&
@@ -897,7 +904,13 @@ export class V2PlayController {
                 query,
             });
             if (!owns()) return null;
-            const page = checkedPageV2(value, query, c.player);
+            const page = checkedPageV2(
+                value,
+                query,
+                c.player,
+                c.view === "lab" && isCreatorScope(c.scope)
+                    ? "lab-history" : undefined,
+            );
             if (!owns()) return null;
             result = { query, page };
             if (inspection) {

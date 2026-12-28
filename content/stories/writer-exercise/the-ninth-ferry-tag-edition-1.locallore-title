@@ -1,0 +1,30 @@
+{
+  "format": "locallore-creator-title",
+  "version": 2,
+  "definition": {
+    "publication": {
+      "titleId": "6338f381f7924672a4909ce561e9aae4",
+      "edition": 1,
+      "creator": "LocalLore",
+      "language": "English",
+      "genre": "Mystery",
+      "advisories": "Time pressure.",
+      "credits": "Original LocalLore project exercise. No third-party story text or art."
+    },
+    "kind": "story",
+    "title": "The Ninth Ferry Tag",
+    "description": "A ferry tag goes missing just before departure. Decide how to verify what happened.",
+    "characterName": "Inez",
+    "persona": "Inez is the ferry clerk. She wants an accurate manifest and can explain what she saw Orrin do. She does not know where the tag is after they left the ledger.",
+    "opening": "At the water gate landing, Inez points to a brass clip beside the ferry ledger. ‘I watched Orrin slide the ninth tag under that clip. Departure is close. What do you want to check first?’",
+    "place": "Water gate landing",
+    "world": "Ferry tags record loads. An unresolved entry can delay departure. Inez and Orrin are both at the landing.",
+    "sharedWorld": true,
+    "supportingCharacter": {
+      "name": "Orrin",
+      "persona": "Orrin tallies the loads. He wants the ferry to leave but will help check a count before signing.",
+      "place": "Water gate landing",
+      "opening": "At the water gate landing, Inez points to a brass clip beside the ferry ledger. ‘I watched Orrin slide the ninth tag under that clip. Departure is close. What do you want to check first?’"
+    }
+  }
+}

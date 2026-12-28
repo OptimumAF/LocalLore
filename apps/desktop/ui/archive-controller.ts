@@ -1,4 +1,7 @@
-import { refreshImportedResponses } from "./desktop-preferences";
+import {
+    refreshImportedResponses,
+    refreshRestoredReaderPreferences,
+} from "./desktop-preferences";
 import {
     archiveErrors,
     archiveBinding,
@@ -17,7 +20,7 @@ type Invoke = (
     name: string,
     args?: Record<string, unknown>,
 ) => Promise<unknown>;
-type ExportBasis = { session: string; scope: Scope; expectedRevision: number };
+type ExportBasis = { session: string; scope: Scope; expectedRevision: number; editionStory?: string };
 export class ArchiveController {
     private state = {
         shown: false,
@@ -30,6 +33,12 @@ export class ArchiveController {
         notice: "",
     };
     private listeners = new Set<() => void>();
+    // The dialogue cache survives closing the picker and refreshing Library.
+    // A failed read affects every branch of that story in this app instance.
+    private readonly unreadStories = new Set<string>();
+    needsReopen(story: string) {
+        return this.unreadStories.has(story);
+    }
     private epoch = 0;
     private context = "";
     private allowed = false;
@@ -94,8 +103,13 @@ export class ArchiveController {
     show() {
         if (this.allowed) this.patch({ shown: true });
     }
+    // A native commit can win a cancellation race. Keep polling until the
+    // receipt and its saved dialogue have been reconciled.
+    awaitingImport = () => this.state.busy && this.state.preview?.kind === "import";
     hide() {
+        if (this.awaitingImport()) return false;
         this.invalidate();
+        return true;
     }
     consent(value: boolean) {
         this.patch({ consent: value });
@@ -104,7 +118,11 @@ export class ArchiveController {
         const n = e instanceof Error ? e.message : String(e);
         return archiveErrors.has(n) ? n : "Wire";
     }
-    private async action(command: ArchiveCommand, basis?: ExportBasis) {
+    private async action(
+        command: ArchiveCommand,
+        basis?: ExportBasis,
+        restoreRemoved = false,
+    ) {
         if (
             !this.allowed ||
             this.state.busy ||
@@ -151,8 +169,19 @@ export class ArchiveController {
                 await this.invoke(
                     command,
                     isPreview
-                        ? (basis ?? {})
-                        : { token: preview!.token, consent: true },
+                        ? restoreRemoved
+                            ? { restoreRemoved }
+                            : (basis ?? {})
+                        : {
+                              token: preview!.token,
+                              consent: true,
+                              ...(preview!.restore_file_sha256
+                                  ? {
+                                        restoreFileSha256:
+                                            preview!.restore_file_sha256,
+                                    }
+                                  : {}),
+                          },
                 ),
             );
             const operation = status.operation_id;
@@ -186,11 +215,18 @@ export class ArchiveController {
                 throw Error(status.error);
             }
             const result = completion(status);
+            if (result.token && !!result.restore_file_sha256 !== restoreRemoved)
+                throw Error("Wire");
             let wordingLoaded = true;
-            if (result.status === "imported" && result.root) {
+            if (result.status === "imported" || result.status === "restored") {
+                const story = result.root!.story;
                 try {
-                    await refreshImportedResponses(result.root.story);
+                    if (result.status === "restored")
+                        await refreshRestoredReaderPreferences(story);
+                    else await refreshImportedResponses(story);
+                    this.unreadStories.delete(story);
                 } catch {
+                    this.unreadStories.add(story);
                     wordingLoaded = false;
                 }
                 if (epoch !== this.epoch) return;
@@ -220,14 +256,35 @@ export class ArchiveController {
                             ? wordingLoaded
                                 ? "Imported as a saved story. Open it to continue."
                                 : "Adventure imported. Restart LocalLore to read its saved dialogue."
-                            : result.status === "exported"
-                              ? "Private playable archive published. This file preserves the captured history; later play does not update it."
-                              : result.status === "cancelled"
-                                ? "Native file selection cancelled. No transfer occurred."
-                                : "Transfer failed. Check cleanup status; no automatic retry.",
+                            : result.status === "restored"
+                              ? wordingLoaded
+                                  ? "Original adventure restored. Open it from Library."
+                                  : "Adventure restored. Close and reopen LocalLore to load its saved dialogue."
+                              : result.status === "exported"
+                                ? "Private playable archive published. This file preserves the captured history; later play does not update it."
+                                : result.status === "cancelled"
+                                  ? "Native file selection cancelled. No transfer occurred."
+                                  : "Transfer failed. Check cleanup status; no automatic retry.",
                 });
-                if (result.status === "imported" && epoch === this.epoch)
-                    await this.refreshLibrary();
+                if (
+                    (result.status === "imported" || result.status === "restored") &&
+                    wordingLoaded &&
+                    epoch === this.epoch
+                ) {
+                    // The native receipt confirms the commit, even when the
+                    // Library cannot refresh its view of that saved adventure.
+                    try {
+                        await this.refreshLibrary();
+                    } catch {
+                        if (epoch !== this.epoch) return;
+                        this.patch({
+                            notice:
+                                result.status === "restored"
+                                    ? "Adventure restored. Library couldn't refresh. Open the restored adventure below or restart LocalLore to refresh the list."
+                                    : "Adventure imported. Library couldn't refresh. Open the imported story below or restart LocalLore to refresh the list.",
+                        });
+                    }
+                }
             }
         } catch (e) {
             if (epoch === this.epoch)
@@ -240,15 +297,21 @@ export class ArchiveController {
             if (epoch === this.epoch) this.patch({ busy: false });
         }
     }
-    previewExport(session: string, scope: Scope, expectedRevision: number) {
+    previewExport(session: string, scope: Scope, expectedRevision: number, editionStory?: string) {
         return this.action("archive_export_preview", {
             session,
             scope: { ...scope },
             expectedRevision,
+            ...(editionStory ? { editionStory } : {}),
         });
     }
-    previewImport() {
-        return this.action("archive_import_preview");
+    discardPreview() {
+        if (this.state.busy || !this.state.preview) return;
+        this.discard(this.state.preview.token);
+        this.patch({ preview: null, consent: false, status: null, error: null, notice: "" });
+    }
+    previewImport(restoreRemoved = false) {
+        return this.action("archive_import_preview", undefined, restoreRemoved);
     }
     confirm() {
         return this.action(

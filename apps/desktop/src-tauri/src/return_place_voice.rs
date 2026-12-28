@@ -53,7 +53,12 @@ fn speech(intent: &str) -> Option<Speech<'static>> {
         ),
         _ => return None,
     };
-    Some(Speech { step, title, direction, form })
+    Some(Speech {
+        step,
+        title,
+        direction,
+        form,
+    })
 }
 
 pub(super) fn interpret(
@@ -70,7 +75,9 @@ pub(super) fn interpret(
     // A hypothetical mention of an agreed word asks about the existing terms.
     // Show their source-linked account; it neither sends the signal nor invents new terms.
     if spec.step == "recall_place_relay" && arrangement.return_signal.is_some() {
-        return Some(CreatorInterpretation::AuthoredFallback { reason: Fallback::Grounded });
+        return Some(CreatorInterpretation::AuthoredFallback {
+            reason: Fallback::Grounded,
+        });
     }
     let member_speaks = spec.step == "announce_place_relay";
     let context = if member_speaks {
@@ -79,9 +86,19 @@ pub(super) fn interpret(
         if arrangement.individual {
             spec.title = "One person heard the offer";
         }
-        let invitation = draft.split_once('“').and_then(|(_, s)| s.rsplit_once('”').map(|(s, _)| s))
-            .or_else(|| draft.split_once('‘').and_then(|(_, s)| s.rsplit_once('’').map(|(s, _)| s)))
-            .or_else(|| draft.split_once('"').and_then(|(_, s)| s.split_once('"').map(|(s, _)| s)))
+        let invitation = draft
+            .split_once('“')
+            .and_then(|(_, s)| s.rsplit_once('”').map(|(s, _)| s))
+            .or_else(|| {
+                draft
+                    .split_once('‘')
+                    .and_then(|(_, s)| s.rsplit_once('’').map(|(s, _)| s))
+            })
+            .or_else(|| {
+                draft
+                    .split_once('"')
+                    .and_then(|(_, s)| s.split_once('"').map(|(s, _)| s))
+            })
             .or_else(|| draft.split_once(':').map(|(_, s)| s))
             .or(arrangement.condition.as_deref());
         let perspective = if arrangement.member_reply.is_some() && arrangement.volunteer.is_none() {
@@ -101,41 +118,87 @@ pub(super) fn interpret(
             _ => format!("Agreed terms: {}. This person said: {}. Who is responsible for recognizing them: {}. Has their turn been restored? {}.",
                 json!(arrangement.condition), json!(arrangement.member_reply), json!(arrangement.assigned_to), arrangement.returned),
         };
-        format!("You are {} at {}. {} {} The visitor says: {}. {} Give one complete spoken sentence.",
-            scene.speaker, scene.here, scene.disposition, circumstances, json!(draft), spec.direction)
+        format!(
+            "You are {} at {}. {} {} The visitor says: {}. {} Give one complete spoken sentence.",
+            scene.speaker,
+            scene.here,
+            scene.disposition,
+            circumstances,
+            json!(draft),
+            spec.direction
+        )
     };
     // Try the speaker's own wording first. If the engine cannot read a
     // commitment in it, give the model a narrower second chance before Send.
-    for words in [json!({"type":"string","maxLength":180}), json!({"type":"string","pattern":spec.form})] {
+    for words in [
+        json!({"type":"string","maxLength":180}),
+        json!({"type":"string","pattern":spec.form}),
+    ] {
         let schema = json!({"type":"object", "properties":{"reply":words},
             "required":["reply"], "additionalProperties":false});
         let raw = generate(Generation {
-            role: Role::Narrator, prompt: context.clone(), schema: Some(schema), max_tokens: 86,
+            role: Role::Narrator,
+            prompt: context.clone(),
+            schema: Some(schema),
+            max_tokens: 86,
         });
-        let Some(value) = raw.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok()) else { continue };
+        let Some(value) = raw
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        else {
+            continue;
+        };
         let Some(line) = value["reply"].as_str().map(str::trim).filter(|line| {
-            let last_word = line.trim_end_matches(['.', '!', '?']).split_whitespace().last();
-            line.split_whitespace().count() >= 2 && line.len() <= 240 &&
-                spoken_question::displayable_speech(line, &scene.own_persona) &&
-                !(spec.step == "assign_place_relay" && arrangement.condition.as_deref() == Some(*line)) &&
-                !line.chars().any(char::is_control) && !matches!(last_word, Some("the" | "a" | "an" | "of" | "to" | "and"))
-        }) else { continue };
+            let last_word = line
+                .trim_end_matches(['.', '!', '?'])
+                .split_whitespace()
+                .last();
+            line.split_whitespace().count() >= 2
+                && line.len() <= 240
+                && spoken_question::displayable_speech(line, &scene.own_persona)
+                && !(spec.step == "assign_place_relay"
+                    && arrangement.condition.as_deref() == Some(*line))
+                && !line.chars().any(char::is_control)
+                && !matches!(last_word, Some("the" | "a" | "an" | "of" | "to" | "and"))
+        }) else {
+            continue;
+        };
         let line = if member_speaks {
             format!("Someone in the line: “{line}”")
-        } else if spec.step == "signal_place_relay" && ["i'll wait for your", "i can wait for your", "i will wait for your", "i'll listen for your", "use your signal"]
-            .iter().any(|opening| line.to_lowercase().starts_with(opening)) {
+        } else if spec.step == "signal_place_relay"
+            && [
+                "i'll wait for your",
+                "i can wait for your",
+                "i will wait for your",
+                "i'll listen for your",
+                "use your signal",
+            ]
+            .iter()
+            .any(|opening| line.to_lowercase().starts_with(opening))
+        {
             let cue = arrangement.proposed_return_signal(draft)?;
-            if line.to_lowercase().contains(&cue) { line.to_owned() } else { format!("{line} Your signal is “{cue}”.") }
-        } else { line.to_owned() };
+            if line.to_lowercase().contains(&cue) {
+                line.to_owned()
+            } else {
+                format!("{line} Your signal is “{cue}”.")
+            }
+        } else {
+            line.to_owned()
+        };
         let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
             "division":{"step":spec.step,"source":work.source}});
         let text = format!("Open scene: {wire}");
         if preview(&text, spec.title).as_deref() == Some(spec.title) {
             return Some(CreatorInterpretation::LocalModel {
-                candidate: CreatorActionCandidate { label: spec.title.into(), text },
+                candidate: CreatorActionCandidate {
+                    label: spec.title.into(),
+                    text,
+                },
                 model_profile: profile.into(),
             });
         }
     }
-    Some(CreatorInterpretation::AuthoredFallback { reason: Fallback::Grounded })
+    Some(CreatorInterpretation::AuthoredFallback {
+        reason: Fallback::Grounded,
+    })
 }

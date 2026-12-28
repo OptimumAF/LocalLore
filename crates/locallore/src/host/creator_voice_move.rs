@@ -6,20 +6,68 @@ use serde::Serialize;
 pub struct PersonalHistory {
     pub source: u64,
     pub stance: &'static str,
+    pub cause: &'static str,
     pub fallback: &'static str,
 }
 
 impl PersonalHistory {
+    pub(super) fn addressed_by(&self, line: &str) -> bool {
+        let question = words(line).collect::<Vec<_>>();
+        let personal = question
+            .iter()
+            .any(|w| matches!(w.as_str(), "you" | "your" | "us"));
+        let feeling = question.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "feeling"
+                    | "feel"
+                    | "holding"
+                    | "okay"
+                    | "nervous"
+                    | "relieved"
+                    | "comfortable"
+                    | "afraid"
+                    | "coping"
+                    | "upset"
+                    | "trust"
+                    | "between"
+            )
+        });
+        let personal_question = matches!(
+            question.first().map(String::as_str),
+            Some("how" | "are" | "do" | "can" | "what" | "is")
+        ) || line
+            .split_inclusive(['.', '!'])
+            .next_back()
+            .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
+        // "We" can refer to the relationship. Do not read questions about
+        // permission ("are we okay to ...") or a group task that way.
+        let pair = question.iter().map(String::as_str).collect::<Vec<_>>();
+        let mutual = match pair.as_slice() {
+            ["are", "we", "still", "okay", rest @ ..] | ["are", "we", "okay", rest @ ..] => {
+                matches!(rest, [] | ["now"] | ["after", "that"] | ["after", "all", "that"])
+            }
+            _ => false,
+        };
+        personal && feeling && personal_question || mutual
+    }
+
     pub fn supports(&self, text: &str) -> bool {
         let line = text.to_lowercase().replace('’', "'");
         let first_person =
             line.starts_with("i ") || line.starts_with("i'm") || line.starts_with("i've");
-        let context = format!("{} {}", self.stance, self.fallback);
+        let context = format!("{} {} {}", self.stance, self.cause, self.fallback);
         let words = words(text).collect::<Vec<_>>();
         first_person
             && !text.ends_with('?')
             && text.split_terminator(['.', '!', '?']).count() == 1
             && voice_relevance(&words, &context) >= 1
+            && line.contains(self.stance)
+            && (line.contains(self.cause)
+                || line.contains("you ") && voice_relevance(&words, self.cause) >= 2)
+            && !line.contains("i shared")
+            && !line.contains("i broke")
+            && !line.contains("i kept")
             && ![
                 "i had to",
                 "will ",
@@ -27,6 +75,8 @@ impl PersonalHistory {
                 "anything you",
                 "completely",
                 "no longer need",
+                "the person asking",
+                "my friend",
                 "i decided to",
             ]
             .iter()
@@ -40,10 +90,19 @@ pub struct WitnessedResult {
     pub detail: String,
     #[serde(skip)]
     pub practical: bool,
+    #[serde(skip)]
+    pub demonstration: Option<String>,
+    #[serde(skip)]
+    pub player_account: bool,
 }
 
 impl WitnessedResult {
+    pub fn grounded_fallback(&self) -> String {
+        if self.player_account { format!("You said, “{}”", self.detail) } else { self.detail.clone() }
+    }
+
     pub fn supports(&self, answer: &str) -> bool {
+        if self.player_account { return super::action_account::supports(&self.detail, answer); }
         let topic: Vec<_> = words(answer).collect();
         let source = self.detail.to_lowercase();
         let line = answer.to_lowercase().replace('’', "'");
@@ -80,7 +139,12 @@ impl WitnessedResult {
         ]
         .iter()
         .any(|w| line.contains(w));
-        !answer.ends_with('?')
+        // A demonstrated movement belongs to the player. A paraphrase
+        // that omits the actor can silently reverse the observation.
+        self.demonstration
+            .as_deref()
+            .is_none_or(|motion| line.contains(&motion.to_lowercase()))
+            && !answer.ends_with('?')
             && voice_relevance(&topic, &self.detail) >= 2
             && (!bounded || keeps_limit)
     }
@@ -189,8 +253,8 @@ fn conflicts(proposal: &[String], fact: &str) -> bool {
         {
             continue;
         }
-        if !movement
-            && !(unreachable.is_some()
+        if !(movement
+            || unreachable.is_some()
                 && matches!(verb.as_str(), "reach" | "grab" | "touch" | "hold" | "use"))
         {
             continue;
@@ -241,41 +305,34 @@ impl CreatorVoiceContext {
         if self.protected || self.fixed_gameplay_reply || !self.player_words.contains('?') {
             return None;
         }
-        let question = words(&self.player_words).collect::<Vec<_>>();
-        let personal = question
+        history.addressed_by(&self.player_words).then_some(history)
+    }
+
+    /// Only repeat evidence already shared with this audience. Earlier
+    /// replies are examples of wording to avoid, never a new source of facts.
+    pub fn earlier_checkins(&self, history: &PersonalHistory) -> Vec<&str> {
+        self.character
+            .witnessed_dialogue
             .iter()
-            .any(|w| matches!(w.as_str(), "you" | "your" | "us"));
-        let feeling = question.iter().any(|w| {
-            matches!(
-                w.as_str(),
-                "feeling"
-                    | "feel"
-                    | "holding"
-                    | "okay"
-                    | "nervous"
-                    | "relieved"
-                    | "comfortable"
-                    | "afraid"
-                    | "coping"
-                    | "upset"
-                    | "trust"
-                    | "between"
-            )
-        });
-        let personal_question = matches!(
-            question.first().map(String::as_str),
-            Some("how" | "are" | "do" | "can" | "what" | "is")
-        ) || self
-            .player_words
-            .split_inclusive(['.', '!'])
-            .last()
-            .is_some_and(|s| matches!(words(s).next().as_deref(), Some("how" | "are" | "do")));
-        (personal && feeling && personal_question).then_some(history)
+            .filter(|line| line.speaker == "character")
+            .flat_map(|line| line.text.split_inclusive(['.', '!', '?']))
+            .map(str::trim)
+            .filter(|s| history.supports(s))
+            .collect()
     }
 
     pub fn remembered_event(&self) -> Option<u64> {
-        if let Some(source) = self.observer_account_source { return source; }
-        self.comparison_exchange.or_else(|| self.personal_checkin().map(|h| h.source))
+        if self.spoken_scene.is_some() && self.observer_account_source.is_some() {
+            return self.observer_account_source.flatten();
+        }
+        if let Some(result) = self.witnessed_result().filter(|result| result.player_account) {
+            return Some(result.source);
+        }
+        if let Some(source) = self.observer_account_source {
+            return source;
+        }
+        self.comparison_exchange
+            .or_else(|| self.personal_checkin().map(|h| h.source))
             .or_else(|| self.witnessed_result().map(|h| h.source))
     }
 
@@ -325,7 +382,14 @@ impl CreatorVoiceContext {
             || self.fixed_gameplay_reply
             || !self.player_words.contains('?')
             || self.player_self_description.is_some()
-            || self.limiting_fact().is_some()
+            || self.observation_gap().is_some()
+        {
+            return None;
+        }
+        if self.character.relevant_result.as_ref().is_some_and(|result| result.player_account) {
+            return self.character.relevant_result.as_ref();
+        }
+        if self.limiting_fact().is_some()
             || self.personal_checkin().is_some()
             || self.priority_answer().is_some()
             || self.aside_brief().is_some()
@@ -363,7 +427,7 @@ impl CreatorVoiceContext {
         let question = self
             .last_spoken()?
             .split_inclusive(['.', '!', '?'])
-            .last()?
+            .next_back()?
             .trim();
         if !question.ends_with('?')
             || self.player_words.contains('?')
@@ -383,35 +447,55 @@ impl CreatorVoiceContext {
     }
 
     pub fn conversation_move(&self) -> Option<ConversationMove<'_>> {
-        if self.observation_gap().is_some() { return None; }
+        if self.observation_gap().is_some() || self.witnessed_result().is_some_and(|result| result.player_account) {
+            return None;
+        }
         // A location greeting can be the engine's original reply to an open
         // exchange. Its quoted questions belong to the opening, not this turn.
         if self.scene_answer || self.directed_work || self.comparison_exchange.is_some() {
             let lead = self.accepted_outcomes.last()?.detail.as_str();
             let mut leads = vec![lead];
             if self.scene_answer {
-                leads.extend(self.character.scene.iter().flat_map(|scene| scene.split_inclusive(['.', '!', '?']))
-                    .map(str::trim).filter(|s| (8..=200).contains(&s.len()) && !s.ends_with('?')).take(6));
+                leads.extend(
+                    self.character
+                        .scene
+                        .iter()
+                        .flat_map(|scene| scene.split_inclusive(['.', '!', '?']))
+                        .map(str::trim)
+                        .filter(|s| (8..=200).contains(&s.len()) && !s.ends_with('?'))
+                        .take(6),
+                );
             }
             return Some(ConversationMove {
-                speaker: self.speaker(), character: self.character.persona.as_deref(),
-                motive: self.want.as_deref(), stake: self.stakes.as_deref(),
-                addressed_request: false, comparison_exchange: self.comparison_exchange.is_some(), scene_answer: self.scene_answer, directed_work: self.directed_work,
-                player: &self.player_words, accepted: self.accepted_reply.as_deref(),
-                witnessed_history: None, leads,
+                speaker: self.speaker(),
+                character: self.character.persona.as_deref(),
+                motive: self.want.as_deref(),
+                stake: self.stakes.as_deref(),
+                addressed_request: false,
+                comparison_exchange: self.comparison_exchange.is_some(),
+                scene_answer: self.scene_answer,
+                directed_work: self.directed_work,
+                player: &self.player_words,
+                accepted: self.accepted_reply.as_deref(),
+                witnessed_history: None,
+                leads,
             });
         }
         let player = words(&self.player_words).collect::<Vec<_>>();
         let addressed_request = player.windows(2).enumerate().any(|(i, pair)| {
             // "Where would you sit?" asks for a preference. It does not ask
             // the speaker to perform or renegotiate the action.
-            let question_word = i > 0 && matches!(
-                player[i - 1].as_str(), "what" | "where" | "when" | "who" | "which" | "why" | "how"
-            );
-            !question_word && matches!(
-                pair[0].as_str(),
-                "can" | "could" | "will" | "would" | "shall" | "may" | "might"
-            ) && matches!(pair[1].as_str(), "we" | "you" | "i")
+            let question_word = i > 0
+                && matches!(
+                    player[i - 1].as_str(),
+                    "what" | "where" | "when" | "who" | "which" | "why" | "how"
+                );
+            !question_word
+                && matches!(
+                    pair[0].as_str(),
+                    "can" | "could" | "will" | "would" | "shall" | "may" | "might"
+                )
+                && matches!(pair[1].as_str(), "we" | "you" | "i")
         }) || player
             .iter()
             .any(|term| matches!(term.as_str(), "permission" | "lend" | "borrow"));
@@ -507,8 +591,46 @@ impl CreatorVoiceContext {
 }
 
 impl ConversationMove<'_> {
+    // A method in the question is itself a lead. The speaker can ask
+    // about testing it without having to turn a different fact from the
+    // opening into a joint undertaking.
+    pub fn proposed_method(&self) -> Option<&str> {
+        if self.requires_lead() || !self.addressed_request || self.accepted.is_some() {
+            return None;
+        }
+        // Purpose can follow a question. The method still belongs to
+        // the visitor, including when they ask someone to supervise.
+        let (request, purpose) = self.player.split_once('?')?;
+        if request.contains(['.', '!']) || purpose.contains('?')
+            || words(self.player).any(|w| matches!(w.as_str(), "borrow" | "lend" | "permission"))
+        {
+            return None;
+        }
+        let terms = words(request).collect::<Vec<_>>();
+        let visitor = terms.windows(2).position(|pair| {
+            matches!(pair[0].as_str(), "can" | "could" | "would" | "will" | "shall" | "may" | "might")
+                && matches!(pair[1].as_str(), "i" | "we")
+                || pair[0] == "let" && pair[1] == "me"
+        })?;
+        let action = terms.get(visitor + 3..)?;
+        let method = action.iter().position(|w| {
+            matches!(w.as_str(), "with" | "using" | "by" | "without" | "while")
+        })?;
+        action[method + 1..].iter().any(|word| voice_keyword(word)).then_some(self.player)
+    }
+
+    pub fn asks_about_method(&self, line: &str) -> bool {
+        let topic = words(self.player).collect::<Vec<_>>();
+        let answer = words(line).collect::<Vec<_>>();
+        voice_relevance(&topic, line) > 0
+            && !answer.windows(2).any(|pair| pair[0] == "my"
+                && topic.windows(2).any(|other| other == pair))
+            && !words(self.speaker).next().is_some_and(|name| answer.contains(&name))
+    }
+
     pub fn chosen_direction(&self) -> Option<(&str, &str)> {
-        self.directed_work.then(|| (self.player, self.accepted.unwrap_or(self.leads[0])))
+        self.directed_work
+            .then(|| (self.player, self.accepted.unwrap_or(self.leads[0])))
     }
 
     pub fn observed_scene(&self) -> Option<&str> {
@@ -533,6 +655,88 @@ impl ConversationMove<'_> {
         }
     }
 
+    // Very short nouns are normally too weak to identify an observation.
+    // Here the same noun must also be part of the speaker's authored aim
+    // and a definite object in the selected source.
+    fn shared_subject(&self, topic: &[String], source: &str) -> usize {
+        let overlap = voice_relevance(topic, source);
+        if overlap != 0 || !self.addressed_request || self.requires_lead() {
+            return overlap;
+        }
+        let Some(motive) = self.motive else { return 0 };
+        let terms = words(source).collect::<Vec<_>>();
+        usize::from(terms.windows(2).any(|pair| {
+            let [article, noun] = pair else { return false; };
+            matches!(article.as_str(), "a" | "an" | "the")
+                && noun.chars().count() == 3
+                && words(motive).any(|word| word == *noun)
+                && topic.contains(noun)
+        }))
+    }
+
+    /// For a personal remark, retry from the particular shared fact the
+    /// player referred to. A short subject can select a source, never
+    /// authorize a response: checked_lead still checks the final words.
+    pub fn discussion_basis(&self) -> Option<(usize, &str)> {
+        if self.addressed_request || self.requires_lead() || self.accepted.is_some()
+            || self.player.contains('?')
+        {
+            return None;
+        }
+        let topic = words(self.player).collect::<Vec<_>>();
+        self.leads.iter().enumerate()
+            .flat_map(|(i, lead)| lead.split_inclusive(['.', '!'])
+                .map(move |line| (i + 1, line.trim())))
+            .filter(|(_, line)| line.chars().count() <= 180
+                && words(line).any(|word| voice_keyword(&word)))
+            .filter_map(|(index, line)| {
+                let hits = voice_relevance(&topic, line);
+                let subject = topic.windows(2).any(|pair| {
+                    matches!(pair[0].as_str(), "a" | "an" | "the" | "my")
+                        && pair[1].chars().count() >= 3
+                        && words(line).any(|word| word == pair[1])
+                });
+                (subject || hits > 0).then_some(((subject, hits), index, line))
+            })
+            .max_by_key(|(weight, ..)| *weight)
+            .map(|(_, index, line)| (index, line))
+    }
+
+    fn counteroffer_context(&self) -> String {
+        let Some(motive) = self.motive else { return String::new(); };
+        let role = self.character
+            .and_then(|s| s.split_inclusive(['.', '!', '?']).next())
+            .filter(|s| s.len() <= 150);
+        match role {
+            Some(role) => format!("{motive} {role} "),
+            None => format!("{motive} "),
+        }
+    }
+
+    /// Narrow a failed joint proposal to one piece of shared evidence.
+    /// Return its original index so a generated counteroffer still goes
+    /// through the same grounding, permissions and echo checks.
+    pub fn counteroffer_basis(&self) -> Option<(usize, &str, String)> {
+        if !self.addressed_request || self.requires_lead() || self.accepted.is_some() {
+            return None;
+        }
+        let topic = words(self.player).collect::<Vec<_>>();
+        // A biography may share the actor’s name and trade with many
+        // historical facts. Rank the current purpose ahead of biography.
+        let motives = words(self.motive.unwrap_or_default()).collect::<Vec<_>>();
+        self.leads.iter().enumerate()
+            .flat_map(|(index, lead)| lead.split_inclusive(['.', '!'])
+                .map(move |sentence| (index + 1, sentence.trim())))
+            .filter(|(_, sentence)| {
+                sentence.ends_with(['.', '!']) && sentence.chars().count() <= 180
+                    && words(sentence).any(|word| voice_keyword(&word))
+            })
+            .max_by_key(|(_, sentence)| (
+                voice_relevance(&topic, sentence), self.shared_subject(&motives, sentence),
+            ))
+            .map(|(index, sentence)| (index, sentence, self.counteroffer_context()))
+    }
+
     pub fn fallback_condition(&self) -> Option<String> {
         if !self.addressed_request || self.accepted.is_some() {
             return None;
@@ -547,8 +751,13 @@ impl ConversationMove<'_> {
             .map(str::trim)
             .filter(|s| {
                 // Stage directions that name this person belong to the narrator.
-                let names_self = words(self.speaker).next().is_some_and(|name| words(s).any(|word| word == name));
-                !names_self && s.ends_with('.') && s.chars().count() <= 180 && voice_relevance(&topic, s) > 0
+                let names_self = words(self.speaker)
+                    .next()
+                    .is_some_and(|name| words(s).any(|word| word == name));
+                !names_self
+                    && s.ends_with('.')
+                    && s.chars().count() <= 180
+                    && voice_relevance(&topic, s) > 0
             })
             .max_by_key(|s| voice_relevance(&topic, s))?;
         Some(format!(
@@ -590,15 +799,22 @@ impl ConversationMove<'_> {
             return None;
         }
         let topic = words(question).collect::<Vec<_>>();
-        if !matches!(topic.as_slice(), [modal, actor, ..] if
+        // Asking where or when to do something leaves the decision open
+        // just as a yes/no proposal does. Keep grounding the whole question.
+        let modal_clause = match topic.as_slice() {
+            [wh, rest @ ..] if matches!(wh.as_str(), "where" | "when" | "how" | "what" | "why") => rest,
+            clause => clause,
+        };
+        if !matches!(modal_clause, [modal, actor, ..] if
             matches!(modal.as_str(),"could"|"should"|"shall"|"can"|"might"|"may"|"would")
                 && matches!(actor.as_str(),"we"|"i"|"you"|"it"))
             && !matches!(topic.as_slice(), [what, if_, who, ..] if what == "what" && if_ == "if" && matches!(who.as_str(),"we"|"i"|"you"))
         {
             return None;
         }
-        if voice_relevance(&topic, source) == 0
-            || (self.addressed_request || self.directed_work) && voice_relevance(&topic, self.player) == 0
+        if self.shared_subject(&topic, source) == 0
+            || (self.addressed_request || self.directed_work)
+                && voice_relevance(&topic, self.player) == 0
         {
             return None;
         }

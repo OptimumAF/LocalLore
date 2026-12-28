@@ -5,7 +5,7 @@ use locallore::{
     context_compiler::ContextPolicy,
     contracts::*,
     engine::{AcceptedHistoryBasis, Engine},
-    host::{Host, Persistence, ProviderFactory, SavedTurn, WorkspaceSummary},
+    host::{DraftDisposition, Host, Persistence, ProviderFactory, SavedTurn, WorkspaceSummary},
     inference::*,
     play::PlayProfile,
 };
@@ -174,6 +174,7 @@ fn history_engine() -> Engine {
 struct NativeSnapshotFixture {
     engine: Engine,
     drafts: BTreeMap<String, Request>,
+    dispositions: BTreeMap<String, &'static str>,
 }
 impl NativeSnapshotFixture {
     fn verify(&self, basis: &AcceptedHistoryBasis) -> Result<(), String> {
@@ -242,10 +243,17 @@ impl Persistence for NativeSnapshotFixture {
         if scope != self.engine.scope() {
             return Err("Scope".into());
         }
+        let request = self.drafts.get(turn).ok_or("UnknownTurn")?.clone();
+        let receipt = self.engine.recorded(&request).map_err(|e| e.to_string())?;
+        let phase = if receipt.is_some() {
+            "committed"
+        } else {
+            self.dispositions.get(turn).copied().unwrap_or("draft")
+        };
         Ok(SavedTurn {
-            request: self.drafts.get(turn).ok_or("UnknownTurn")?.clone(),
-            phase: "draft".into(),
-            receipt: None,
+            request,
+            phase: phase.into(),
+            receipt,
         })
     }
     fn commit(&mut self, _: &Request, _: &Proposal, _: &str) -> Result<Receipt, String> {
@@ -266,6 +274,25 @@ impl Persistence for NativeSnapshotFixture {
     }
     fn cancel(&mut self, _: &Request) -> Result<SavedTurn, String> {
         Err("Unsupported".into())
+    }
+    fn finish_bound(
+        &mut self,
+        request: &Request,
+        basis: &AcceptedHistoryBasis,
+        phase: DraftDisposition,
+    ) -> Result<SavedTurn, String> {
+        let saved = self.status_bound(request, basis)?;
+        if saved.phase == "draft" {
+            self.dispositions.insert(
+                request.turn.clone(),
+                match phase {
+                    DraftDisposition::Cancelled => "cancelled",
+                    DraftDisposition::Failed => "failed",
+                    DraftDisposition::Stale => "stale",
+                },
+            );
+        }
+        self.status(&request.scope, &request.turn)
     }
     fn fail(&mut self, _: &Request) -> Result<SavedTurn, String> {
         Err("Unsupported".into())
@@ -288,6 +315,7 @@ fn both_policies_use_actual_host_default_native_snapshot_and_current_record() {
             Box::new(NativeSnapshotFixture {
                 engine: basis,
                 drafts: BTreeMap::new(),
+                dispositions: BTreeMap::new(),
             }),
         );
         let seen = Seen::default();
@@ -317,6 +345,242 @@ fn both_policies_use_actual_host_default_native_snapshot_and_current_record() {
         );
         let committed = operation(&host, &session, &r, "commit");
         assert_record(&committed, policy);
+    }
+}
+
+struct FailingNarrator {
+    script: Script,
+    failed: bool,
+    accelerator: bool,
+    dropped: Arc<AtomicBool>,
+}
+
+impl InferenceProvider for FailingNarrator {
+    fn poll(
+        &mut self,
+        request: &GenerationRequest,
+        cancel: &Cancellation,
+    ) -> Poll<Result<Vec<u8>, Error>> {
+        let response = self.script.poll(request, cancel);
+        self.failed =
+            matches!(&request.input, Input::Structured { role, .. } if role == "narrator");
+        if self.failed {
+            Poll::Ready(Err(Error::Provider))
+        } else {
+            response
+        }
+    }
+
+    fn accelerator_failed(&self) -> bool {
+        self.failed && self.accelerator
+    }
+}
+
+impl Drop for FailingNarrator {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+fn failing_narrator(seen: &Seen, dropped: &Arc<AtomicBool>, accelerator: bool) -> ProviderFactory {
+    let seen = seen.clone();
+    let dropped = dropped.clone();
+    Arc::new(move || {
+        Box::new(FailingNarrator {
+            script: Script { seen: seen.clone() },
+            failed: false,
+            accelerator,
+            dropped: dropped.clone(),
+        })
+    })
+}
+
+fn recovery_host() -> Host {
+    Host::with_persistence(
+        false,
+        Box::new(NativeSnapshotFixture {
+            engine: history_engine(),
+            drafts: BTreeMap::new(),
+            dispositions: BTreeMap::new(),
+        }),
+    )
+}
+
+fn cpu_profile() -> PlayProfile {
+    PlayProfile {
+        id: "synthetic-cpu-recovery".into(),
+        model_sha256: "f".repeat(64),
+        worker_sha256: "0".repeat(64),
+        profile_manifest_sha256: "1".repeat(64),
+        ..profile()
+    }
+}
+
+#[test]
+fn cpu_recovery_replays_the_whole_pending_turn_and_commits_cpu_provenance_once() {
+    let host = recovery_host();
+    let gpu = Seen::default();
+    let cpu = Seen::default();
+    let gpu_dropped = Arc::new(AtomicBool::new(false));
+    host.configure_local_provider_with_cpu_recovery(
+        profile(),
+        failing_narrator(&gpu, &gpu_dropped, true),
+        Arc::new({
+            let cpu = cpu.factory();
+            move |cancel| {
+                assert!(gpu_dropped.load(Ordering::SeqCst));
+                assert!(!cancel.load(Ordering::SeqCst));
+                Ok((cpu_profile(), cpu.clone()))
+            }
+        }),
+    )
+    .unwrap();
+    let (session, scope) = session(&host);
+    let first = request(&scope, "recovered", 12);
+    let before = host
+        .generation_snapshot(&session, &scope, 12, &|| false)
+        .unwrap();
+    assert_eq!(submit(&host, &session, &first)["data"]["phase"], "queued");
+    let ready = operation(&host, &session, &first, "prepare");
+    assert_eq!(ready["data"]["phase"], "ready", "{ready}");
+    assert!(ready["data"]["receipt"].is_null());
+    let after = host
+        .generation_snapshot(&session, &scope, 12, &|| false)
+        .unwrap();
+    assert_eq!(
+        after.engine.canonical_bytes(),
+        before.engine.canonical_bytes()
+    );
+
+    // A GPU director already ran. The CPU must run its own director *and*
+    // narrator at the exact same key, scope and base revision.
+    assert_eq!(prompts(&gpu), prompts(&cpu));
+    for generation in cpu.requests() {
+        assert_eq!(generation.model_profile, cpu_profile().id);
+        assert_eq!(generation.turn, first.turn);
+        assert_eq!(generation.scope, scope);
+        assert_eq!(generation.revision, first.expected_revision);
+    }
+    let committed = operation(&host, &session, &first, "commit");
+    assert_record(&committed, ContextPolicy::StateRelevantMemoryV1);
+    assert_eq!(operation(&host, &session, &first, "commit"), committed);
+    assert_eq!(submit(&host, &session, &first), committed);
+    let stored = host
+        .generation_snapshot(&session, &scope, 13, &|| false)
+        .unwrap();
+    let receipt = stored.engine.recorded(&first).unwrap().unwrap();
+    assert_eq!(receipt.events().len(), 1);
+    assert_eq!(receipt.play().unwrap().profile, cpu_profile());
+    assert_eq!(json!(receipt), committed["data"]["receipt"]);
+
+    let next = request(&scope, "next-on-cpu", 13);
+    assert_eq!(submit(&host, &session, &next)["data"]["phase"], "queued");
+    assert_eq!(
+        operation(&host, &session, &next, "prepare")["data"]["phase"],
+        "ready"
+    );
+    assert_eq!(
+        operation(&host, &session, &next, "commit")["data"]["receipt"]["play"]["profile"],
+        json!(cpu_profile())
+    );
+    assert_eq!(gpu.requests().len(), 2);
+    assert_eq!(cpu.requests().len(), 4);
+}
+
+#[test]
+fn cancelling_while_cpu_load_runs_keeps_the_draft_cancelled_and_never_runs_cpu_inference() {
+    let host = recovery_host();
+    let gpu = Seen::default();
+    let cpu = Seen::default();
+    let (entered, loading) = mpsc::channel();
+    let (proceed, released) = mpsc::channel();
+    let released = Mutex::new(released);
+    host.configure_local_provider_with_cpu_recovery(
+        profile(),
+        failing_narrator(&gpu, &Arc::new(AtomicBool::new(false)), true),
+        Arc::new({
+            let cpu = cpu.factory();
+            move |cancel| {
+                entered.send(()).unwrap();
+                released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+                assert!(cancel.load(Ordering::SeqCst));
+                // The native load may complete just as cancellation arrives.
+                Ok((cpu_profile(), cpu.clone()))
+            }
+        }),
+    )
+    .unwrap();
+    let (session, scope) = session(&host);
+    let first = request(&scope, "cancel-during-recovery", 12);
+    assert_eq!(submit(&host, &session, &first)["data"]["phase"], "queued");
+    std::thread::scope(|threads| {
+        let worker = threads.spawn(|| operation(&host, &session, &first, "prepare"));
+        loading.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            operation(&host, &session, &first, "prepare")["data"]["phase"],
+            "running"
+        );
+        assert_eq!(
+            operation(&host, &session, &first, "commit")["error"],
+            "NotReady"
+        );
+        assert_eq!(
+            operation(&host, &session, &first, "cancel")["data"]["phase"],
+            "cancelled"
+        );
+        proceed.send(()).unwrap();
+        assert_eq!(worker.join().unwrap()["data"]["phase"], "cancelled");
+    });
+    assert!(cpu.requests().is_empty());
+    assert_eq!(gpu.requests().len(), 2);
+    assert_eq!(
+        operation(&host, &session, &first, "commit")["data"]["phase"],
+        "cancelled"
+    );
+    let stored = host
+        .generation_snapshot(&session, &scope, 12, &|| false)
+        .unwrap();
+    assert_eq!(stored.engine.recorded(&first).unwrap(), None);
+}
+
+#[test]
+fn only_classified_accelerator_failures_retry_and_cpu_failures_never_retry_again() {
+    for accelerator in [false, true] {
+        let host = recovery_host();
+        let gpu = Seen::default();
+        let cpu = Seen::default();
+        let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        host.configure_local_provider_with_cpu_recovery(
+            profile(),
+            failing_narrator(&gpu, &Arc::new(AtomicBool::new(false)), accelerator),
+            Arc::new({
+                let loads = loads.clone();
+                let cpu = failing_narrator(&cpu, &Arc::new(AtomicBool::new(false)), true);
+                move |_| {
+                    loads.fetch_add(1, Ordering::SeqCst);
+                    Ok((cpu_profile(), cpu.clone()))
+                }
+            }),
+        )
+        .unwrap();
+        let (session, scope) = session(&host);
+        let first = request(&scope, "never-commit", 12);
+        assert_eq!(submit(&host, &session, &first)["data"]["phase"], "queued");
+        assert_eq!(
+            operation(&host, &session, &first, "prepare")["data"]["phase"],
+            "failed"
+        );
+        assert_eq!(
+            operation(&host, &session, &first, "commit")["data"]["phase"],
+            "failed"
+        );
+        assert_eq!(loads.load(Ordering::SeqCst), usize::from(accelerator));
+        assert_eq!(gpu.requests().len(), 2);
+        assert_eq!(cpu.requests().len(), 2 * usize::from(accelerator));
     }
 }
 

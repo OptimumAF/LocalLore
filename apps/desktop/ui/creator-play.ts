@@ -8,6 +8,7 @@ import {
     parseCreatorEffects,
     parseCreatorState,
     type CreatorDialogueEffects,
+    type CreatorGameplay,
     type CreatorState,
 } from "./creator-play-effects";
 import {
@@ -101,6 +102,7 @@ export function creatorWrittenDestination(
     destinations: readonly CreatorActor[],
     present: readonly CreatorActor[],
     partners: NonNullable<CreatorState["direction"]>["partners"],
+    visit?: { speaker: CreatorActor; exchanges: readonly CreatorExchange[] },
 ): (CreatorActor & { purpose: string; needsConsent?: string; alone?: boolean }) | undefined {
     const normalize = (text: string) =>
         text.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
@@ -111,29 +113,83 @@ export function creatorWrittenDestination(
     const travel = clauses[1].trim();
     const following = clauses[2].trim();
     if (/^(?:actually\b|unless\b|if\b|on second thought\b)/iu.test(following)) return;
-    const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:visit|approach)\s+)(.+)$/iu.exec(travel);
-    if (!intent) return;
-    const matchPlace = (name: string) => {
-        const label = normalize(name).replace(/^the /u, "");
-        const matches = destinations.filter(({ placeId, place, name }) =>
-            placeId && [place, name].some(value => normalize(value).replace(/^the /u, "") === label));
-        return new Set(matches.map(person => person.placeId)).size === 1 ? matches[0] : undefined;
+    // The player may lead with an already agreed companion. Resolve that
+    // person here too so "Cora and I" can never imply her consent.
+    const pair = /^([^,;!?]+?)\s+and\s+I\s+(.+)$/iu.exec(travel);
+    const alongside = /^(?:i\s+)?(go|walk|head|move|travel|return|come)\s+with\s+(.+?)\s+(to|into)\s+(.+)$/iu.exec(travel);
+    // A plural departure needs the same witnessed invitation as “there”.
+    // Treat “together” as a modifier only after checking the full place name.
+    const shared = /^we\s+(.+)$/iu.exec(travel);
+    const depart = alongside ? [alongside[1], alongside[3], alongside[4]].join(" ") : pair ? pair[2] : shared?.[1] ?? travel;
+    const intent = /^(?:i\s+)?(?:(?:go|walk|head|move|travel|return|come|make my way|make our way)\s+(?:(?:back|upstairs|downstairs|over|across)\s+)?(?:to|into)\s+|(?:head for|visit|approach|go see|go find)\s+)(.+)$/iu.exec(depart);
+    const target = intent?.[1];
+    if (target && /^(?:if|unless|when)\b/iu.test(target)) return;
+    const bare = (s: string) => normalize(s).replace(/^the /u, "");
+    const matchPlace = (text: string, purpose = "") => {
+        const label = bare(text);
+        if (!label) return;
+        const exact = destinations.filter(({ placeId, place, name }) =>
+            placeId && (bare(place) === label || bare(name) === label));
+        if (exact.length) {
+            return new Set(exact.map(p => p.placeId)).size === 1 ? exact[0] : undefined;
+        }
+        // Use cast and route names, never a substring of an arbitrary word.
+        // A short place (e.g. "the hall") may name multiple exits. The
+        // addressee of a conversation can distinguish them, not a guess.
+        const called = (person: CreatorActor) => bare(person.name).split(" ")[0];
+        const places = destinations.filter(p => p.placeId && bare(p.place).endsWith(" " + label));
+        const people = destinations.filter(p => p.placeId && called(p) === label);
+        const matches = [...places, ...people];
+        if (!matches.length || present.some(p =>
+            called(p) === label || bare(p.name) === label ||
+            bare(p.place) === label || bare(p.place).endsWith(" " + label))) return;
+        if (new Set(matches.map(p => p.placeId)).size === 1) return matches[0];
+        const recipient = /^(?:ask|meet|tell|see|find|speak to|talk to|talk with)\s+(.+)$/iu.exec(purpose)?.[1];
+        if (!recipient || people.length) return;
+        const subject = normalize(recipient);
+        const named = places.filter(p => bare(p.name) !== bare(p.place) &&
+            [bare(p.name), called(p)].some(n => subject === n || subject.startsWith(n + " ")));
+        return new Set(named.map(p => p.placeId)).size === 1 ? named[0] : undefined;
     };
-    const exact = matchPlace(intent[1]);
-    if (exact) return { ...exact, purpose: following };
-    const solo = /^(.+?)\s+(?:alone|on my own|by myself)$/iu.exec(intent[1]);
-    if (solo) {
-        const destination = matchPlace(solo[1]);
-        if (destination) return { ...destination, purpose: following, alone: true };
+    if (!target || shared) {
+        // Resolve "there" only against a witnessed, still-active invitation.
+        // A route in a suggestion, a resident's private task, or a second
+        // outstanding trip cannot supply consent or choose the destination.
+        if (!visit || pair || alongside) return;
+        if (!target && (following ||
+            !/^(?:(?:okay|ok|yes|right|now)[,\s]+)?(?:let['’]s\s+|we\s+|i\s+)?(?:go|head|walk|travel|move|make our way)(?:\s+over)?\s+there(?:\s+(?:now|together|then))*$/iu.test(travel))) return;
+        const { speaker, exchanges } = visit;
+        const agreement = partners[speaker.id];
+        if (agreement?.role !== "companion" || agreement.location !== speaker.placeId ||
+            Object.values(partners).some(p => p !== agreement && p.location === speaker.placeId &&
+                (p.role === "companion" || p.role === "visiting"))) return;
+        const accepted = exchanges.find(turn => turn.actor.id === speaker.id &&
+            turn.creator?.gameplay?.some(effect => effect.source === agreement.source &&
+                effect.title === "Invitation answered" && effect.kind === "agreed"));
+        if (!accepted || exchanges.some(turn => turn.after > accepted.after && turn.arrival)) return;
+        const terms = normalize(agreement.terms);
+        if (/\b(?:if|unless|until|before|after|or|instead|except|without|not)\b/iu.test(terms)) return;
+        const route = /\b(?:to|into|towards?|visit|meet|see)\s+([^.,;!?]+?)(?=\s+(?:so|to|and|with|for|while)\b|[.,;!?]|$)/giu;
+        const places = [...terms.matchAll(route)].map(part => matchPlace(part[1])).filter(Boolean);
+        const [agreed] = places;
+        if (!agreed || places.some(place => place?.placeId !== agreed.placeId)) return;
+        if (target) {
+            const named = matchPlace(target) ?? matchPlace(target.replace(/\s+together$/iu, ""));
+            if (named?.placeId !== agreed.placeId) return;
+        }
+        return { ...agreed, purpose: following };
     }
-    if (/\b(if|unless|when|before|after|or)\b/iu.test(intent[1])) return;
-    const parts = /^(.+?)(?:\s+with\s+(.+?))?(?:\s+(?:to|so i can)\s+(.+))?$/iu.exec(intent[1]);
-    if (!parts) return;
-    const destination = matchPlace(parts[1]);
+    const full = matchPlace(target);
+    if (full && !pair && !alongside) return { ...full, purpose: following };
+    if (/\b(if|unless|when|before|after|or|instead|provided|until)\b/iu.test(target)) return;
+    const parts = /^(.+?)(?:\s+with\s+(.+?)|\s+(alone|on my own|by myself))?(?:\s+(?:to|so i can)\s+(.+))?$/iu.exec(target);
+    if (!parts || ((pair || alongside) && (parts[2] || parts[3]))) return;
+    const destination = full ?? matchPlace(parts[1], parts[4]);
     if (!destination) return;
+    const companion = pair?.[1] ?? alongside?.[2] ?? parts[2];
     let needsConsent: string | undefined;
-    if (parts[2]) {
-        const named = normalize(parts[2]);
+    if (companion) {
+        const named = normalize(companion);
         const matches = present.filter(person =>
             [person.name, person.name.split(/\s+/u)[0]].some(name => normalize(name) === named));
         if (matches.length !== 1) return;
@@ -142,8 +198,23 @@ export function creatorWrittenDestination(
         if (terms?.role !== "companion" && !(terms?.role === "visiting" && terms.home === destination.placeId))
             needsConsent = person.name;
     }
-    const purpose = parts[3] ? draft.trim().slice(travel.lastIndexOf(parts[3])) : following;
-    return { ...destination, purpose, needsConsent };
+    const purpose = parts[4] ? draft.trim().slice(travel.lastIndexOf(parts[4])) : following;
+    return { ...destination, purpose, needsConsent, alone: parts[3] ? true : undefined };
+}
+
+/** Offer a separate turn here only when the next sentence starts an
+ * explicit personal departure. Recheck travel when that draft is sent. */
+export function creatorDepartureAfterLine(
+    draft: string,
+    readTravel: (text: string) => ReturnType<typeof creatorWrittenDestination>,
+) {
+    const match = /^([^.!?;\n]+)([.!?;\n])\s*(I\s+[\s\S]+)$/iu.exec(draft.trim());
+    if (!match) return;
+    const [, clause, separator, departure] = match;
+    const destination = readTravel(departure);
+    if (!destination) return;
+    const line = (clause + (separator === ";" ? "" : separator)).trim();
+    return { line, departure, place: destination.place };
 }
 
 /** A named trip can be checked now. The ownership clause can wait in the
@@ -173,6 +244,9 @@ export type CreatorExchange = {
     eventIds: number[];
     actor: CreatorActor;
     witnesses?: string[];
+    /** Where the exchange happened, independent of an actor's location today. */
+    exchangePlace?: string;
+    listenerIds?: string[];
     witnessedAnswer?: string;
     timedArrival?: { actor: CreatorActor; source: number };
     arrival?: true;
@@ -184,7 +258,10 @@ export type CreatorExchange = {
     interpretation?: CreatorInputOrigin;
     creator?: CreatorDialogueEffects;
 };
-export function playerWords(exchange: CreatorExchange) {
+export function playerWords(
+    exchange: Pick<CreatorExchange, "input" | "interpretation">,
+    unavailable = "Open the exchange to review this turn.",
+) {
     if (exchange.interpretation?.original) return exchange.interpretation.original;
     if (!exchange.input.startsWith("Open scene: {")) return exchange.input;
     try {
@@ -193,7 +270,7 @@ export function playerWords(exchange: CreatorExchange) {
     } catch {
         // Earlier records may not contain a recoverable player quotation.
     }
-    return "Open the exchange to review this turn.";
+    return unavailable;
 }
 
 export type CreatorSession = {
@@ -201,9 +278,29 @@ export type CreatorSession = {
     scope: Scope;
     revision: number;
 };
+type CreatorHistoryParticipant = Pick<CreatorActor, "id" | "name"> & { home?: string };
+
+/** Keep namesake labels stable across travel and historical displays. */
+export function creatorParticipantLabels(participants: CreatorHistoryParticipant[]) {
+    return new Map(participants.map((person) => {
+        const namesakes = participants.filter(other => other.name === person.name);
+        if (namesakes.length === 1) return [person.id, person.name] as const;
+        const sameHome = namesakes.filter(other => other.home === person.home);
+        const home = person.home ? ` · ${person.home}` : "";
+        const suffix = sameHome.length > 1 ? ` (${sameHome.indexOf(person) + 1})` : "";
+        return [person.id, person.name + home + suffix] as const;
+    }));
+}
+
 export type CreatorHistory = {
+    /** Original story location distinguishes namesakes even after they travel. */
+    participants?: CreatorHistoryParticipant[];
     exchanges: CreatorExchange[];
     citedExchanges?: CreatorExchange[];
+    latestRole?: {
+        source: number;
+        record?: { exchange: CreatorExchange; effect: CreatorGameplay; division: NonNullable<CreatorGameplay["division"]> };
+    };
     earlier: number;
     playerName: string;
     playerId: string;
@@ -216,6 +313,7 @@ export type CreatorHistory = {
 type ObservedDetail = {
     text: string;
     source?: Extract<SourceV2, { kind: "scoped_event" }>["value"];
+    fromSeed: boolean;
 };
 
 export type CreatorKnowledge = {
@@ -240,7 +338,7 @@ export type CreatorTurnVoice =
           provenance: "local_model";
           text: string;
           model_profile: string;
-          presentation?: "reaction";
+          presentation?: "reaction" | "decision_recall";
           suggested_lead?: string;
           witnessed_event?: number;
       }
@@ -286,7 +384,7 @@ function creatorTurnVoice(value: unknown): CreatorTurnVoice | undefined {
         typeof reply.model_profile !== "string" ||
         !profileId.test(reply.model_profile) ||
         (reply.suggested_lead !== undefined && !validVoiceText(reply.suggested_lead)) ||
-        (reply.presentation !== undefined && reply.presentation !== "reaction")
+        (reply.presentation !== undefined && reply.presentation !== "reaction" && reply.presentation !== "decision_recall")
     )
         return undefined;
     return {
@@ -313,6 +411,7 @@ const interpretationFallbackReasons = [
     "uncertain",
 ] as const;
 export type CreatorInterpretation =
+    | { kind: "checked"; candidate: CreatorCandidate }
     | { kind: "local_model"; candidate: CreatorCandidate; modelProfile: string }
     | CreatorClarification
     | {
@@ -345,12 +444,14 @@ const validLabel = (value: unknown): value is string =>
 
 function candidateOf(value: unknown, original: string): CreatorCandidate | undefined {
     const candidate = value as Partial<CreatorCandidate> | null;
+    const quoted = candidate?.label === "Send the cue first" && validInput(candidate.text) &&
+        original.trimStart().startsWith(candidate.text) ? candidate.text : original;
     if (
         !validLabel(candidate?.label) ||
         !validInput(candidate?.text) ||
         // Native actions may carry the player's complete multiline quotation.
         // Only that verbatim text may supply ordinary composer line breaks.
-        /[\p{Cc}\u2028\u2029]/u.test(candidate.text.replace(original, () => original.replace(/\r?\n/g, " ")))
+        /[\p{Cc}\u2028\u2029]/u.test(candidate.text.replace(quoted, () => quoted.replace(/\r?\n/g, " ")))
     )
         return undefined;
     return { label: candidate.label, text: candidate.text.trim() };
@@ -450,6 +551,10 @@ export async function readCreatorInterpretation(
         typeof profile === "string" && profileId.test(profile)
             ? profile
             : undefined;
+    if (reply?.provenance === "checked" && profile === undefined) {
+        const candidate = candidateOf(reply.candidate, draft);
+        if (candidate) return { kind: "checked", candidate };
+    }
     if (reply?.provenance === "local_model") {
         const candidate = candidateOf(reply.candidate, draft);
         if (candidate && modelProfile)
@@ -515,12 +620,29 @@ export function creatorTurnInterpretationKey(
     );
 }
 
+// Old confirmations can live only in this player's scoped preferences.
+// Use the same accepted-input check as the transcript, including on forks.
+export function historyWords(scope: Scope, playerId: string, exchange: CreatorExchange) {
+    if (!exchange.interpretation?.original) {
+        const confirmed = parseConfirmedCreatorInterpretation(
+            getPlayerPreferenceEdit(creatorTurnInterpretationKey(scope, playerId, exchange)).value,
+        );
+        if (confirmed?.accepted === exchange.input) return confirmed.original;
+    }
+    return playerWords(exchange);
+}
+
 export function parseSavedCreatorTurnVoice(value: string | null) {
     try {
         return creatorTurnVoice(value && JSON.parse(value));
     } catch {
         return undefined;
     }
+}
+
+export function voicesDecision(voice: CreatorTurnVoice | undefined, turn: CreatorExchange) {
+    return voice?.provenance === "local_model" && voice.presentation === "decision_recall"
+        && voice.witnessed_event !== undefined && voice.witnessed_event <= turn.before;
 }
 
 export function localReplyFailed(voice: CreatorTurnVoice): boolean {
@@ -615,6 +737,7 @@ export async function readCreatorHistory(
             self_state: { name: string; location?: string };
             timed_visitor?: TimedVisitor;
             scheduled_actor_presence?: ScheduledActorPresence;
+            latest_role_source?: unknown;
             creator?: unknown;
         };
         window: { start: number; end: number; total: number };
@@ -773,6 +896,7 @@ export async function readCreatorHistory(
                 after: turn.event_ids[turn.event_ids.length - 1],
                 eventIds: turn.event_ids,
                 actor: participant,
+                listenerIds: spoken ? intent.value.audience : undefined,
                 timedArrival: timed && visitor && turn.event_ids.includes(timed.source)
                     ? { actor: visitor, source: timed.source }
                     : undefined,
@@ -813,8 +937,36 @@ export async function readCreatorHistory(
         ];
     };
     const exchanges = raw.turns.flatMap(parseTurn);
+    // Actor cards reflect current whereabouts. Replay travel in order for
+    // the timeline. In a truncated window the room before the first move
+    // is unknown, unless there is no move and we are still there.
+    let room = !raw.window.start
+        ? title.place
+        : exchanges.some(turn => turn.arrival)
+          ? undefined
+          : homes.find(home => home.placeId === raw.player.self_state.location)?.place;
+    for (const turn of exchanges) {
+        if (turn.arrival) room = turn.actor.place;
+        turn.exchangePlace = room;
+    }
     const citedExchanges = (raw.cited_turns ?? []).flatMap(parseTurn)
         .map(turn => ({ ...turn, firstMeeting: false }));
+    const roleSource = raw.player.latest_role_source;
+    let latestRole: CreatorHistory["latestRole"];
+    if (typeof roleSource === "number" && Number.isSafeInteger(roleSource) &&
+        roleSource > 0 && roleSource <= session.revision) {
+        latestRole = { source: roleSource };
+        const containingTurns = [...exchanges, ...citedExchanges].filter(turn => turn.eventIds.includes(roleSource));
+        if (containingTurns.length === 1) {
+            const exchange = containingTurns[0];
+            if (exchange.canForkAfter === undefined && !exchange.arrival && exchange.originalScope) {
+                const effect = exchange.creator?.gameplay?.slice().reverse().find(entry =>
+                    entry.source === roleSource && entry.division?.source === roleSource &&
+                    entry.division.step !== "checkpoint" && !entry.division.relay);
+                if (effect?.division) latestRole.record = { exchange, effect, division: effect.division };
+            }
+        }
+    }
     if (creator?.ending) {
         void rememberCreatorEnding(title, creator.ending).catch(() => {});
     }
@@ -832,7 +984,9 @@ export async function readCreatorHistory(
     return {
         exchanges,
         citedExchanges,
+        latestRole,
         earlier: raw.window.start,
+        participants: homes.map(({ id, name, place }) => ({ id, name, home: place })),
         playerName: raw.player.self_state.name,
         playerId: raw.player.observer,
         actor: cast.find(p => p.id === latest?.actor.id && here(p)) ?? actor,
@@ -840,6 +994,40 @@ export async function readCreatorHistory(
         scheduledActorPresence,
         creator,
     };
+}
+
+/** The existing bounded Query2 history view applies player and branch visibility
+ * before filtering its serialized rows. Select recorded messages only; the
+ * fixed presentation window and its voice reconstruction remain independent. */
+export async function readCreatorRecordPage(
+    session: CreatorSession,
+    playerId: string,
+    cursor: string | null,
+) {
+    const query: InspectionQueryV2 = {
+        version: 2,
+        scope: session.scope,
+        expected_head: session.revision,
+        at_revision: null,
+        observer: { kind: "player" },
+        view: "history",
+        cursor,
+        limit: 12,
+        search: '"kind":"scoped_message"',
+    };
+    const page = checkedPageV2(
+        await creatorHost.call({
+            op: "inspection_query",
+            session: session.session,
+            query,
+        }),
+        query,
+        playerId,
+    );
+    const rows = page.rows.filter(row => row.kind === "scoped_message");
+    if (rows.length !== page.rows.length)
+        throw new Error("Unexpected story record row.");
+    return { rows, total: page.total, next: page.next_cursor };
 }
 
 export async function readCreatorKnowledge(
@@ -858,15 +1046,6 @@ export async function readCreatorKnowledge(
         limit: 16,
         search: "known_as_observed",
     };
-    const page = checkedPageV2(
-        await creatorHost.call({
-            op: "inspection_query",
-            session: session.session,
-            query,
-        }),
-        query,
-        playerId,
-    );
     const match = /^a-([0-9a-f]{20})-(\d+)$/.exec(actor.id);
     const characterFact =
         match && `f-${match[1]}-character-${Number(match[2]) - 1}`;
@@ -874,26 +1053,54 @@ export async function readCreatorKnowledge(
     const characterPrefix = `Character ${actor.name}: `;
     const facts: CreatorKnowledge["facts"] = [];
     let persona: CreatorKnowledge["persona"];
-    for (const row of page.rows) {
+    let received = 0;
+    let total: number | undefined;
+    do {
+        const page = checkedPageV2(
+            await creatorHost.call({
+                op: "inspection_query",
+                session: session.session,
+                query,
+            }),
+            query,
+            playerId,
+        );
+        total ??= page.total;
+        received += page.rows.length;
+        const next = page.next_cursor;
         if (
-            row.kind !== "knowledge" ||
-            row.origin !== "known_as_observed" ||
-            row.subject !== playerId
-        )
-            continue;
-        const source = row.sources.find(
-            (entry) => entry.kind === "scoped_event",
-        )?.value;
-        if (row.id === characterFact)
-            persona = {
-                text: row.text.startsWith(characterPrefix)
-                    ? row.text.slice(characterPrefix.length)
-                    : row.text,
-                source,
-            };
-        else if (worldFact && row.id.startsWith(worldFact))
-            facts.push({ id: row.id, text: row.text, source });
-    }
+            page.total !== total ||
+            received > total ||
+            (next === null
+                ? received !== total
+                : Number(next.split(":")[1]) !== received)
+        ) {
+            throw new Error("Incomplete story information.");
+        }
+        for (const row of page.rows) {
+            if (
+                row.kind !== "knowledge" ||
+                row.origin !== "known_as_observed" ||
+                row.subject !== playerId
+            )
+                continue;
+            const source = row.sources.find(
+                (entry) => entry.kind === "scoped_event",
+            )?.value;
+            const fromSeed = !source && row.sources.some((entry) => entry.kind === "seed");
+            if (row.id === characterFact)
+                persona = {
+                    text: row.text.startsWith(characterPrefix)
+                        ? row.text.slice(characterPrefix.length)
+                        : row.text,
+                    source,
+                    fromSeed,
+                };
+            else if (worldFact && row.id.startsWith(worldFact))
+                facts.push({ id: row.id, text: row.text, source, fromSeed });
+        }
+        query.cursor = next;
+    } while (query.cursor !== null);
     return { persona, facts };
 }
 

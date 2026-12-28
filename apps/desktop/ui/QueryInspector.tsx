@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Controller } from "./controller";
 import type { State } from "./model";
+import { fixtureActorLenses } from "./inspection-lenses";
 import {
     views,
     words,
@@ -19,7 +20,9 @@ function Sources({ row, c }: { row: Row; c: Controller }) {
                       <button
                           key={i}
                           disabled={source.kind === "withheld"}
-                          onClick={() => void c.followInspectionSource(source)}
+                          onClick={() =>
+                              void c.followInspectionSource(source, row)
+                          }
                       >
                           {source.kind === "event"
                               ? `Event ${source.value}`
@@ -117,16 +120,31 @@ export function QueryInspector({
     const q = s.query,
         p = q.page,
         selected = p?.rows.find((row) => row.key === q.selectedKey);
+    // A private draft can change even when the submitted search is still empty.
+    // Reset before rendering the next lens, keeping its selector mounted for keyboard users.
+    const context = JSON.stringify([s.selectedId, s.view, s.observer]);
+    const [binding, setBinding] = useState({
+        context,
+        search: q.search,
+        atRevision: q.atRevision,
+    });
     const [search, setSearch] = useState(q.search),
-        [revision, setRevision] = useState(""),
+        [revision, setRevision] = useState(
+            q.atRevision === null ? "" : String(q.atRevision),
+        ),
         [customHead, setCustomHead] = useState(
             q.atRevision !== null && q.atRevision > 0,
         );
-    useEffect(() => setSearch(q.search), [q.search]);
-    useEffect(() => {
-        setCustomHead(q.atRevision !== null && q.atRevision > 0);
-        setRevision(q.atRevision === null ? "" : String(q.atRevision));
-    }, [q.atRevision]);
+    const resetSearch = binding.context !== context || binding.search !== q.search;
+    const resetRevision = binding.context !== context || binding.atRevision !== q.atRevision;
+    if (resetSearch || resetRevision) {
+        setBinding({ context, search: q.search, atRevision: q.atRevision });
+        if (resetSearch) setSearch(q.search);
+        if (resetRevision) {
+            setCustomHead(q.atRevision !== null && q.atRevision > 0);
+            setRevision(q.atRevision === null ? "" : String(q.atRevision));
+        }
+    }
 
     return (
         <section
@@ -190,12 +208,11 @@ export function QueryInspector({
                         <option value="player">Rowan · player</option>
                         {s.view === "lab" && (
                             <>
-                                <option value="mira">
-                                    Mira · own knowledge
-                                </option>
-                                <option value="sable">
-                                    Sable · own knowledge
-                                </option>
+                                {fixtureActorLenses.map(({ id, label }) => (
+                                    <option key={id} value={id}>
+                                        {label} · own knowledge
+                                    </option>
+                                ))}
                                 <option value="omniscient">
                                     Omniscient · spoilers
                                 </option>

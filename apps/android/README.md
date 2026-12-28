@@ -409,12 +409,22 @@ apply to the view that displayed them and discard stale clicks after a refresh.
 Cancel reconciles against accepted history: a commit that already won remains
 visible. Simulated delay is not a performance measurement.
 
+In **Write an original story**, check the guidance beside **Generate draft**
+or **Review changes**. It identifies a field to fix or shows the total size
+including formatting. Starting inputs must fit in 4096 UTF-8 bytes and the
+starting world in 8192. Review leaves the draft editable. After generation,
+**Regenerate from these inputs** asks before starting over. Choose **Keep draft**
+or use Back to preserve your edits and review. **Replace draft** uses your cast
+as hints and starts a new generation. Review the replacement before choosing **Create**.
+
 Transcript navigation is scoped to the current story and timeline. New replies
 follow when you had reached the previous transcript end; reading earlier history
-keeps your position. **Latest** returns to the newest message and is also available
-while browsing loaded history. Seeing only the start of a long reply does not
-count as reaching its end. Changing stories/timelines or replacing history cancels
-stale navigation; navigation never sends a turn. The list retains Compose's scoped
+keeps your position. While browsing history, choose **Reply start** to read the
+newest response from its heading, or **Latest** to go straight to the end of the
+newest message. Only **Latest** appears when your own message is last. Seeing
+only the start of a long reply leaves the end unread. Changing stories or
+timelines or replacing history cancels stale navigation. Neither button submits
+the draft. The list retains Compose's scoped
 saved scroll state; actual recreation and keyboard behavior need device testing.
 See [implementation and host verification](../../docs/android/TRANSCRIPT_NAVIGATION_VERIFICATION_2026-10-30.md)
 for the tested policy and the four compiled, unrun screen journeys.
@@ -444,6 +454,12 @@ previewing retained descendants and removed data. Required original ancestry
 remains readable only for retained children; retired IDs cannot be reused. See
 the [retention contract](../../docs/native/PARENT_RETENTION_CONTRACT.md) and
 [catalog contract](../../docs/native/TIMELINE_CATALOG_CONTRACT.md).
+After you close a confirmed deletion, the app drops the previous selection
+and its draft before refreshing the library. If confirmation was interrupted,
+the old history and draft stay hidden until the app checks which stories
+and timelines remain. If that refresh fails, use
+**Recover saved progress** to reload the remaining stories and timelines.
+This retries the library read without repeating the deletion.
 The displayed path is the actual database in app-private `noBackupFilesDir`,
 with workspace contract version 1 and database schema version 3. Uncommitted responses remain separate from canon;
 resuming does not regenerate or automatically apply them. Closing the app does
@@ -592,19 +608,34 @@ preserve UTF-8/LF without BOM after intentional changes.
 
 ## Transfer a playable story
 
+With no story selected, choose **Import story archive**. You can restore a
+private archive even after deleting the last story. Validate the file and
+confirm import. Choose **Open imported story** to play now or close the dialog
+to leave it in **Saved stories**. Export requires a selected story.
+
 Open **Story archive** while the saved story is idle. **Capture export preview**
 captures accepted history for every timeline, including hidden facts, messages,
 and model/provenance/timing references. Review the full-private plaintext warning
 before **Export this full private archive** opens the system document picker.
 The writer refuses an opened destination that is nonempty, nonregular, or not
-seekable. A cancelled or failed write can leave a partial new document.
+seekable. Before reporting success, it compares the exported bytes with the
+same open document. A cancelled, unverifiable or failed write can leave a
+partial new document. Choose a new file to retry. Keep the original campaign
+until you confirm the copy opens on the receiving device. A local readback
+cannot confirm later cloud synchronization.
 
 **Choose archive to validate** reads a bounded document, validates it through
-the shared Rust archive contract, then shows a preview. **Import validated
+the shared Rust archive contract, then shows the story ID and root timeline.
+This is a snapshot, not live synchronization. If that ID is in the open
+Library, compare the local timeline with the archive. **Keep local copy**
+closes the preview without switching stories, or **Choose another archive**
+starts a new check. Matching titles alone do not block import. **Import validated
 archive** is separate consent. Rust replays into a fresh private staging Store
 and cleans that stage before the target transaction. Existing story IDs conflict;
 imports never overwrite/remap them. **Open imported story** is explicit and starts
-a fresh session. Closing refreshes the accepted saved-story library.
+a fresh session. If the confirmation cannot be matched to the reviewed story,
+root timeline and counts, choose **Refresh library**. Check for the imported
+story before retrying. Closing refreshes the accepted saved-story library.
 
 Model weights, separate diagnostics/raw prompt logs, caches, and uncommitted
 operations are excluded. The document provider may sync plaintext elsewhere.
@@ -639,8 +670,9 @@ full system-chooser and desktop UI transfer remain separate gates.
 
 The saved-story shell now offers **Write a turn**. It identifies its native provider
 as **Scripted fixture · no language model**. Select Action or Dialogue, edit the
-original text and press **Send**. **Potion example** only fills the Action draft;
-it never sends automatically. The fixture proposes that gift and literal dialogue;
+original text and press **Send**. **Potion example** fills an empty editor immediately.
+If the editor contains text, choose **Keep draft** to return to your words
+or **Replace draft** to load the example as an Action. Only **Send** submits it. The fixture proposes that gift and literal dialogue;
 other actions may be rejected by the existing Rust intent guard/mechanical rules.
 Dialogue records words as a statement, not world truth. There is no text-to-command
 compiler in Kotlin and no cloud fallback.
@@ -653,13 +685,17 @@ typed demo shortcuts.
 Input is bounded to 2048 UTF-8 bytes with valid Unicode. Text remains unchanged
 across the native request and exact-key recovery. Pending work disables editing;
 **Cancel** stops preparation. Drafts remain after rejection or an accepted head
-update. For saved stories, one unsent draft uses Android saved-instance state,
+update. If the app cannot confirm the turn or its cancellation, choose **Recover
+saved progress** before trying another turn. Check the latest saved reply first.
+The interrupted turn may already have completed even if your draft is still visible.
+For saved stories, one unsent draft uses Android saved-instance state,
 bound to the exact story and timeline. It stays hidden while that scope is unresolved and is cleared
 when a different scope settles; switching back does not revive an older draft.
 Restoration never sends a turn. Up to 8192 UTF-8 text bytes plus bounded identity
 metadata can be saved; sending still requires at most 2048 bytes. Larger or
-Unicode-invalid editor text is omitted when saving, with a re-entry notice on
-restoration, without truncating the live editor. This is not persistence after
+Unicode-invalid editor text triggers a warning while editing. Saving omits that
+text without truncating the live editor. After restoration the re-entry notice
+survives switching Action and Dialogue until you type again. This is not persistence after
 force-stop, task dismissal or an ordinary cold launch. Accepted prose and state
 come from saved engine receipts. Existing typed sample actions and fake
 modes remain available as separate regression fixtures.
@@ -698,11 +734,35 @@ and [privacy boundaries](../../docs/PRIVACY_AND_THREAT_MODEL.md).
 
 ## Browse the player story record
 
+On a supported saved conversation, **Addressed to** shows the original listeners
+by actor ID. A group line also names the person **Asked to answer**. These
+labels describe the request. Check **Open event** for who actually witnessed
+each action. The transcript keeps the player's original words and narration.
+When the engine supplies a distinct recollection for that audience, it appears
+separately below the narration.
+
+Open **Inventory** to see what you carry. If a stack has a return restriction,
+**Return to** shows the recorded recipient ID. Checking it leaves the item
+with you. To inspect its source, open **Story record** and choose **Progression**.
+
 Open **Story record** from an idle saved story to inspect **Progression**, **History**,
-**Relationships**, or **Knowledge**. Each read uses the Rust engine's player lens at
+**Relationships**, **Knowledge**, or **Promises**. Each read uses the Rust engine's player lens at
 the selected story's accepted revision. Search is literal, limited to visible rows;
 pages contain at most eight records. Seed/event references explain recorded values.
 Statements, beliefs, discoveries, narration, and known world facts retain separate labels.
+
+In **Promises**, choose **Open**, **Overdue** or **Fulfilled** to find an agreement
+by its recorded status. Entering a search instead looks across all statuses.
+Use the keyboard's **Search** action or the **Search** button. The result heading
+shows the current page and how many visible records match. **Previous page**
+returns one page within the current search or filter.
+
+After a local provider commits a turn with supported memory metadata, open
+**Story record** to see whether the engine used player memory summaries or
+original records to prepare that turn. A verified summary can still have zero
+packets used. The counts do not tell you which facts shaped the reply.
+This detail is available for the latest matching turn in the current session.
+Reopening a save does not reconstruct it. Character memories remain private.
 
 Browsing never submits a turn, invokes inference, advances time, or changes accepted
 history. Closing, leaving the foreground, starting a turn, switching stories, recovery,
@@ -712,6 +772,9 @@ already executing may finish on their IO worker after dismissal; their results a
 
 Use **Open event #N** on a visible record to read its eligible accepted event at the
 same story/head. Event story time and the frozen accepted head have separate labels.
+**Involved** lists the participant IDs. **Witnessed by** lists only the witnesses
+on that event, with your own ID marked **(you)**. A return can involve a lender
+without them seeing the later ledger update. Check each source separately.
 **Back to records** or platform Back restores the same section, search and page;
 **Close** dismisses the whole record. Seed and withheld sources have no event link.
 Opening the source of a statement or belief shows its recorded origin, without

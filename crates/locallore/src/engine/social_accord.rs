@@ -323,17 +323,37 @@ fn asks_decision_result(input: &[String], decision: Decision) -> bool {
         return false;
     }
     let past = any(input, &["did", "was", "were", "had", "already", "earlier"])
-        || input.first().is_some_and(|w| matches!(w.as_str(), "has" | "have"));
+        || input
+            .first()
+            .is_some_and(|w| matches!(w.as_str(), "has" | "have"));
     match decision {
         Decision::Invite => {
-            let place = any(input, &["place", "seat", "spot", "invitation", "guest", "guests"]);
+            let place = any(
+                input,
+                &["place", "seat", "spot", "invitation", "guest", "guests"],
+            );
             (past && any(input, &["invite", "admit"]))
-                || (place && (any(input, &["reserved", "saved", "held", "issued"])
-                    || past && any(input, &["reserve", "save", "hold", "issue"])))
+                || (place
+                    && (any(input, &["reserved", "saved", "held", "issued"])
+                        || past && any(input, &["reserve", "save", "hold", "issue"])))
         }
-        Decision::Release => past && any(input, &["release", "released", "publish", "published", "distribute", "distributed"]),
-        Decision::Endorse => past && (any(input, &["endorse", "endorsed", "credit", "credited"])
-            || has(input, "accept") && any(input, &["account", "testimony"])),
+        Decision::Release => {
+            past && any(
+                input,
+                &[
+                    "release",
+                    "released",
+                    "publish",
+                    "published",
+                    "distribute",
+                    "distributed",
+                ],
+            )
+        }
+        Decision::Endorse => {
+            past && (any(input, &["endorse", "endorsed", "credit", "credited"])
+                || has(input, "accept") && any(input, &["account", "testimony"]))
+        }
     }
 }
 
@@ -843,12 +863,16 @@ pub(super) fn conversation(
     let input = terms(&line);
     let mandates = authorities(engine, speaker, audience);
     let question = text.trim_end().ends_with('?');
-    let past_decision = |decision| recipe.directed_scene() && question && asks_decision_result(&input, decision);
-    let mut relevant = mandates
-        .iter()
-        .filter(|m| topic(&input, m.decision, &m.issue) || past_decision(m.decision)
-            || recipe.scene_continuation() && !question && testimony::past_form(&input, m.decision)
-                && testimony::attributed(&line, m, true));
+    let past_decision =
+        |decision| recipe.directed_scene() && question && asks_decision_result(&input, decision);
+    let mut relevant = mandates.iter().filter(|m| {
+        topic(&input, m.decision, &m.issue)
+            || past_decision(m.decision)
+            || recipe.scene_continuation()
+                && !question
+                && testimony::past_form(&input, m.decision)
+                && testimony::attributed(&line, m, true)
+    });
     let named_issue = relevant.next();
     if relevant.next().is_some() {
         return None;
@@ -891,10 +915,18 @@ pub(super) fn conversation(
         ],
     );
     let reading_result = named_issue.is_some_and(|m| past_decision(m.decision));
-    let asks_confirmation = recipe.open_episode() && testimony::asks_for_confirmation(&input, question);
-    let attributed = recipe.open_episode() && !question
-        && named_issue.is_some_and(|m| testimony::attributed(&line, m, recipe.scene_continuation()));
-    if has(&input, "or") && !reading_result && !attributed && !asks_confirmation && (open.is_some() || named_issue.is_some()) {
+    let asks_confirmation =
+        recipe.open_episode() && testimony::asks_for_confirmation(&input, question);
+    let attributed = recipe.open_episode()
+        && !question
+        && named_issue
+            .is_some_and(|m| testimony::attributed(&line, m, recipe.scene_continuation()));
+    if has(&input, "or")
+        && !reading_result
+        && !attributed
+        && !asks_confirmation
+        && (open.is_some() || named_issue.is_some())
+    {
         // The player is weighing terms. Neither party has chosen one.
         let mut turn = GameplayTurn::recall(text, recipe);
         turn.reply = Some(
@@ -928,35 +960,36 @@ pub(super) fn conversation(
                 .contains(&line.trim_end_matches(['.', '!']))
             || references_offer
             || guest(engine, &input, &engine.state.actors.get(speaker)?.name).is_some());
-    let asks_history = reading_result || question
-        && !(recipe.new_group_reading() && prospective(&input))
-        && any(
-            &input,
-            &[
-                "witness",
-                "witnessed",
-                "hear",
-                "heard",
-                "remember",
-                "recall",
-                "told",
-                "account",
-                "agreed",
-                "invited",
-                "issued",
-                "authorized",
-                "accepted",
-                "promised",
-                "promises",
-                "released",
-            ],
-        )
-        && (any(
-            &input,
-            &[
-                "who", "what", "was", "were", "did", "actually", "really", "yourself",
-            ],
-        ) || has(&input, "remember"));
+    let asks_history = reading_result
+        || question
+            && !(recipe.new_group_reading() && prospective(&input))
+            && any(
+                &input,
+                &[
+                    "witness",
+                    "witnessed",
+                    "hear",
+                    "heard",
+                    "remember",
+                    "recall",
+                    "told",
+                    "account",
+                    "agreed",
+                    "invited",
+                    "issued",
+                    "authorized",
+                    "accepted",
+                    "promised",
+                    "promises",
+                    "released",
+                ],
+            )
+            && (any(
+                &input,
+                &[
+                    "who", "what", "was", "were", "did", "actually", "really", "yourself",
+                ],
+            ) || has(&input, "remember"));
     let mandate = named_issue
         .or_else(|| {
             (negotiating
@@ -1031,7 +1064,9 @@ pub(super) fn conversation(
         report.kind = Stage::Reported;
         if recipe.open_episode() {
             report.guest = guest(engine, &input, &mandate.name).or_else(|| {
-                (mandate.decision == Decision::Invite && has(&input, "you") && speaker != mandate.id)
+                (mandate.decision == Decision::Invite
+                    && has(&input, "you")
+                    && speaker != mandate.id)
                     .then(|| engine.state.actors.get(speaker).map(|a| a.name.clone()))
                     .flatten()
             });
@@ -1053,21 +1088,28 @@ pub(super) fn conversation(
     }
 
     if asks_confirmation && named_issue.is_some() {
-        testimony::confirmation(engine, speaker, audience, mandate, source, &input, &mut turn, &record);
+        testimony::confirmation(
+            engine, speaker, audience, mandate, source, &input, &mut turn, &record,
+        );
         return Some(turn);
     }
     if asks_history && named_issue.is_some() {
         let subject = guest(engine, &input, &mandate.name);
         let relevant_record = |r: &Accord| {
-            r.authority == mandate.id && (!recipe.directed_scene()
-                || r.decision == mandate.decision && r.issue == mandate.issue
-                    && subject.as_ref().is_none_or(|person| {
-                        if r.kind == Stage::Reported {
-                            (recipe.open_episode() && r.guest.as_ref() == Some(person)) || r.terms.as_ref().is_some_and(|line| named(&terms(line), person))
-                        } else {
-                            r.guest.as_ref() == Some(person)
-                        }
-                    }))
+            r.authority == mandate.id
+                && (!recipe.directed_scene()
+                    || r.decision == mandate.decision
+                        && r.issue == mandate.issue
+                        && subject.as_ref().is_none_or(|person| {
+                            if r.kind == Stage::Reported {
+                                (recipe.open_episode() && r.guest.as_ref() == Some(person))
+                                    || r.terms
+                                        .as_ref()
+                                        .is_some_and(|line| named(&terms(line), person))
+                            } else {
+                                r.guest.as_ref() == Some(person)
+                            }
+                        }))
         };
         let decision = seen(engine, speaker, audience).find(|(_, r)| {
             relevant_record(r) && matches!(r.kind, Stage::Settled | Stage::Withdrawn)
@@ -1370,15 +1412,14 @@ pub(super) fn conversation(
         return Some(turn);
     }
     let guest_label = next.guest.as_deref().unwrap_or("the person concerned");
-    if !question
+    if (!question
         || !any(&input, &["why", "who", "when", "where", "what", "how"])
         || conditional
-        || begins(&line, &["how about", "what about"])
+        || begins(&line, &["how about", "what about"]))
+        && (guarded.is_some() || conditional && is_proposal || promise(&line))
     {
-        if guarded.is_some() || conditional && is_proposal || promise(&line) {
-            next.terms = Some(readback(text, next.decision, recipe));
-            next.safeguard = guarded.or(Some(Safeguard::Other));
-        }
+        next.terms = Some(readback(text, next.decision, recipe));
+        next.safeguard = guarded.or(Some(Safeguard::Other));
     }
     let (title, reply) = if let Some(ref condition) = next.terms {
         next.kind = Stage::Offered;

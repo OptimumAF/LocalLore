@@ -8,7 +8,7 @@ pub(super) struct Route {
     pub intent: Intent,
 }
 
-fn tokens(s: &str) -> Vec<String> {
+pub(super) fn tokens(s: &str) -> Vec<String> {
     s.to_lowercase()
         .split(|ch: char| !ch.is_alphanumeric())
         .filter(|w| !w.is_empty())
@@ -28,8 +28,21 @@ pub(super) fn meaning(draft: &str) -> Generation {
 pub(super) fn only_questions(draft: &str) -> bool {
     let draft = draft.trim_end();
     draft.ends_with('?')
-        && draft.split_inclusive(['.', '!', '?', ';', '\n'])
+        && draft
+            .split_inclusive(['.', '!', '?', ';', '\n'])
             .all(|clause| clause.trim().is_empty() || clause.trim_end().ends_with('?'))
+}
+
+/// A second question can depend on the first. Use the speaker's own
+/// opening evidence rather than a rule sharing one word with the request.
+/// Quoted dialogue in the setup isn't a question addressed to us.
+pub(super) fn opening_pair(scene: &WayfindingScene, draft: &str) -> Option<String> {
+    if !scene.recent.is_empty() || draft.matches('?').count() < 2 || !only_questions(draft) {
+        return None;
+    }
+    let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
+    let seen = place.split(['“', '"']).next()?.trim();
+    (!seen.is_empty()).then(|| seen.chars().take(350).collect())
 }
 
 pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) -> Generation {
@@ -84,7 +97,36 @@ pub(super) fn explicit_outcome(effect: Option<&str>) -> bool {
     })
 }
 
-fn stated_goal(draft: &str) -> Option<&str> {
+fn withheld_action(lower: &str) -> Option<&str> {
+    ["i won't ", "i will not ", "i'm not going to ", "i am not going to ", "i refuse to "]
+        .iter().find_map(|prefix| lower.strip_prefix(prefix))
+}
+
+// A withheld action does not by itself establish a positive goal. A
+// separate clause can still name a replacement goal or a withdrawal.
+pub(super) fn negative_proposal(draft: &str) -> bool {
+    let text = draft.trim().trim_end_matches(['.', '!']).to_lowercase().replace('’', "'");
+    let negative_activity = text.strip_prefix("i'm not ").or_else(|| text.strip_prefix("i am not "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|verb| verb.len() > 3 && verb.ends_with("ing"));
+    !text.contains(['.', '?', ';', '!', '\n', ','])
+        && (withheld_action(&text).is_some() || negative_activity)
+}
+
+// Check only the declined tactic with the physical parser. The affirmative
+// probe is never submitted or saved. A new priority needs its own wording.
+pub(super) fn declined_movement(draft: &str) -> bool {
+    let lower = draft.trim_start().to_lowercase().replace('’', "'");
+    let Some(rest) = withheld_action(&lower) else {
+        return false;
+    };
+    let first = rest.split(['.', ';', '!', '?', '\n']).next().unwrap_or("");
+    let probe = format!("I {first}");
+    locallore::engine::Engine::visible_player_action(&probe).is_some()
+        || locallore::engine::Engine::proposed_player_pose(&probe).is_some()
+}
+
+pub(super) fn stated_goal(draft: &str) -> Option<&str> {
     let plain = draft.to_ascii_lowercase();
     // These select a more precise *verbatim* clause when it exists. Free-form
     // goals remain possible through the model even without a comparative.
@@ -123,11 +165,16 @@ pub(super) fn invites_companion(scene: &WayfindingScene, draft: &str) -> bool {
     // The visitor may explain their change of mind before issuing the invitation.
     // Quoted or rehearsed speech still cannot enlist anyone.
     let spoken = draft.split(['"', '“']).next().unwrap_or(draft);
-    let mut clauses = spoken.split(['.', '!', '?']).filter(|s| !s.trim().is_empty());
+    let mut clauses = spoken
+        .split(['.', '!', '?'])
+        .filter(|s| !s.trim().is_empty());
     let first = clauses.next().unwrap_or(spoken);
     let last = clauses.next_back().unwrap_or(first);
-    if last != first && ["never mind", "changed my mind", "don't come", "stay here"]
-        .iter().any(|stop| last.to_lowercase().contains(stop)) {
+    if last != first
+        && ["never mind", "changed my mind", "don't come", "stay here"]
+            .iter()
+            .any(|stop| last.to_lowercase().contains(stop))
+    {
         return false;
     }
     invitation_clause(scene, last) || (last != first && invitation_clause(scene, first))
@@ -136,11 +183,21 @@ pub(super) fn invites_companion(scene: &WayfindingScene, draft: &str) -> bool {
 fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
     let parts = tokens(clause);
     let address = tokens(&scene.speaker);
-    let words = parts.strip_prefix(address.as_slice())
-        .or_else(|| address.first().and_then(|name| parts.strip_prefix(std::slice::from_ref(name))))
+    let words = parts
+        .strip_prefix(address.as_slice())
+        .or_else(|| {
+            address
+                .first()
+                .and_then(|name| parts.strip_prefix(std::slice::from_ref(name)))
+        })
         .unwrap_or(&parts);
     let has = |word: &str| words.iter().any(|part| part == word);
-    if words.iter().any(|word| matches!(word.as_str(), "not" | "never" | "don" | "didn" | "wouldn" | "couldn")) {
+    if words.iter().any(|word| {
+        matches!(
+            word.as_str(),
+            "not" | "never" | "don" | "didn" | "wouldn" | "couldn"
+        )
+    }) {
         return false;
     }
     // A proposal to go somewhere together for a conversation invites the
@@ -148,22 +205,33 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
     if let [modal, we, motion, rest @ ..] = words {
         let jointly = we == "we" && matches!(modal.as_str(), "could" | "can" | "shall" | "should");
         let visit = matches!(motion.as_str(), "go" | "walk" | "head" | "come" | "stop");
-        let social_purpose = rest.windows(2).any(|pair|
-            matches!(pair[0].as_str(), "and" | "to") &&
-            matches!(pair[1].as_str(), "ask" | "speak" | "talk" | "meet" | "hear" | "listen" | "tell" | "invite"));
+        let social_purpose = rest.windows(2).any(|pair| {
+            matches!(pair[0].as_str(), "and" | "to")
+                && matches!(
+                    pair[1].as_str(),
+                    "ask" | "speak" | "talk" | "meet" | "hear" | "listen" | "tell" | "invite"
+                )
+        });
         if jointly && visit && social_purpose {
             return true;
         }
     }
     let accompanies = |word: &str| matches!(word, "join" | "come" | "accompany");
     let explicit = match words {
-        [first, second, rest @ ..] if first == "i" && second == "invite" =>
-            rest.first().is_some_and(|word| word == "you") || rest.starts_with(&address),
-        [modal, you, rest @ ..] if matches!(modal.as_str(), "will" | "would" | "can" | "could") && you == "you" => {
+        [first, second, rest @ ..] if first == "i" && second == "invite" => {
+            rest.first().is_some_and(|word| word == "you") || rest.starts_with(&address)
+        }
+        [modal, you, rest @ ..]
+            if matches!(modal.as_str(), "will" | "would" | "can" | "could") && you == "you" =>
+        {
             let rest = rest.strip_prefix(&["please".into()]).unwrap_or(rest);
             let action = match rest {
                 [like, to, action @ ..] if like == "like" && to == "to" => action,
-                [be, willing, to, action @ ..] if be == "be" && willing == "willing" && to == "to" => action,
+                [be, willing, to, action @ ..]
+                    if be == "be" && willing == "willing" && to == "to" =>
+                {
+                    action
+                }
                 _ => rest,
             };
             action.first().is_some_and(|word| accompanies(word))
@@ -171,7 +239,490 @@ fn invitation_clause(scene: &WayfindingScene, clause: &str) -> bool {
         [first, ..] => accompanies(first),
         _ => false,
     };
-    explicit && has("me") && ((has("come") && (has("with") || has("along"))) || has("join") || has("accompany"))
+    explicit
+        && has("me")
+        && ((has("come") && (has("with") || has("along"))) || has("join") || has("accompany"))
+}
+
+/// Preserve a literal performed clause that follows a location or an aside.
+/// The caller will only accept an offer awaiting the keeper's supervision.
+pub(super) fn practice_clause(scene: &WayfindingScene, draft: &str) -> Option<String> {
+    if draft.contains(['?', '"', '“', '”', ';', '!']) {
+        return None;
+    }
+    let draft = draft.trim().trim_end_matches('.');
+    let (prefix, action) = draft.rsplit_once([',', '.'])?;
+    let action = action.trim();
+    let introduction = tokens(prefix);
+    let words = tokens(action);
+    if !introduction
+        .iter()
+        .any(|w| matches!(w.as_str(), "at" | "by" | "near" | "beside" | "with" | "in"))
+        || introduction.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "i" | "we"
+                    | "if"
+                    | "unless"
+                    | "when"
+                    | "once"
+                    | "before"
+                    | "after"
+                    | "until"
+                    | "then"
+                    | "without"
+                    | "not"
+                    | "never"
+                    | "would"
+                    | "could"
+                    | "might"
+                    | "instead"
+                    | "don"
+                    | "t"
+                    | "won"
+                    | "pretend"
+            )
+        })
+        || !matches!(words.as_slice(), [subject,_,..] if subject=="i")
+    {
+        return None;
+    }
+    let mut matches = scene.props.iter().filter(|(name, _)| {
+        let name = tokens(name);
+        !name.is_empty() && words.windows(name.len()).any(|w| w == name)
+    });
+    let (_, ops) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    ops.iter()
+        .any(|op| tokens(op).first() == words.get(1))
+        .then(|| {
+            let place = prefix.split(['.', ',']).map(str::trim).find(|part| {
+                let p = part.to_lowercase();
+                ["at ", "beside ", "near ", "by ", "in "]
+                    .iter()
+                    .any(|s| p.starts_with(s))
+                    && part.split_whitespace().count() <= 5
+            });
+            match place {
+                Some(p) => format!("{action} {}", p.to_lowercase()),
+                None => action.to_owned(),
+            }
+        })
+}
+
+pub(super) fn gesture_condition(draft: &str) -> bool {
+    let lower = draft.trim().to_ascii_lowercase();
+    let Some((condition, response)) = lower.strip_prefix("if ").and_then(|s| s.split_once(','))
+    else {
+        return false;
+    };
+    let action = condition.split(" at ").next().unwrap_or(condition);
+    lower.ends_with('?')
+        && response.trim().starts_with("would you ")
+        && locallore::engine::Engine::visible_player_action(action).is_some()
+}
+
+/// These are conversational boundaries, not a new prop, a commitment or
+/// a performed trial. Accept only a single clause with no second action.
+pub(super) fn discuss_limits(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let sentence = draft.trim().trim_end_matches(['.', '?', '!']);
+    if sentence.contains(['.', '?', ';', '!', '"', '“', '”']) {
+        return None;
+    }
+    let words = tokens(sentence);
+    if words.iter().any(|s| {
+        matches!(
+            s.as_str(),
+            "and" | "but" | "then" | "instead" | "unless" | "after" | "before"
+        )
+    }) {
+        return None;
+    }
+    let options = if gesture_condition(draft) {
+        vec![
+            "I need to see the signal before I can promise that.".to_owned(),
+            "Would you show me the signal once before I agree?".to_owned(),
+            "I could try. How long would you hold the signal?".to_owned(),
+        ]
+    } else {
+        if draft.contains('?')
+            || !words
+                .windows(3)
+                .any(|w| w == ["i", "won", "t"] || w == ["i", "will", "not"])
+        {
+            return None;
+        }
+        let (name, _) = scene.props.iter().find(|(name, uses)| {
+            let needle = tokens(name);
+            !needle.is_empty()
+                && words.windows(needle.len()).any(|w| w == needle)
+                && uses
+                    .iter()
+                    .any(|op| tokens(op).first().is_some_and(|w| words.contains(w)))
+        })?;
+        vec![
+            format!("All right. What would you like to try without the {name}?"),
+            format!("We can leave the {name} alone. Do you want to talk it through?"),
+            format!("I won't press you on the {name}. Would you rather just watch?"),
+        ]
+    };
+    choose_response(
+        scene,
+        draft,
+        &options,
+        "Consider the player’s limit without assuming an agreement.",
+        generate,
+    )
+}
+
+// Consider the actual question even when the last sentence is a condition.
+pub(super) fn joint_question(question: &str) -> bool {
+    tokens(question).windows(2).any(|w| {
+        ["can", "could", "should", "shall", "may", "might"].contains(&w[0].as_str()) && w[1] == "we"
+    })
+}
+
+pub(super) fn joint_plan(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let lower = draft.to_lowercase().replace('’', "'");
+    let (before, after) = lower.trim().split_once('?')?;
+    let (question, constraint) = if after.trim().is_empty() {
+        let (first, last) = before.rsplit_once(['.', '!', '\n'])?;
+        (last.trim(), first.trim())
+    } else {
+        (before.trim(), after.trim().trim_end_matches('.'))
+    };
+    if !joint_question(question)
+        || constraint.contains(['?', '!', ';', '.', '\n', '"', '“', '”'])
+        || constraint.len() > 106
+    {
+        return None;
+    }
+    let request = tokens(question);
+    let has = |list: &[&str]| request.iter().any(|w| list.contains(&w.as_str()));
+    if !has(&[
+        "try", "test", "start", "attempt", "practice", "rehearse", "begin", "way", "idea", "plan",
+        "method", "approach",
+    ]) || has(&[
+        "imagine",
+        "pretend",
+        "invent",
+        "fictional",
+        "imaginary",
+        "not",
+        "never",
+        "instead",
+        "travel",
+        "visit",
+        "go",
+        "invite",
+    ]) {
+        return None;
+    }
+    let limit = [
+        "we can ",
+        "we could ",
+        "we should ",
+        "let's ",
+        "i'd like us to ",
+    ]
+    .iter()
+    .find_map(|p| constraint.strip_prefix(p))?;
+    let terms = tokens(limit);
+    if terms.len() < 2
+        || terms.iter().any(|s| {
+            [
+                "my", "your", "you", "me", "i", "instead", "then", "promise", "give", "take",
+                "ask", "sign", "not", "never", "don't",
+            ]
+            .contains(&s.as_str())
+        })
+    {
+        return None;
+    }
+    let mut anchors = tokens(&format!(
+        "{} {} {} {}",
+        draft,
+        scene.here,
+        scene.recent.join(" "),
+        scene.opening_evidence.as_deref().unwrap_or_default()
+    ));
+    anchors.retain(|w| {
+        w.len() > 3
+            && ![
+                "this", "first", "could", "would", "your", "want", "then", "what", "with", "that",
+                "from", "like", "here", "them", "when", "should", "have", "there", "before",
+                "both", "some", "will", "about", "into", "time", "make", "keep", "leave",
+            ]
+            .contains(&w.as_str())
+    });
+    let schema = json!({"type":"object","additionalProperties":false,"required":["reply"],"properties":{"reply":{"type":"string","pattern":r"^(I'd |We could |Let's |Could we |Can we |What if we |Would you |I'd rather )[A-Za-z][^.!?\n]{8,107}[.?]$"}}});
+    for steer in [
+        "Suggest one specific first step.",
+        "Ask for the detail you need to try it.",
+    ] {
+        let raw=generate(Generation {
+            role:Role::Narrator, max_tokens:75, schema:Some(schema.clone()),
+            prompt:format!("You are {}. {}. Shared scene {}. Recent talk {}. The player asks {}. You propose to {}. {} Use a concrete thing already in the scene. Speak as yourself. Do not repeat the condition, decide for anyone or imply anything is done.",scene.speaker,scene.disposition,json!(scene.opening_evidence),json!(scene.recent),json!(question),json!(limit),steer)
+        }).ok()?;
+        let parsed: Value = serde_json::from_str(&raw).ok()?;
+        let line = parsed["reply"].as_str()?.trim();
+        let words = tokens(line);
+        if !words.iter().any(|w| anchors.contains(w))
+            || words.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "already"
+                        | "promised"
+                        | "agreed"
+                        | "did"
+                        | "saw"
+                        | "gave"
+                        | "heard"
+                        | "decided"
+                        | "signed"
+                        | "remember"
+                )
+            })
+            || scene.present_helpers.iter().any(|person| {
+                person
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| words.contains(&first.to_lowercase()))
+            })
+            || line.to_lowercase().contains(limit)
+            || scene.assigns_self_as_other(line)
+            || line.contains(['*', '"', ':', '“', '”'])
+        {
+            continue;
+        }
+        let line = format!("Let's {limit}. {line}");
+        return Some(format!(
+            "Open scene: {}",
+            json!({"act":"respond","line":line,"original":draft})
+        ));
+    }
+    choose_response(
+        scene,
+        draft,
+        &[
+            format!("We could {limit}. How will we know when to stop?"),
+            format!("Let's {limit}. Can I show you the first step before we commit?"),
+        ],
+        "Discuss a shared method under this condition.",
+        generate,
+    )
+}
+
+/// A request to rehearse with a local tool is not permission to recruit
+/// a traveling companion, spend anything or perform the trial.
+pub(super) fn local_rehearsal(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (request, rest) = draft.split_once('?')?;
+    let words = tokens(request);
+    if !words.windows(3).any(|w| {
+        matches!(w[0].as_str(), "can" | "could" | "shall" | "should" | "may")
+            && matches!(w[1].as_str(), "we" | "i")
+            && matches!(
+                w[2].as_str(),
+                "rehearse" | "practise" | "practice" | "try" | "test"
+            )
+    }) || draft.contains(['“', '”', '"'])
+        || (!rest.trim().is_empty()
+            && !["i want ", "i'd ", "i would ", "i was hoping ", "my idea "]
+                .iter()
+                .any(|s| rest.trim().to_lowercase().replace('’', "'").starts_with(s)))
+    {
+        return None;
+    }
+    let all = tokens(draft);
+    let mut tools = scene.props.iter().filter(|(name, _)| {
+        let name = tokens(name);
+        !name.is_empty() && all.windows(name.len()).any(|w| w == name)
+    });
+    let (tool, uses) = tools.next()?;
+    if tools.next().is_some() || uses.is_empty() {
+        return None;
+    }
+    let options = [
+        format!("Where should I stand to see what you try with the {tool}?"),
+        format!("Let's take it slowly. What should I watch for when you try the {tool}?"),
+        format!("Before we try the {tool}, how will you signal me to stop?"),
+    ];
+    let focus = format!(
+        "The {} permits {}. What detail do you need before a rehearsal?",
+        tool,
+        json!(uses)
+    );
+    choose_response(scene, draft, &options, &focus, generate)
+}
+fn choose_response(
+    scene: &WayfindingScene,
+    draft: &str,
+    options: &[String],
+    focus: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let schema = json!({"type":"object","properties":{"reply":{"enum":options}},
+        "additionalProperties":false,"required":["reply"]});
+    let raw = generate(Generation {
+        role: Role::Narrator,
+        max_tokens: 64,
+        schema: Some(schema),
+        prompt: format!(
+            "You are {}. {}. Here in {}, {focus} The player says {}. Don’t imply a trial happened.",
+            scene.speaker,
+            scene.disposition,
+            scene.here,
+            json!(draft)
+        ),
+    })
+    .ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let line = options
+        .iter()
+        .find(|line| value["reply"].as_str() == Some(line.as_str()))?;
+    Some(format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    ))
+}
+
+// Only one unqualified first-person offer has an unambiguous actor.
+// Compound directions, other participants and conditions go through the
+// regular division and interpretation paths with their original wording.
+pub(super) fn volunteer_task(draft: &str) -> Option<&str> {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    if line.contains(['?', ';', '\n', '"', '“', '.', '!']) {
+        return None;
+    }
+    let (subject, rest) = line.split_once(char::is_whitespace)?;
+    let (verb, rest) = rest.trim_start().split_once(char::is_whitespace)?;
+    let (to, task) = rest.trim_start().split_once(char::is_whitespace)?;
+    if !subject.eq_ignore_ascii_case("i")
+        || !matches!(verb.to_ascii_lowercase().as_str(), "offer" | "volunteer")
+        || !to.eq_ignore_ascii_case("to")
+    {
+        return None;
+    }
+    let task = task.trim();
+    if task.is_empty() || tokens(task).iter().any(|w| matches!(w.as_str(),
+        "you" | "us" | "we" | "together" | "if" | "and" | "then" | "but" | "or" | "unless"))
+    {
+        return None;
+    }
+    Some(task)
+}
+
+/// A single first-person clause can contain several movements. Keep the
+/// player as their subject, even if the reader is already working with
+/// someone. Requests, quoted lines and changes of subject retain the full
+/// interpretation path.
+pub(super) fn first_person_activity(draft: &str) -> bool {
+    let line = draft.trim().trim_end_matches(['.', '!']);
+    let Some((actor, rest)) = line.split_once(char::is_whitespace) else { return false };
+    matches!(actor.to_ascii_lowercase().as_str(), "i" | "i'm" | "i’m")
+        && !rest.contains(['?', '.', '!', ';', ',', '\n', '"', '“', '”'])
+        && !tokens(rest).iter().any(|w| matches!(w.as_str(),
+            "you" | "your" | "we" | "us" | "together" | "they"))
+}
+
+// Only an immediately shared suggestion can supply the missing subject.
+// An opinion about who should decide does not settle the choice.
+pub(super) fn ownership_of_choice(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let terms = tokens(draft);
+    if terms.len() > 12 || !terms.iter().any(|s| s == "whose" || s == "who")
+        || !terms.iter().any(|s| s == "choice" || s == "decide" || s == "decision")
+    {
+        return None;
+    }
+    let proposal = scene.shared_cue_context.first()?;
+    if !proposal.ends_with('?') || !collective_option(proposal, generate) {
+        return None;
+    }
+    let speaker = &scene.speaker;
+    let prompt = format!(
+        "Someone suggested {}. They ask {}. As {speaker}, say who should choose under this proposal. Include their name from the suggestion if given. Just one sentence, no decision on their behalf.",
+        json!(proposal), json!(draft)
+    );
+    let line = super::free_voice::spoken_reply(speaker, draft, prompt, generate)?;
+    let words = tokens(&line);
+    if line.ends_with('?') || super::open_scene::commitment(&line, "accept")
+        || !tokens(proposal).iter().any(|s| s.len() > 3 && words.contains(s))
+        || scene.unsupported_object(proposal, &line).is_some()
+    {
+        return None;
+    }
+    Some(line)
+}
+
+pub(super) fn consider_option(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // Use only the public profile and the new suggestion. A companion
+    // joining the group should not learn a private reason for the change.
+    let advice = |line: &String| {
+        scene.unsupported_object(draft, line).is_none()
+            && !line.split_inclusive(['.', '!', '?']).any(|s| super::open_scene::commitment(s, "accept"))
+            && !super::spoken_question::echoes_player(draft, line)
+            && !scene.assigns_self_as_other(line)
+            && super::spoken_question::displayable_speech(line, &scene.own_persona)
+    };
+    if draft.trim_end().ends_with('?') {
+        let prompt = format!(
+            "They suggest: {draft} Give one reason for or against it in your own words. Under 15 words. Speak only to the person asking."
+        );
+        for request in [prompt, format!(
+            "Someone at the table asks: {draft} As {}, tell the person asking one advantage or drawback of their idea. Answer briefly in the conditional. Nobody has done anything yet. No narration.",
+            scene.speaker
+        )] {
+            if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, request, generate)
+                .filter(advice)
+                .filter(|s| !s.ends_with('?') && s.matches(['.', '?', '!']).count() == 1)
+            {
+                return Some(line);
+            }
+        }
+    }
+    [
+        "Discuss this possibility. Give a concrete advantage or drawback in one sentence. Nobody has committed or tried it yet.",
+        "Ask about one practical difficulty in my suggestion. One short question.",
+    ].into_iter().find_map(|task| {
+        super::free_voice::draft(&scene.speaker, &scene.own_persona, draft, task, generate)
+            .filter(advice).filter(|s| s.matches(['.', '?', '!']).count() <= 3)
+    })
+}
+
+pub(super) fn collective_option(
+    draft: &str,
+    generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
+) -> bool {
+    let words = tokens(draft);
+    if !words.iter().any(|w| w == "we") || words.iter().any(|w| w == "you") {
+        return false;
+    }
+    super::division::ask_model(
+        format!("Does this sentence suggest a possible solution (idea), or is it asking you to do a specific task (task)? {}", json!(draft)),
+        "decision", &["idea", "task"], 16, generate,
+    ).as_deref() == Some("idea")
 }
 
 pub(super) fn grounded_route(
@@ -183,12 +734,19 @@ pub(super) fn grounded_route(
     if invites_companion(scene, draft) {
         return Intent::Recruit;
     }
-    if super::opening_question::direct_placement_question(&scene.speaker, draft) {
+    if super::opening_question::direct_placement_question(&scene.speaker, draft)
+        || super::opening_question::direct_location_or_placement_question(&scene.speaker, draft)
+    {
         return Intent::Talk;
     }
     let described = meaning.to_lowercase();
     let words = tokens(draft);
     let starts_with_i = words.first().is_some_and(|s| s == "i");
+    // A missed voice must not reverse who volunteered. Named invitations
+    // and a separate request to the other person keep their own readings.
+    if matches!(picked, Intent::Recruit | Intent::Goal) && volunteer_task(draft).is_some() {
+        return Intent::Talk;
+    }
     let asks_about = [
         "wants to know",
         "asking whether",
@@ -207,13 +765,16 @@ pub(super) fn grounded_route(
             .filter(|clause| clause.ends_with('?'))
             .any(|clause| {
                 tokens(clause).windows(2).any(|pair| {
-                    matches!(pair[0].as_str(), "may" | "can" | "could" | "should")
-                        && pair[1] == "i"
+                    matches!(pair[0].as_str(), "may" | "can" | "could" | "should") && pair[1] == "i"
                 })
             });
         if asks_about
             || picked == Intent::Goal
-            || (picked == Intent::Recruit && asks_permission_for_self)
+            || (picked == Intent::Recruit
+                && (asks_permission_for_self
+                    || only_questions(draft)
+                        && words.first().is_some_and(|w| matches!(w.as_str(),
+                            "what" | "where" | "why" | "how" | "which" | "when" | "who"))))
         {
             return Intent::Talk;
         }
@@ -353,6 +914,8 @@ pub(super) fn read(
     if intent == Intent::Goal {
         if let Some(objective) = stated_goal(draft) {
             route.terms = objective.to_owned();
+        } else if declined_movement(draft) || negative_proposal(draft) {
+            return None;
         }
     }
     let unquoted_terms = matches!(
@@ -407,7 +970,8 @@ pub(super) fn read(
     });
     // A model-inferred refusal can abandon an active goal. Show that reading
     // before committing so a quoted instruction cannot silently retire the job.
-    let review = intent == Intent::Decline || (unquoted_terms && !explicit_invitation)
+    let review = intent == Intent::Decline
+        || (unquoted_terms && !explicit_invitation)
         || intent == Intent::Travel
         || intent == Intent::Trial
         || intent == Intent::Goal && !chosen_goal

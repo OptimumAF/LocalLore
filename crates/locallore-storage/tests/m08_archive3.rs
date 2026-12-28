@@ -10,7 +10,8 @@ use locallore::{
 use locallore_storage::{
     derived_memory::MemoryError,
     memory_jobs::{
-        Domain2MemoryChunkClaim, Domain2MemoryClosure, Domain2MemoryPrefixClaim, MemoryJobRequest,
+        ChapterMoment, Domain2MemoryChunkClaim, Domain2MemoryClosure, Domain2MemoryPrefixClaim,
+        MemoryJobRequest, MemoryJobStatus,
     },
     validate_archive, ArchiveError, ForkRequest, StorageError, Store, TurnError,
 };
@@ -249,6 +250,53 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
             .collect::<Vec<_>>(),
         ["PRIVATE_B", "PRIVATE_B", "OBSERVED_A"]
     );
+    let chapter = source
+        .rebuild_domain2_chapter(&request, selected, 1, 6, &|| false)
+        .unwrap();
+    assert_eq!(chapter.scope(), &a);
+    assert_eq!(chapter.observer(), "player");
+    assert_eq!(chapter.selected_head(), 6);
+    assert_eq!(chapter.range(), (1, 6));
+    assert_eq!(chapter.basis(), window.basis());
+    let discoveries = chapter
+        .entries()
+        .iter()
+        .filter_map(|entry| match &entry.moment {
+            ChapterMoment::Discovery {
+                actor,
+                proposition: Some(text),
+            } => Some((actor.as_str(), text.as_str(), &entry.sources)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(discoveries.len(), 2);
+    assert_eq!(discoveries[0].0, "player");
+    assert_eq!(discoveries[0].1, "PRIVATE_B");
+    assert_eq!(discoveries[0].2.len(), 2);
+    assert_eq!(discoveries[0].2[0].original_scope, b);
+    assert_eq!(discoveries[0].2[0].sequence, 3);
+    assert_eq!(discoveries[0].2[1].sequence, 4);
+    assert_eq!(discoveries[1].1, "OBSERVED_A");
+    assert_eq!(discoveries[1].2[0].original_scope, a);
+    assert_eq!(discoveries[1].2[0].sequence, 6);
+    let earlier = source
+        .rebuild_domain2_chapter(&request, selected, 1, 4, &|| false)
+        .unwrap();
+    assert_eq!(
+        earlier.basis(),
+        &selected.accepted_history_basis_at(4).unwrap()
+    );
+    assert_eq!(earlier.entries(), &chapter.entries()[..1]);
+    let text = serde_json::to_string(chapter.entries()).unwrap();
+    for excluded in [
+        "PRIVATE_AUTHOR_REASON",
+        "SIBLING_PRIVATE_CANARY",
+        "witnesses",
+        "seed",
+        "participants",
+    ] {
+        assert!(!text.contains(excluded));
+    }
     let packet = source
         .rebuild_domain2_memory_packet(&request, selected, 1, 6, &|| false)
         .unwrap();
@@ -316,6 +364,19 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         &selected.accepted_history_basis_at(2).unwrap()
     );
     assert!(author_only.observations().is_empty());
+    assert!(source
+        .rebuild_domain2_chapter(&request, selected, 1, 2, &|| false)
+        .unwrap()
+        .entries()
+        .is_empty());
+    assert_eq!(
+        source.rebuild_domain2_chapter(&request, selected, 1, 3, &|| false),
+        Err(MemoryError::InvalidInput)
+    );
+    assert_eq!(
+        source.rebuild_domain2_chapter(&request, selected, 1, 6, &|| true),
+        Err(MemoryError::Cancelled)
+    );
     assert_eq!(
         source.rebuild_domain2_memory_source(&request, selected, 1, 3, &|| false),
         Err(MemoryError::InvalidInput)
@@ -345,6 +406,13 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         Err(MemoryError::Cancelled)
     );
     let mira_text = serde_json::to_string(mira.observations()).unwrap();
+    let other = source
+        .rebuild_domain2_chapter(&mira_request, selected, 1, 6, &|| false)
+        .unwrap();
+    assert_eq!(other.observer(), "mira");
+    assert!(!serde_json::to_string(other.entries())
+        .unwrap()
+        .contains("PRIVATE_B"));
     assert!(!mira_text.contains("PRIVATE_B"));
     assert!(!mira_text.contains("PRIVATE_AUTHOR_REASON"));
     assert!(!mira_text.contains("SIBLING_PRIVATE_CANARY"));
@@ -473,6 +541,12 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
     );
     assert_eq!(
         reopened
+            .rebuild_domain2_chapter(&request, selected, 1, 6, &|| false)
+            .unwrap(),
+        chapter
+    );
+    assert_eq!(
+        reopened
             .rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false)
             .unwrap(),
         window
@@ -544,10 +618,171 @@ fn full_mixed_roundtrip_preserves_sources_a_b_a_native_bases_and_original_turn_r
         Err(MemoryError::Integrity)
     );
     assert_eq!(
+        reopened.rebuild_domain2_chapter(&request, selected, 1, 6, &|| false),
+        Err(MemoryError::Stale)
+    );
+    assert_eq!(
+        reopened
+            .rebuild_domain2_chapter(&current, &appended, 1, 6, &|| false)
+            .unwrap()
+            .entries(),
+        chapter.entries()
+    );
+    assert_eq!(
         reopened.rebuild_domain2_memory_source(&request, selected, 1, 6, &|| false),
         Err(MemoryError::Stale)
     );
     equal_engine(&reopened.resume(&control).unwrap().engine, &kept);
+}
+
+#[test]
+fn corrected_actor_job_reopens_without_crossing_observers_or_touching_legacy_work() {
+    let temp = Temp::new();
+    let mut store = temp.open("jobs.sqlite");
+    let root = create(&mut store, "quay-jobs");
+    wait(&mut store, &root, "before-correction");
+    let legacy = MemoryJobRequest {
+        scope: root.clone(),
+        observer: "player".into(),
+        expected_head: 1,
+    };
+    let legacy_job = store.ensure_memory_job(&legacy, &|| false).unwrap();
+    let legacy_step = store
+        .prepare_memory_job_step(&legacy_job.handle, &|| false)
+        .unwrap();
+    let legacy_job = store
+        .publish_memory_job_step(legacy_step, &|| false)
+        .unwrap();
+    assert_eq!(legacy_job.status, MemoryJobStatus::Complete);
+
+    let (child, _) = author(
+        &mut store,
+        &root,
+        "amended",
+        "OBSERVED_A",
+        "CORRECTED_PRIVATE_FACT",
+    );
+    let before = store.resume(&child).unwrap().engine;
+    let mut use_player = MemoryJobRequest {
+        scope: child.clone(),
+        observer: "player".into(),
+        expected_head: before.revision(),
+    };
+    let job = store
+        .ensure_selected_domain2_memory_job(&use_player, &before, &|| false)
+        .unwrap();
+    let stale_step = store
+        .prepare_memory_job_step(&job.handle, &|| false)
+        .unwrap();
+    apply(
+        &mut store,
+        &child,
+        "discover-correction",
+        vec![Command::Discover {
+            fact: "relic-location".into(),
+        }],
+    );
+    assert_eq!(
+        store.publish_memory_job_step(stale_step, &|| false),
+        Err(MemoryError::Stale)
+    );
+
+    let selected = store.resume(&child).unwrap().engine;
+    use_player.expected_head = selected.revision();
+    let retargeted = store
+        .ensure_selected_domain2_memory_job(&use_player, &selected, &|| false)
+        .unwrap();
+    assert_eq!(retargeted.handle.id(), job.handle.id());
+    assert_eq!(retargeted.next_from, 0);
+    assert!(retargeted.generation > job.generation);
+    let use_sable = MemoryJobRequest {
+        observer: "sable".into(),
+        ..use_player.clone()
+    };
+    let sable_job = store
+        .ensure_selected_domain2_memory_job(&use_sable, &selected, &|| false)
+        .unwrap();
+    assert_ne!(sable_job.handle.id(), job.handle.id());
+    for handle in [&retargeted.handle, &sable_job.handle] {
+        let step = store.prepare_memory_job_step(handle, &|| false).unwrap();
+        let completed = store.publish_memory_job_step(step, &|| false).unwrap();
+        assert_eq!(completed.status, MemoryJobStatus::Complete);
+        assert_eq!(completed.next_from, selected.revision());
+    }
+    let use_mira = MemoryJobRequest {
+        observer: "mira".into(),
+        ..use_player.clone()
+    };
+    let mira_job = store
+        .ensure_selected_domain2_memory_job(&use_mira, &selected, &|| false)
+        .unwrap();
+    let cancelled_step = store
+        .prepare_memory_job_step(&mira_job.handle, &|| false)
+        .unwrap();
+    assert_eq!(
+        store
+            .cancel_memory_job(&mira_job.handle, &|| false)
+            .unwrap()
+            .status,
+        MemoryJobStatus::Cancelled
+    );
+    assert_eq!(
+        store.publish_memory_job_step(cancelled_step, &|| false),
+        Err(MemoryError::Stale)
+    );
+    assert_eq!(
+        store
+            .memory_job_status(&legacy_job.handle, &|| false)
+            .unwrap(),
+        legacy_job
+    );
+    equal_engine(&store.resume(&child).unwrap().engine, &selected);
+    drop(store);
+
+    let mut reopened = temp.open("jobs.sqlite");
+    equal_engine(&reopened.resume(&child).unwrap().engine, &selected);
+    assert_eq!(
+        reopened
+            .lookup_domain2_memory_job(&use_mira, &selected, &|| false)
+            .unwrap()
+            .unwrap()
+            .status,
+        MemoryJobStatus::Cancelled
+    );
+    assert_eq!(
+        reopened.memory_job_status(&job.handle, &|| false),
+        Err(MemoryError::NotFound)
+    );
+    let audit = rusqlite::Connection::open_with_flags(
+        temp.0.join("jobs.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    for (request, handle, observes) in [
+        (&use_player, &retargeted.handle, true),
+        (&use_sable, &sable_job.handle, false),
+    ] {
+        let looked_up = reopened
+            .lookup_domain2_memory_job(request, &selected, &|| false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(looked_up.handle.id(), handle.id());
+        assert_eq!(looked_up.status, MemoryJobStatus::Complete);
+        let planned = reopened
+            .plan_next_domain2_memory_packet(request, &selected, 0, &|| false)
+            .unwrap()
+            .unwrap();
+        let (method, version, packet): (String, u16, String) = audit.query_row(
+            "SELECT j.method,j.summary_version,p.packet_json FROM memory_jobs j INNER JOIN memory_job_packets p ON j.job_id=p.job_id WHERE j.job_id=?1",
+            [i64::try_from(handle.id()).unwrap()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ).unwrap();
+        assert_eq!(method, "deterministic-actor-observation-extractive-v3");
+        assert_eq!(version, 3);
+        assert_eq!(packet.as_bytes(), planned.packet().bytes());
+        assert_eq!(packet.contains("CORRECTED_PRIVATE_FACT"), observes);
+        assert!(!packet.contains("PRIVATE_AUTHOR_REASON"));
+    }
 }
 
 #[test]
@@ -613,6 +848,10 @@ fn equal_projection_and_head_cannot_erase_different_private_author_sources() {
         expected_head: left_engine.revision(),
     };
     assert_eq!(
+        y.rebuild_domain2_chapter(&request, &left_engine, 0, 1, &|| false),
+        Err(MemoryError::Stale)
+    );
+    assert_eq!(
         y.rebuild_domain2_memory_source(&request, &left_engine, 0, 1, &|| false),
         Err(MemoryError::Stale)
     );
@@ -668,6 +907,11 @@ fn exact_actor_packet_refuses_a_larger_real_window_without_writing_rows() {
         .rebuild_domain2_memory_source(&request, &engine, 1, request.expected_head, &|| false)
         .unwrap();
     assert_eq!(source.observations().len(), 32);
+    let chapter = store
+        .rebuild_domain2_chapter(&request, &engine, 1, request.expected_head, &|| false)
+        .unwrap();
+    assert_eq!(chapter.entries().len(), 1);
+    assert_eq!(chapter.entries()[0].sources.len(), 32);
     let first = store
         .rebuild_domain2_memory_packet(&request, &engine, 1, 5, &|| false)
         .unwrap();
@@ -1248,12 +1492,16 @@ fn schema6_imports_and_reexports_exact_schema5_archive_roster() {
         assert_eq!(comparable["payload"]["source_database_schema_version"], 6);
         comparable["payload"]["source_database_schema_version"] =
             historical["payload"]["source_database_schema_version"].clone();
-        comparable["integrity"]["payload_sha256"] = historical["integrity"]["payload_sha256"].clone();
+        comparable["integrity"]["payload_sha256"] =
+            historical["integrity"]["payload_sha256"].clone();
         assert_eq!(comparable, historical);
 
         let mut recipient = temp.open(&format!("v6-from-v6-archive{version}.sqlite"));
         recipient
-            .import_archive(validate_archive(current.bytes(), &|| false).unwrap(), &|| false)
+            .import_archive(
+                validate_archive(current.bytes(), &|| false).unwrap(),
+                &|| false,
+            )
             .unwrap();
         assert_eq!(
             recipient.export_archive(&story, &|| false).unwrap().bytes(),
@@ -1261,4 +1509,110 @@ fn schema6_imports_and_reexports_exact_schema5_archive_roster() {
         );
         assert_eq!(std::fs::read(&path).unwrap(), input_bytes);
     }
+}
+
+/// Manual D08.06 native handoff. Run only this ignored case on A, B, A and
+/// repeat with hosts reversed. Set LOCALLORE_EXCHANGE_DIR to a fresh directory
+/// for each leg. Copy only the last output into the next directory, keeping
+/// its name. The receiver reconstructs the expected synthetic archive locally.
+#[test]
+#[ignore = "requires an explicit two-host synthetic archive exchange"]
+fn physical_archive3_exchange() {
+    use std::io::{Read, Write};
+
+    let dir =
+        PathBuf::from(std::env::var_os("LOCALLORE_EXCHANGE_DIR").expect("exchange directory"));
+    assert!(dir.is_absolute() && dir.is_dir());
+    let temp = Temp::new();
+    let mut reference = temp.open("reference.sqlite");
+    let root = create(&mut reference, "quay");
+    wait(&mut reference, &root, "prefix");
+    let sibling = fork(&mut reference, &root, "sibling", 1);
+    apply(
+        &mut reference,
+        &sibling,
+        "whisper",
+        vec![Command::Say {
+            text: "PRIVATE_SIBLING".into(),
+            audience: ["mira".into()].into(),
+        }],
+    );
+    let (child, _) = author(&mut reference, &root, "edited", "OBSERVED_A", "PRIVATE_B");
+    let first = reference.export_archive("quay", &|| false).unwrap();
+    let give = |store: &mut Store| {
+        apply(
+            store,
+            &child,
+            "one-potion",
+            vec![Command::Give {
+                item: "potion".into(),
+                to: "mira".into(),
+                quantity: 1,
+            }],
+        )
+    };
+    let receipt = give(&mut reference);
+    let next = reference.export_archive("quay", &|| false).unwrap();
+    let (output, outbound) = match std::env::var("LOCALLORE_EXCHANGE_LEG").as_deref() {
+        Ok("start") => ("original.json", first),
+        Ok(leg @ ("continue" | "return")) => {
+            let (input, prior) = if leg == "continue" {
+                ("original.json", &first)
+            } else {
+                ("continued.json", &next)
+            };
+            let mut bytes = Vec::new();
+            std::fs::File::open(dir.join(input))
+                .unwrap()
+                .take(prior.bytes().len() as u64 + 1)
+                .read_to_end(&mut bytes)
+                .unwrap();
+            assert!(bytes == prior.bytes(), "unexpected synthetic archive");
+            let archive = validate_archive(&bytes, &|| false).unwrap();
+            let mut store = temp.open("recipient.sqlite");
+            store.import_archive(archive, &|| false).unwrap();
+            if leg == "continue" {
+                assert_eq!(give(&mut store), receipt);
+            }
+            drop(store);
+            let mut reopened = temp.open("recipient.sqlite");
+            assert_eq!(reopened.commit_prepared(&receipt).unwrap(), receipt);
+            for scope in [&root, &child, &sibling] {
+                let actual = reopened.resume(scope).unwrap().engine;
+                equal_engine(&actual, &reference.resume(scope).unwrap().engine);
+                let potion = &actual.state().items["potion"];
+                assert_eq!(potion.quantity, 1);
+                assert_eq!(
+                    potion.owner,
+                    if scope == &child { "mira" } else { "player" }
+                );
+                for actor in ["mira", "sable"] {
+                    let view = actual
+                        .character_context_v2(actor, scope, actual.revision())
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::to_string(&view)
+                            .unwrap()
+                            .contains("PRIVATE_SIBLING"),
+                        scope == &sibling && actor == "mira"
+                    );
+                }
+            }
+            let checked = reopened.export_archive("quay", &|| false).unwrap();
+            assert_eq!(checked.bytes(), next.bytes());
+            (
+                if leg == "continue" {
+                    "continued.json"
+                } else {
+                    "returned.json"
+                },
+                checked,
+            )
+        }
+        _ => panic!("set LOCALLORE_EXCHANGE_LEG to start, continue or return"),
+    };
+    let mut out = std::fs::File::create_new(dir.join(output)).unwrap();
+    out.write_all(outbound.bytes()).unwrap();
+    out.sync_all().unwrap();
+    println!("{output} {:x}", Sha256::digest(outbound.bytes()));
 }

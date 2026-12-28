@@ -21,6 +21,10 @@ impl Cancellation {
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
+    #[cfg(feature = "host")]
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +87,13 @@ pub trait InferenceProvider {
         request: &GenerationRequest,
         cancel: &Cancellation,
     ) -> Poll<Result<Vec<u8>, Error>>;
+
+    /// Classifies the preceding `Poll::Ready(Err(Error::Provider))` as an
+    /// accelerator/worker failure eligible for CPU recovery. Keep this false
+    /// for cancellation, ordinary generation failures, and malformed output.
+    fn accelerator_failed(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) fn generate(

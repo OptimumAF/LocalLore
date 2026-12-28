@@ -202,6 +202,200 @@ fn successful_actual_pipeline_has_equal_receipt_events_state_and_explicit_missin
 }
 
 #[test]
+fn ranked_omission_is_visible_in_private_diagnostics_without_changing_the_turn() {
+    fn run(competing: bool) -> Value {
+        let mut off = engine();
+        for n in 1..=22 {
+            let turn = format!("starling-{n}");
+            let dialogue = off.request(
+                &turn,
+                Intent::Actions(vec![if !competing && matches!(n, 3 | 4) {
+                    Command::Wait { ticks: 1 }
+                } else {
+                    Command::Say {
+                        text: format!("I keep my last potion beneath the ledger marker {n:02}."),
+                        audience: ["mira".into()].into(),
+                    }
+                }]),
+            );
+            let proposal = Engine::proposal(&dialogue).unwrap();
+            let approved = off.preview(&dialogue, &proposal).unwrap();
+            off.commit(&dialogue, &proposal, approved.narration())
+                .unwrap();
+        }
+        let mut on = off.clone();
+        let action = "I give my last potion to Mira.";
+        let r = request(&off, action);
+        let identity = key(&r);
+
+        let wide = PlayProfile {
+            context_tokens: 16384,
+            ..profile()
+        };
+        let owner = TraceOwner::default();
+        let mut trace = TraceRing::default();
+        trace.set_enabled(true);
+        trace.configure_details(&owner, &identity.scope, true);
+        let handle = trace
+            .begin_for_owner(&owner, identity.clone(), Provenance::default())
+            .handle
+            .unwrap();
+        let trace = Arc::new(Mutex::new(trace));
+        let mut sink = RingSink::new(trace.clone(), handle);
+        let reply =
+            json!({"text":"I give the last potion to Mira.","event_ids":[23],"speaker":"narrator"});
+        let mut a = Script::new(vec![gift(), reply.clone()]);
+        let mut b = Script::new(vec![gift(), reply]);
+        let ra = play::execute(&mut off, &r, &mut a, &Cancellation::default(), &wide);
+        let rb = play::execute_traced(
+            &mut on,
+            &r,
+            &mut b,
+            &Cancellation::default(),
+            &wide,
+            Some(&mut sink),
+        );
+        assert_golden(&ra, &rb, &off, &on);
+        rb.unwrap();
+        let details = trace
+            .lock()
+            .unwrap()
+            .read_details_for_owner(
+                &owner,
+                &selection(&identity),
+                &Reader::story_lab(identity.scope.clone()),
+            )
+            .unwrap();
+        let context = &details
+            .artifacts
+            .iter()
+            .find(|a| a.kind == "selected_context")
+            .unwrap()
+            .value;
+        let input = details
+            .artifacts
+            .iter()
+            .find(|a| a.kind == "generation_request")
+            .unwrap();
+        let prompt = input.value["input"]["prompt"].as_str().unwrap();
+        assert_eq!(prompt.contains("ledger marker 01"), !competing);
+        assert_eq!(prompt.contains("ledger marker 03"), competing);
+        let metadata = trace
+            .lock()
+            .unwrap()
+            .read_for_owner(
+                &owner,
+                &selection(&identity),
+                &Reader::scoped(identity.scope.clone(), identity.observer.clone()),
+            )
+            .unwrap();
+        let summary = serde_json::to_string(&metadata).unwrap();
+        assert!(!summary.contains("ledger marker"));
+        assert!(!summary.contains(&event(1)));
+        assert!(!summary.contains("optional_limit"));
+        let stages = &metadata.attempts[0].stages;
+        assert!(stages
+            .iter()
+            .any(|s| s.stage == Stage::Retrieval && s.outcome == Outcome::Accepted));
+        assert!(!stages
+            .iter()
+            .any(|s| s.stage == Stage::Retrieval && s.error.is_some()));
+        context.clone()
+    }
+
+    // Same input, event positions and player lens. Two newer competitors replace
+    // neutral waits, leaving the older statement and current inventory untouched.
+    let control = run(false);
+    let crowded = run(true);
+    fn event(n: u64) -> String {
+        format!("event:{n:020}")
+    }
+    let find = |package: &Value, n| {
+        package["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == event(n))
+            .cloned()
+    };
+    let original = find(&control, 1).expect("older fact should fit without the competitors");
+    let winner = find(&crowded, 3).expect("newer equally relevant fact should fit");
+    assert_eq!(original["score"], winner["score"]);
+    assert!(winner["score"].as_u64().unwrap() > 0);
+    assert!(find(&crowded, 1).is_none());
+    let diag = &crowded["diagnostics"];
+    assert_eq!(diag["omissions_truncated"], false);
+    assert!(diag["omissions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|miss| { miss["id"] == event(1) && miss["reason"] == "optional_limit" }));
+    for package in [&control, &crowded] {
+        assert!(
+            package["estimated_tokens"].as_u64().unwrap()
+                + package["reserved_tokens"].as_u64().unwrap()
+                < 16384
+        );
+        assert_eq!(
+            package["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["mandatory"] == false)
+                .count(),
+            16
+        );
+    }
+}
+
+#[test]
+fn retrieval_budget_rejection_precedes_inference_and_preserves_the_untraced_result() {
+    let mut off = engine();
+    let mut on = off.clone();
+    let before = off.canonical_bytes();
+    let r = request(&off, "I give my last potion to Mira.");
+    let key = key(&r);
+    let (ring, _, mut sink) = ring(key.clone(), Config::default());
+    // The minimum valid window leaves one token after the compiler's reserve.
+    // Even the required facts cannot fit, so no script should be consulted.
+    let small = PlayProfile {
+        context_tokens: 512,
+        ..profile()
+    };
+    let mut a = Script::new(vec![]);
+    let mut b = Script::new(vec![]);
+    let ra = play::execute(&mut off, &r, &mut a, &Cancellation::default(), &small);
+    let rb = play::execute_traced(
+        &mut on,
+        &r,
+        &mut b,
+        &Cancellation::default(),
+        &small,
+        Some(&mut sink),
+    );
+    assert_golden(&ra, &rb, &off, &on);
+    assert_eq!(rb, Err(Error::TooLarge));
+    assert_eq!(on.canonical_bytes(), before);
+    assert!(a.roles.is_empty() && b.roles.is_empty());
+
+    let capture = snapshot(&ring, &key);
+    let stages = &capture.attempts[0].stages;
+    let rejected = stages
+        .iter()
+        .find(|s| s.outcome == Outcome::Rejected)
+        .unwrap();
+    assert_eq!(rejected.stage, Stage::Retrieval);
+    assert_eq!(rejected.error, Some(ErrorCategory::TooLarge));
+    // A default counter on this failed read is not a successful empty selection.
+    assert_eq!(rejected.counts.eligible_records, 0);
+    assert!(rejected.counts.input_tokens.is_none());
+    assert!(!stages.iter().any(|s| matches!(
+        s.stage,
+        Stage::Director | Stage::Narration | Stage::AtomicCommit
+    )));
+}
+
+#[test]
 fn invalid_ability_is_validation_rejection_without_any_provider_or_canonical_change() {
     let mut off = engine();
     let mut on = off.clone();

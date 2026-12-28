@@ -207,7 +207,9 @@ fn request_partner(input: &[String], question: bool) -> bool {
         input,
         "end side weight load edge other together this it me lift piece part",
     );
-    asks && job && !states_intention(input) && !any(input, "pretend imagine rehearse refuse decline never not t")
+    asks && job
+        && !states_intention(input)
+        && !any(input, "pretend imagine rehearse refuse decline never not t")
 }
 
 #[allow(clippy::too_many_arguments)]

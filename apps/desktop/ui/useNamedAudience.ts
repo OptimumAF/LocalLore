@@ -9,20 +9,75 @@ type Parties = {
     profile?: string;
 };
 
+// A player who explicitly names a confidant overrides the group for this
+// turn only. Resolve against the cast before checking presence, so a missing
+// or ambiguous name cannot quietly fall back to the current group.
+export function privateAddress(draft: string, cast: CreatorActor[], present: CreatorActor[], speaker: CreatorActor) {
+    const match = /^\s*(?:i\s+)?(?:whisper\s+to|(?:privately|confidentially)\s+(?:tell|ask|speak\s+to))\s+(.+)/iu.exec(draft);
+    if (!match) return;
+    const tail = match[1].trim().toLocaleLowerCase();
+    const matches = (name: string) => tail.startsWith(name.toLocaleLowerCase()) &&
+        /^(?:$|[\s,:.!?—])/u.test(tail.slice(name.length));
+    const full = cast.filter(person => matches(person.name) && /\s/u.test(person.name));
+    const named = matches("you") ? [speaker] : full.length ? full
+        : cast.filter(person => matches(person.name.split(/\s+/u)[0]));
+    if (named.length !== 1)
+        return { problem: "Who's the private message for? Use their name so only they hear." };
+    const target = named[0];
+    const rest = tail.slice(matches("you") ? 3 : (full.length ? target.name : target.name.split(/\s+/u)[0]).length);
+    if (/^\s+(?:and|or)\b/iu.test(rest))
+        return { problem: "For a private aside, choose one listener or address the group together." };
+    if (!present.some(person => person.id === target.id))
+        return { problem: target.name + " isn’t here. Visit them to speak privately." };
+    return { target };
+}
+
+// A performed handoff names an actor independently of the conversation
+// selector. Resolve the recipient against the entire cast before checking
+// presence. Do not route a hypothetical, an invitation or a quoted line.
+export function handoffAddress(draft: string, cast: CreatorActor[], present: CreatorActor[]) {
+    const match = /^\s*i\s+(?:hand|give|lend|entrust|offer)\s+([^.!?;“”"\n]+)/iu.exec(draft);
+    if (!match || draft[match[0].length] === "?") return;
+    const object = match[1].trim().toLocaleLowerCase();
+    // Match both “give Alex the note” and “give the note to Alex”.
+    // A second clause can ask the recipient a question. It cannot change
+    // who gets the first action or bring another listener in silently.
+    const tail = object.split(/\s+to\s+/u)[1];
+    const at = (text: string, name: string) => text.startsWith(name) &&
+        /^(?:$|[\s,:!?.—])/u.test(text.slice(name.length));
+    const matches = (name: string) => {
+        const who = name.toLocaleLowerCase();
+        return at(object, who) || (!!tail && at(tail, who));
+    };
+    const full = cast.filter(person => /\s/u.test(person.name) && matches(person.name));
+    const named = full.length ? full : cast.filter(person => matches(person.name.split(/\s+/u)[0]));
+    if (!named.length) return;
+    if (named.length > 1)
+        return { problem: "Who should receive it? Use their full name to distinguish them." };
+    const target = named[0];
+    if (!present.some(person => person.id === target.id))
+        return { problem: target.name + " isn’t here. Visit them before handing anything over." };
+    return { target };
+}
+
 // The audience printed over the composer and the Send request share one
 // resolution for this revision and exact draft. A late answer for an older
 // draft cannot change the current audience, even when typing or traveling.
 export function useNamedAudience(session: CreatorSession | undefined | null,
     speaker: CreatorActor, present: CreatorActor[], listeners: string[], draft: string, ready: boolean,
-    loading: boolean) {
+    loading: boolean, visiting = false) {
     const words: string[] = draft.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const named = present.length > 1 && present.some(person => words.includes(person.name.split(/\s+/u)[0].toLocaleLowerCase()));
+    const named = present.length > 1 && (
+        (visiting && /\bask\s+(him|her|them)\b/iu.test(draft)) ||
+        present.some(person => words.includes(person.name.split(/\s+/u)[0].toLocaleLowerCase()))
+    );
     const args = session && named && ready ? JSON.stringify({
         session: session.session, scope: session.scope, revision: session.revision,
         speaker: speaker.id, listeners, people: present.map(({id,name}) => ({id,name})), draft,
     }) : "";
     const active = useRef<{args:string; result:Promise<Parties | null>} | null>(null);
-    const [shown, setShown] = useState<{args:string; parties:Parties | null}>();
+    const [shown, setShown] = useState<{args:string; parties:Parties | null; failed?:boolean}>();
+    const [attempt, setAttempt] = useState(0);
     function resolve() {
         if (!args) return Promise.resolve(null);
         if (active.current?.args === args) return active.current.result;
@@ -37,12 +92,22 @@ export function useNamedAudience(session: CreatorSession | undefined | null,
         const timer = window.setTimeout(() => {
             void resolve().then(parties => {
                 if (current) setShown({args, parties});
-            }).catch(() => { /* Send can retry a transient host failure. */ });
+            }).catch(() => {
+                if (current) setShown({args, parties:null, failed:true});
+            });
         }, 450);
         return () => { current = false; window.clearTimeout(timer); };
-    }, [args]);
+    }, [args, attempt]);
     if (named && loading) return {resolve, label: "Checking who will hear this when local dialogue is ready…"};
     if (args && shown?.args !== args) return { resolve, label: "Checking the names in your draft…" };
+    if (args && shown?.args === args && shown.failed) return {
+        resolve,
+        label: "Couldn’t check who will hear this.",
+        retry: () => {
+            setShown(undefined);
+            setAttempt(n => n + 1);
+        },
+    };
     const parties = args && shown?.args === args && shown.parties;
     if (!parties) return {resolve, label: undefined};
     const addressed = present.find(person => person.id === parties.speaker);

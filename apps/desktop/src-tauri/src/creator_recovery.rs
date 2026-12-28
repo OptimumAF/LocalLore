@@ -207,12 +207,8 @@ pub(crate) async fn publish_creator_assignment(
     scope: Scope,
     assignment: locallore_storage::AssignmentPublication,
 ) -> Result<(), String> {
-    publish_creator_assignment_for_player(
-        window.label(),
-        workspace.inner(),
-        scope,
-        assignment,
-    ).await
+    publish_creator_assignment_for_player(window.label(), workspace.inner(), scope, assignment)
+        .await
 }
 
 pub(crate) async fn publish_creator_assignment_for_player(
@@ -221,22 +217,34 @@ pub(crate) async fn publish_creator_assignment_for_player(
     scope: Scope,
     assignment: locallore_storage::AssignmentPublication,
 ) -> Result<(), String> {
-    if scope.branch != "main" || !scope.story.strip_prefix("original-").is_some_and(valid_creation_id) {
+    if scope.branch != "main"
+        || !scope
+            .story
+            .strip_prefix("original-")
+            .is_some_and(valid_creation_id)
+    {
         return Err("InvalidInput".into());
     }
     let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
-    if workspace.ready().is_none() { return Err("StorageUnavailable".into()); }
+    if workspace.ready().is_none() {
+        return Err("StorageUnavailable".into());
+    }
     let lease = workspace.lease.clone();
     let path = workspace.path.clone();
-    tauri::async_runtime::spawn_blocking(move || lease.dispatch(epoch, || {
-        let mut store = Store::open_application(&path).map_err(|e| e.to_string())?;
-        let mut save_original = |archive: locallore_storage::PlayableArchive, seed: &Seed| {
-            save_assignment_backup(&path, archive, seed)
-                .map_err(|_| locallore_storage::StorageError::BackupRequired)
-        };
-        store.extend_assignment_with_backup(&scope, assignment, Some(&mut save_original))
-            .map_err(|e| e.to_string())
-    })).await.map_err(|_| "Transport".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        lease.dispatch(epoch, || {
+            let mut store = Store::open_application(&path).map_err(|e| e.to_string())?;
+            let mut save_original = |archive: locallore_storage::PlayableArchive, seed: &Seed| {
+                save_assignment_backup(&path, archive, seed)
+                    .map_err(|_| locallore_storage::StorageError::BackupRequired)
+            };
+            store
+                .extend_assignment_with_backup(&scope, assignment, Some(&mut save_original))
+                .map_err(|e| e.to_string())
+        })
+    })
+    .await
+    .map_err(|_| "Transport".to_owned())?
 }
 
 fn save_assignment_backup(
@@ -249,22 +257,38 @@ fn save_assignment_backup(
     let mut prefs = crate::player_preferences::archive_snapshot(
         &database.with_file_name(crate::selected_story_preference::FILE_NAME),
     )?;
-    prefs.insert(format!("locallore.imported-episode.v1:{}", seed.scope.story), seed.scope.branch.clone());
+    prefs.insert(
+        format!("locallore.imported-episode.v1:{}", seed.scope.story),
+        seed.scope.branch.clone(),
+    );
     let title = crate::portable_title::archive_title(&prefs, seed, &original.preview().title)
         .ok_or("InvalidTitleDefinition")?;
-    let archive = original.with_reader_presentation(&prefs, Some(title), &|| false)
+    let archive = original
+        .with_reader_presentation(&prefs, Some(title), &|| false)
         .map_err(|_| "InvalidAssignmentBackup".to_owned())?;
     let folder = root.join("Assignment backups");
     std::fs::create_dir_all(&folder).map_err(|_| "BackupWriteFailed")?;
-    let target = folder.join(format!("{}-{}.locallore-story.json",
-        seed.scope.story, locallore::inspection::sha256(archive.bytes())));
+    let target = folder.join(format!(
+        "{}-{}.locallore-story.json",
+        seed.scope.story,
+        locallore::inspection::sha256(archive.bytes())
+    ));
     let _pins = crate::archive::pin(&folder)?;
     if target.is_file() {
-        let equal = std::fs::metadata(&target).is_ok_and(|m| m.len() == archive.bytes().len() as u64)
+        let equal = std::fs::metadata(&target)
+            .is_ok_and(|m| m.len() == archive.bytes().len() as u64)
             && std::fs::read(&target).is_ok_and(|b| b == archive.bytes());
-        return if equal { Ok(()) } else { Err("BackupConflict".into()) };
+        return if equal {
+            Ok(())
+        } else {
+            Err("BackupConflict".into())
+        };
     }
-    crate::portable_title::write_checked_file(&target, archive.bytes(), crate::exports::atomic_finalize)
+    crate::portable_title::write_checked_file(
+        &target,
+        archive.bytes(),
+        crate::exports::atomic_finalize,
+    )
 }
 
 #[tauri::command]
@@ -273,11 +297,7 @@ pub(crate) async fn recover_creator_titles(
     workspace: tauri::State<'_, WorkspaceState>,
     story_ids: Vec<String>,
 ) -> Result<Vec<RecoveredTitle>, String> {
-    recover_creator_titles_for_player(
-        window.label(),
-        workspace.inner(),
-        story_ids,
-    ).await
+    recover_creator_titles_for_player(window.label(), workspace.inner(), story_ids).await
 }
 
 pub(crate) async fn recover_creator_titles_for_player(
@@ -292,10 +312,7 @@ pub(crate) async fn recover_creator_titles_for_player(
     {
         return Err("InvalidInput".into());
     }
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     if workspace.ready().is_none() {
         return Err("StorageUnavailable".into());
     }

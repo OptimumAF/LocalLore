@@ -196,6 +196,7 @@ fn proof(e: &Engine, observer: &str) -> memory::VerifiedCoverage {
     .unwrap()
     {
         memory::CoverageRead::Verified(value) => value,
+        memory::CoverageRead::VerifiedActor(_) => panic!("unexpected verified actor coverage"),
         memory::CoverageRead::RawFallback(reason) => {
             panic!("actual generated proof refused: {reason:?}")
         }

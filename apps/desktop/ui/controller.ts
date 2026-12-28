@@ -6,8 +6,21 @@ import type {
 } from "./trace-model";
 import { checkedNarrationValidationDataV1 } from "./narration-diagnostic-model";
 import type { NarrationValidationQueryV1 } from "./narration-diagnostic-model";
-import { initialQuery, checkedPage } from "./query-model";
-import { checkedJsonV2, checkedPlaySnapshotV2 } from "./v2-view-model";
+import { initialQuery, checkedPage, rowSources } from "./query-model";
+import {
+    checkedJsonV2,
+    checkedPageV2,
+    checkedPlaySnapshotV2,
+} from "./v2-view-model";
+import type { InspectionQueryV2 } from "./v2-view-model";
+import {
+    isCreatorScope,
+    labActorLenses,
+    labRosterKey,
+    labRosterSource,
+    usesCreatorLenses,
+} from "./inspection-lenses";
+import type { ActorRosterSource } from "./inspection-lenses";
 import { decodeBranchCatalog } from "./timeline-model";
 import type { InspectionQuery, Source, Row } from "./query-model";
 import {
@@ -41,13 +54,17 @@ import type {
     ExportPreview,
     NativeAction,
     ModelState,
+    ContextWindowSetting,
+    DialogueModelCatalog,
+    HardwareAcceleration,
 } from "./model";
 const terminalTurnPhases = ["committed", "cancelled", "failed", "stale"];
 const adventureSeed = "lantern-quay-adventure-v1";
 
 interface StoryPreference {
     read(): Promise<Scope | null>;
-    write(session: Session): Promise<void>;
+    generation?(): number | null;
+    write(session: Session, generation?: number | null): Promise<void>;
 }
 
 interface Operation {
@@ -152,6 +169,7 @@ export class Controller {
     private unresolved: Operation | null = null;
     private outstanding = new Set<Promise<void>>();
     private exportEpoch = 0;
+    private exportSelectionEpoch = 0;
     constructor(
         readonly gateway: Gateway,
         readonly errors = new ErrorBuffer(),
@@ -238,6 +256,7 @@ export class Controller {
             this.listeners.delete(listener);
         };
     };
+    private actorRosterSequence = 0;
     private patch(value: Partial<State>) {
         if (this.state.disposed) return;
         if (value.pending) {
@@ -252,6 +271,31 @@ export class Controller {
         }
         const previous = this.state;
         const next = { ...previous, ...value };
+        const previousScope = previous.sessions.find(
+            (s) => s.id === previous.selectedId,
+        )?.scope;
+        const nextScope = next.sessions.find((s) => s.id === next.selectedId)?.scope;
+        if (
+            (next.selectedId !== previous.selectedId ||
+                (!!previousScope && !!nextScope &&
+                    !sameScope(previousScope, nextScope))) &&
+            (isCreatorScope(previousScope) || isCreatorScope(nextScope)) &&
+            next.view === "lab" &&
+            next.observer !== "omniscient"
+        ) {
+            next.observer = "player";
+        }
+        const rosterSource = labRosterSource(next);
+        const rosterKey = rosterSource ? labRosterKey(rosterSource) : null;
+        const rosterChanged = rosterKey !== (previous.labActorRoster?.key ?? null);
+        const rosterSequence = rosterChanged
+            ? ++this.actorRosterSequence
+            : this.actorRosterSequence;
+        if (rosterChanged) {
+            next.labActorRoster = rosterKey
+                ? { key: rosterKey, status: "loading", actors: [] }
+                : null;
+        }
         if (
             next.selectedId !== previous.selectedId ||
             next.view !== previous.view ||
@@ -267,6 +311,79 @@ export class Controller {
         }
         this.state = next;
         this.listeners.forEach((listener) => listener());
+        if (rosterChanged && rosterSource)
+            void this.readLabActorRoster(rosterSource, rosterSequence);
+    }
+    refreshLabActorRoster() {
+        const source = labRosterSource(this.state);
+        if (!source || this.state.labActorRoster?.status !== "unavailable") return;
+        const sequence = ++this.actorRosterSequence;
+        this.patch({
+            labActorRoster: { key: labRosterKey(source), status: "loading", actors: [] },
+        });
+        void this.readLabActorRoster(source, sequence);
+    }
+    private async readLabActorRoster(source: ActorRosterSource, sequence: number) {
+        const key = labRosterKey(source);
+        const current = () => {
+            const selected = labRosterSource(this.state);
+            return (
+                sequence === this.actorRosterSequence &&
+                !!selected && labRosterKey(selected) === key
+            );
+        };
+        // Query2 supports both engine domains; original creator titles can have
+        // Domain1 history while using the scoped V2 renderer.
+        const query: InspectionQueryV2 = {
+            version: 2,
+            scope: source.scope,
+            expected_head: source.head,
+            at_revision: null,
+            observer: { kind: "omniscient" },
+            view: "profiles",
+            cursor: null,
+            limit: 64,
+            search: '"field":"name"',
+        };
+        if (!current()) return;
+        try {
+            const reply = await this.gateway.call({
+                op: "inspection_query",
+                session: source.session,
+                query: structuredClone(query),
+            });
+            if (!current()) return;
+            const page = checkedPageV2(reply, query, source.player);
+            if (page.rows.length !== page.total || page.next_cursor !== null)
+                throw Error("Wire");
+            const actors = new Map<string, string>();
+            for (const row of page.rows) {
+                if (
+                    row.kind !== "field" || row.field !== "name" ||
+                    row.value.type !== "text" || actors.has(row.actor)
+                ) throw Error("Wire");
+                actors.set(row.actor, row.value.value);
+            }
+            if (!actors.delete(source.player) || actors.has("player") || actors.has("omniscient"))
+                throw Error("Wire");
+            this.patch({
+                labActorRoster: {
+                    key,
+                    status: "ready",
+                    actors: Array.from(actors, ([id, name]) => ({ id, label: `${name} (${id})` })),
+                },
+            });
+        } catch {
+            if (!current()) return;
+            this.patch({ labActorRoster: { key, status: "unavailable", actors: [] } });
+        }
+        if (
+            current() && this.state.observer !== "player" &&
+            this.state.observer !== "omniscient" &&
+            !labActorLenses(this.state).some(({ id }) => id === this.state.observer)
+        ) {
+            this.setObserver("player");
+        }
     }
     continuation() {
         const continued = this.continuedStory;
@@ -287,6 +404,7 @@ export class Controller {
         const preference = this.storyPreference;
         if (!preference || !this.state.workspace) return;
         const scope = session.scope;
+        const generation = preference.generation?.();
         this.continuedStory = { scope, revision };
         this.preferenceWrite = this.preferenceWrite
             .then(async () => {
@@ -296,7 +414,7 @@ export class Controller {
                         sameScope(this.persistedScope, scope))
                 )
                     return;
-                await preference.write(session);
+                await preference.write(session, generation);
                 this.persistedScope = scope;
             })
             .catch(() => {});
@@ -481,18 +599,24 @@ export class Controller {
         }
     }
     selectExportFile(selectedFile: string) {
+        const e = this.state.exports;
         if (
-            this.state.exports.preview?.files.some(
-                (f) => f.path === selectedFile,
-            )
+            selectedFile === e.selectedFile ||
+            !e.preview?.files.some((f) => f.path === selectedFile)
         )
-            this.exportPatch({ selectedFile, opened: null });
+            return;
+        this.exportSelectionEpoch++;
+        this.exportPatch({ selectedFile, opened: null, error: null, notice: "" });
     }
     async openExport() {
         const e = this.state.exports;
         if (!e.preview || !e.savedLocation || e.busy) return;
         const seq = this.exportEpoch;
-        this.exportPatch({ busy: true, error: null });
+        const selection = this.exportSelectionEpoch;
+        // A → B → A is a new selection even when the token and name match.
+        const currentRead = () =>
+            seq === this.exportEpoch && selection === this.exportSelectionEpoch;
+        this.exportPatch({ busy: true, error: null, opened: null, notice: "" });
         try {
             const value = (await this.native("inspection_open", {
                 token: e.preview.token,
@@ -512,15 +636,16 @@ export class Controller {
                 value.path !== e.selectedFile
             )
                 throw new Error("Wire");
-            if (seq === this.exportEpoch)
+            if (currentRead())
                 this.exportPatch({
                     opened: value,
                     notice: "Verified saved files opened read-only in this app.",
                 });
         } catch (error) {
-            if (seq === this.exportEpoch)
+            if (currentRead())
                 this.exportPatch({ error: category(error), opened: null });
         } finally {
+            // A changed selection still waits for the single native read to drain.
             if (seq === this.exportEpoch) this.exportPatch({ busy: false });
         }
     }
@@ -1568,6 +1693,7 @@ export class Controller {
         const a = this.traceAttempt();
         if (
             !a ||
+            a.outcome !== "committed" ||
             this.state.view !== "play" ||
             a.identity.observer !== this.state.play?.player.observer
         )
@@ -1778,20 +1904,78 @@ export class Controller {
         if (this.state.query.page?.rows.some((row) => row.key === key))
             this.queryPatch({ selectedKey: key });
     }
-    async followInspectionSource(source: Source) {
+    async followInspectionSource(source: Source, owner?: Row) {
         if (source.kind === "withheld") return null;
-        const pending = this.browseInspection(
-            source.kind === "seed"
-                ? { view: "profiles", atRevision: 0, search: "" }
-                : { view: "history", search: `"sequence":${source.value},` },
-        );
+        const page = this.state.query.page;
+        if (
+            owner &&
+            !page?.rows.some(
+                (row) =>
+                    row === owner ||
+                    (row.kind === "change" &&
+                        (row.before === owner || row.after === owner)),
+            )
+        )
+            return null;
+        if (source.kind === "seed") {
+            // The entire setup shares one seed. Follow the permitted record,
+            // including a before/after value nested inside a completed turn.
+            if (!owner || !rowSources(owner).includes(source)) return null;
+            const search = JSON.stringify(owner.key);
+            if (new TextEncoder().encode(search).length > 256) {
+                this.queryPatch({
+                    notice: "The starting record key exceeds the search limit. The current snapshot is still shown.",
+                });
+                return null;
+            }
+            // Clock values only appear in changes. The starting clock has
+            // a provenance entry with the same key and no profile row.
+            const target = owner.kind === "clock" ? "provenance" : owner.kind;
+            const views: Partial<Record<Row["kind"], InspectionQuery["view"]>> =
+                {
+                    field: "profiles",
+                    relationship: "relationships",
+                    knowledge: "knowledge",
+                    promise: "promises",
+                    provenance: "provenance",
+                };
+            const view = views[target];
+            if (!view) return null;
+            const pending = this.browseInspection({
+                view,
+                atRevision: 0,
+                search,
+            });
+            const sequence = this.queryEpoch;
+            await pending;
+            if (sequence !== this.queryEpoch || !this.state.query.page)
+                return null;
+            const match = this.state.query.page.rows.find(
+                (row) => row.key === owner.key && row.kind === target,
+            );
+            if (
+                !match ||
+                !rowSources(match).some(
+                    (s) => s.kind === "seed" && s.value === source.value,
+                )
+            ) {
+                this.queryPatch({
+                    notice: "No matching starting record with this seed is visible on this page under the current lens.",
+                });
+                return null;
+            }
+            this.selectInspection(match.key);
+            return sequence;
+        }
+        const pending = this.browseInspection({
+            view: "history",
+            search: `"sequence":${source.value},`,
+        });
         const sequence = this.queryEpoch;
         await pending;
         if (sequence !== this.queryEpoch || !this.state.query.page) return null;
         const row = this.state.query.page.rows.find(
-            (r) =>
-                source.kind === "seed" ||
-                (r.kind === "event" && r.event.sequence === source.value),
+            (r) => r.kind === "event" && r.event.sequence === source.value,
         );
         if (row) this.selectInspection(row.key);
         return row ? sequence : null;
@@ -2091,6 +2275,65 @@ export class Controller {
         await this.modelAction("model_load");
     }
     async modelAction(command: "model_import" | "model_load" | "model_unload") {
+        if (
+            command === "model_import" &&
+            this.state.model?.file_picker_available === false
+        )
+            return;
+        await this.runModelOperation(() => this.native(command));
+    }
+    async setHardwareAcceleration(mode: HardwareAcceleration) {
+        const current = this.state.model?.hardware_acceleration;
+        if (!current || current === mode || this.state.pending) return;
+        return this.runModelOperation(() =>
+            this.native("set_hardware_acceleration", { mode }),
+        );
+    }
+    async retryHardwareAcceleration() {
+        if (
+            this.state.model?.hardware_acceleration !== "auto" ||
+            this.state.pending
+        )
+            return;
+        return this.runModelOperation(() =>
+            this.native("retry_hardware_acceleration"),
+        );
+    }
+    async useBundledModel() {
+        if (this.state.pending || !this.state.model?.bundled_available) return;
+        return this.runModelOperation(() => this.native("use_bundled_model"));
+    }
+    async dialogueModelCatalog(): Promise<DialogueModelCatalog | null> {
+        if (this.state.disposed) return null;
+        try {
+            const catalog = (await this.native(
+                "dialogue_model_catalog",
+            )) as DialogueModelCatalog | null;
+            return Array.isArray(catalog?.models) ? catalog : null;
+        } catch {
+            // Older native and harness implementations have no catalog.
+            return null;
+        }
+    }
+    async changeDialogueModel(
+        action: "install" | "import" | "select" | "remove",
+        modelId: string,
+    ) {
+        if (this.state.pending) return;
+        const command = `${action}_dialogue_model` as const;
+        const args =
+            action === "install" || action === "import"
+                ? { modelId, consent: true }
+                : { modelId };
+        return this.runModelOperation(() => this.native(command, args));
+    }
+    async setContextWindow(setting: ContextWindowSetting) {
+        if (!this.state.model?.context_window || this.state.pending) return;
+        return this.runModelOperation(() =>
+            this.native("set_context_window", setting),
+        );
+    }
+    private async runModelOperation(invoke: () => Promise<unknown>) {
         if (this.state.modelBusy || this.state.disposed) return;
         const operation = {
             baseline: this.state.model?.operation_id ?? 0,
@@ -2113,7 +2356,7 @@ export class Controller {
         }, 150);
         let failure: { error: unknown } | undefined;
         try {
-            await this.native(command);
+            await invoke();
         } catch (error) {
             failure = { error };
         } finally {
@@ -2143,6 +2386,7 @@ export class Controller {
                 }
             }
         }
+        return !failure;
     }
     async cancelModel() {
         if (this.state.disposed || this.modelTerminalRefresh) return;
@@ -2192,6 +2436,10 @@ export class Controller {
     }
     setObserver(observer: string) {
         if (this.state.view !== "lab") return;
+        if (
+            usesCreatorLenses(this.state) && observer !== "player" && observer !== "omniscient" &&
+            !labActorLenses(this.state).some(({ id }) => id === observer)
+        ) return;
         this.clearTrace();
         this.clearQuery(true);
         this.patch({ observer });
@@ -2815,6 +3063,7 @@ export class Controller {
             inspectionObserver: null,
             play: null,
             playV2: null,
+            labActorRoster: null,
             sessions: [],
             selectedId: null,
             draft: "",

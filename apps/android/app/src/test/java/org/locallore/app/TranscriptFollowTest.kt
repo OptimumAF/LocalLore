@@ -123,6 +123,12 @@ class TranscriptFollowTest {
     @Test fun latestRequestsRejectStaleScopesHistoriesAndForgedTargetsEvenWithReusedIds() {
         val current = snapshot(listOf(one, two))
         val request = checkNotNull(latestTranscriptRequest(current))
+        val start = checkNotNull(replyStartRequest(current))
+        assertEquals(request, start)
+        assertNull(replyStartRequest(null))
+        assertNull(replyStartRequest(snapshot(emptyList())))
+        assertNull(replyStartRequest(snapshot(listOf(one))))
+        assertNull(replyStartRequest(snapshot(listOf(one, two, three.copy(isPlayer = true)))))
         assertTrue(transcriptRequestMatches(request, snapshot(listOf(one, two))))
         val stale = listOf(null, snapshot(listOf(one, two), TranscriptScope.Demo),
             snapshot(listOf(one, two), TranscriptScope.Saved("story-a", "fork")),
@@ -166,6 +172,10 @@ class TranscriptFollowTest {
     @Test fun tailOverflowIsTheDistanceFromTheMeasuredBottomToTheViewportEnd() {
         val viewport = TranscriptViewport(5, 12, -16, 600, tailOffset = 40, tailSize = 1800)
         assertEquals(1240L, transcriptTailOverflow(viewport))
+        assertEquals(1240L, TranscriptJump.LATEST.additionalScroll(viewport))
+        assertEquals(0L, TranscriptJump.REPLY_START.additionalScroll(viewport))
+        assertEquals(0L, TranscriptJump.FOLLOW.additionalScroll(viewport))
+        assertFalse(transcriptEndReached(5, viewport))
         assertEquals(1L, transcriptTailOverflow(viewport.copy(tailOffset = -1199)))
         assertEquals(0L, transcriptTailOverflow(viewport.copy(tailOffset = -1200)))
         assertEquals(0L, transcriptTailOverflow(viewport.copy(tailOffset = -1250)))

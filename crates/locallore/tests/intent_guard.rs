@@ -1,4 +1,8 @@
 pub use locallore::{contracts, engine, lantern_adventure};
+#[allow(
+    dead_code,
+    reason = "This integration test includes the shared guard but only exercises command validation."
+)]
 #[path = "../src/intent_guard.rs"]
 mod intent_guard;
 use contracts::*;

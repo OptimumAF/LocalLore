@@ -356,11 +356,11 @@ impl KeeperLoan {
                 .is_some_and(|word| matches!(word.as_str(), "return" | "give" | "hand" | "bring"))
                 && (has(&input, "return") || has(&input, "back")));
         if !self.present(names) {
-            if (wants_loan || returning)
-                && (self
-                    .item(state)
-                    .is_some_and(|item| item.holder_id == names.player)
-                    || returning)
+            if returning
+                || (wants_loan
+                    && self
+                        .item(state)
+                        .is_some_and(|item| item.holder_id == names.player))
             {
                 turn.setback(
                     "You need to settle custody with the person who supplied the item.",

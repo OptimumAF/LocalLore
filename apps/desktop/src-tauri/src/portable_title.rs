@@ -16,6 +16,8 @@ const FORMAT: &str = "locallore-creator-title";
 const LEGACY_VERSION: u32 = 1;
 const PUBLICATION_VERSION: u32 = 2;
 const CREATOR_ID_VERSION: u32 = 3;
+const ENDING_LINKS_VERSION: u32 = 4;
+const MAX_ENDING_LINKS: usize = 8;
 const EXTENSION: &str = "locallore-title";
 const MAX_FILE_BYTES: usize = 512 * 1024;
 const MAX_PORTRAIT_BYTES: usize = 240_000;
@@ -29,6 +31,8 @@ static PICKER: Mutex<()> = Mutex::new(());
 pub(crate) struct Definition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     publication: Option<Publication>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ending_links: Vec<EndingLink>,
     kind: CreatorKindV1,
     title: String,
     description: String,
@@ -119,6 +123,12 @@ struct TitleFile {
 #[derive(Serialize)]
 pub(crate) struct TitleImport {
     definition: Definition,
+    key: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct ArchiveTitleEdition {
+    number: u32,
     key: String,
 }
 
@@ -283,8 +293,38 @@ fn bounded_webp(mut chunks: &[u8]) -> bool {
         && extended.is_some_and(|flags| flags & COLOR_PROFILE != 0) == color_profile
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct EndingLink {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_title_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_edition: Option<u32>,
+    source_edition_key: String,
+    source_ending_id: String,
+    opening_id: String,
+}
+
+fn public_title_id(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn authored_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 32
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 impl Definition {
     fn file_version(&self) -> u32 {
+        if !self.ending_links.is_empty() {
+            return ENDING_LINKS_VERSION;
+        }
         match &self.publication {
             Some(meta) if meta.creator_id.is_some() => CREATOR_ID_VERSION,
             Some(_) => PUBLICATION_VERSION,
@@ -294,21 +334,34 @@ impl Definition {
 
     fn validate(&self) -> Result<(), String> {
         let field = |name: &str, value: &str, chars, bytes| {
-            if canonical_line(value, chars, bytes) { Ok(()) } else {
+            if canonical_line(value, chars, bytes) {
+                Ok(())
+            } else {
                 Err(format!("TitleField: {name} must be a nonempty single line of at most {chars} characters and {bytes} UTF-8 bytes, with single spaces between words."))
             }
         };
         if let Some(meta) = &self.publication {
             if let Some(id) = &meta.creator_id {
-                if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+                if id.len() != 32
+                    || !id
+                        .bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+                {
                     return Err("TitleField: publication.creatorId must be a 32-digit lower-case hexadecimal public identifier.".into());
                 }
             }
-            if meta.title_id.len() != 32 || !meta.title_id.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            if meta.title_id.len() != 32
+                || !meta
+                    .title_id
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            {
                 return Err("TitleField: publication.titleId must be a 32-digit lower-case hexadecimal Studio title identifier.".into());
             }
             if !(1..=1_000_000).contains(&meta.edition) {
-                return Err("TitleField: publication.edition must be between 1 and 1000000.".into());
+                return Err(
+                    "TitleField: publication.edition must be between 1 and 1000000.".into(),
+                );
             }
             if let Some(creator) = &meta.creator {
                 field("publication.creator", creator, 48, 128)?;
@@ -319,22 +372,85 @@ impl Definition {
                 ("publication.advisories", &meta.advisories, 160, 320),
                 ("publication.credits", &meta.credits, 240, 480),
             ] {
-                if let Some(text) = value { field(name, text, characters, bytes)?; }
+                if let Some(text) = value {
+                    field(name, text, characters, bytes)?;
+                }
+            }
+        }
+        if !self.ending_links.is_empty() {
+            if self.kind != CreatorKindV1::Story
+                || self.publication.is_none()
+                || self.ending_links.len() > MAX_ENDING_LINKS
+            {
+                return Err(
+                    "TitleField: endingLinks requires a published story and at most eight links."
+                        .into(),
+                );
+            }
+            let mut keys = std::collections::BTreeSet::new();
+            for link in &self.ending_links {
+                let source_publication_valid = match (&link.source_title_id, link.source_edition) {
+                    (None, None) => true,
+                    (Some(id), Some(edition)) => {
+                        public_title_id(id)
+                            && (1..=1_000_000).contains(&edition)
+                            && self
+                                .publication
+                                .as_ref()
+                                .is_some_and(|own| &own.title_id != id)
+                    }
+                    _ => false,
+                };
+                if !source_publication_valid
+                    || !public_title_id(&link.source_edition_key)
+                    || !authored_id(&link.source_ending_id)
+                {
+                    return Err(
+                        "TitleField: endingLinks contains an invalid source edition or ending ID."
+                            .into(),
+                    );
+                }
+                if !self.creator_rules.as_ref().is_some_and(|rules| {
+                    rules
+                        .alternate_openings
+                        .iter()
+                        .any(|opening| opening.id == link.opening_id)
+                }) {
+                    return Err(
+                        "TitleField: endingLinks must point to alternate openings in this title."
+                            .into(),
+                    );
+                }
+                if !keys.insert((&link.source_edition_key, &link.source_ending_id)) {
+                    return Err(
+                        "TitleField: endingLinks may map a source edition and ending only once."
+                            .into(),
+                    );
+                }
             }
         }
         if self.kind == CreatorKindV1::Character && self.title != self.character_name {
-            return Err("TitleField: characterName must match the title of a standalone character.".into());
+            return Err(
+                "TitleField: characterName must match the title of a standalone character.".into(),
+            );
         }
         if self.shared_world && self.supporting_character.is_none() {
             return Err("TitleField: sharedWorld requires a supportingCharacter.".into());
         }
         for (name, value, chars, bytes) in [
-            ("title", &self.title, 80, 320), ("description", &self.description, 240, 480),
-            ("characterName", &self.character_name, 40, 160), ("persona", &self.persona, 280, 512),
-            ("opening", &self.opening, 400, 512), ("place", &self.place, 48, 192),
+            ("title", &self.title, 80, 320),
+            ("description", &self.description, 240, 480),
+            ("characterName", &self.character_name, 40, 160),
+            ("persona", &self.persona, 280, 512),
+            ("opening", &self.opening, 400, 512),
+            ("place", &self.place, 48, 192),
             ("world", &self.world, 400, 512),
-        ] { field(name, value, chars, bytes)?; }
-        if let Some(fact) = &self.confidence { field("confidence", fact, 240, 480)?; }
+        ] {
+            field(name, value, chars, bytes)?;
+        }
+        if let Some(fact) = &self.confidence {
+            field("confidence", fact, 240, 480)?;
+        }
         if let Some(portrait) = &self.portrait {
             check_cast_portrait(portrait)?;
         }
@@ -345,23 +461,44 @@ impl Definition {
         }
         let mut names = BTreeSet::from([self.character_name.to_lowercase()]);
         let mut places = BTreeSet::from([self.place.as_str()]);
-        for (index, character) in self.supporting_character.iter().chain(&self.ensemble).enumerate() {
-            let prefix = if index == 0 { "supportingCharacter".to_owned() } else { format!("ensemble[{}]",index-1) };
+        for (index, character) in self
+            .supporting_character
+            .iter()
+            .chain(&self.ensemble)
+            .enumerate()
+        {
+            let prefix = if index == 0 {
+                "supportingCharacter".to_owned()
+            } else {
+                format!("ensemble[{}]", index - 1)
+            };
             if let Some(portrait) = &character.portrait {
-                check_cast_portrait(portrait).map_err(|_|format!("TitleField: {prefix}.portrait must be a supported WebP portrait."))?;
+                check_cast_portrait(portrait).map_err(|_| {
+                    format!("TitleField: {prefix}.portrait must be a supported WebP portrait.")
+                })?;
             }
             if self.kind != CreatorKindV1::Story {
-                return Err(format!("TitleField: {prefix} is available only on a story."));
+                return Err(format!(
+                    "TitleField: {prefix} is available only on a story."
+                ));
             }
             if !names.insert(character.name.to_lowercase()) {
-                return Err(format!("TitleField: {prefix}.name duplicates another cast member."));
+                return Err(format!(
+                    "TitleField: {prefix}.name duplicates another cast member."
+                ));
             }
             for (name, value, chars, bytes) in [
-                ("name", &character.name, 40, 160), ("persona", &character.persona, 280, 512), ("place", &character.place, 48, 192),
-            ] { field(&format!("{prefix}.{name}"), value, chars, bytes)?; }
-            if let Some(fact) = &character.confidence { field(&format!("{prefix}.confidence"),fact,240,480)?; }
+                ("name", &character.name, 40, 160),
+                ("persona", &character.persona, 280, 512),
+                ("place", &character.place, 48, 192),
+            ] {
+                field(&format!("{prefix}.{name}"), value, chars, bytes)?;
+            }
+            if let Some(fact) = &character.confidence {
+                field(&format!("{prefix}.confidence"), fact, 240, 480)?;
+            }
             if !character.opening.is_empty() || !places.contains(character.place.as_str()) {
-                field(&format!("{prefix}.opening"), &character.opening,400,512)?;
+                field(&format!("{prefix}.opening"), &character.opening, 400, 512)?;
             }
             places.insert(character.place.as_str());
         }
@@ -370,15 +507,19 @@ impl Definition {
         }
         if !self.cast_directory.is_empty() {
             if self.kind != CreatorKindV1::Story || self.cast_directory.len() > 32 {
-                return Err("TitleField: castDirectory is limited to 32 profiles on a story.".into());
+                return Err(
+                    "TitleField: castDirectory is limited to 32 profiles on a story.".into(),
+                );
             }
 
             let mut art_bytes = 0;
-            for (i,member) in self.cast_directory.iter().enumerate() {
-                field(&format!("castDirectory[{i}].name"),&member.name,40,160)?;
-                field(&format!("castDirectory[{i}].role"),&member.role,160,480)?;
+            for (i, member) in self.cast_directory.iter().enumerate() {
+                field(&format!("castDirectory[{i}].name"), &member.name, 40, 160)?;
+                field(&format!("castDirectory[{i}].role"), &member.role, 160, 480)?;
                 if !names.insert(member.name.to_lowercase()) {
-                    return Err(format!("TitleField: castDirectory[{i}].name duplicates another cast member."));
+                    return Err(format!(
+                        "TitleField: castDirectory[{i}].name duplicates another cast member."
+                    ));
                 }
                 if let Some(portrait) = &member.portrait {
                     art_bytes += portrait.len();
@@ -400,7 +541,7 @@ impl Definition {
             return Err(format!("TitleField: sceneImages allows up to {MAX_SCENE_IMAGES} images totaling {MAX_SCENE_IMAGE_BYTES} encoded bytes."));
         }
         let mut image_ids = BTreeSet::new();
-        for (i,image) in self.scene_images.iter().enumerate() {
+        for (i, image) in self.scene_images.iter().enumerate() {
             if !(1..=32).contains(&image.id.len())
                 || !image
                     .id
@@ -410,25 +551,56 @@ impl Definition {
             {
                 return Err(format!("TitleField: sceneImages[{i}].id must be unique, with 1–32 letters, digits, hyphens or underscores."));
             }
-            field(&format!("sceneImages[{i}].label"), &image.label,40,120)?;
+            field(&format!("sceneImages[{i}].label"), &image.label, 40, 120)?;
             check_portrait(&image.src).map_err(|_| format!("TitleField: sceneImages[{i}].src requires an embedded WebP up to 600 × 600 pixels."))?;
         }
         if let Some(rules) = &self.creator_rules {
-            rules.validate_for_creator().map_err(|issue|format!("TitleField: {issue}"))?;
+            rules
+                .validate_for_creator()
+                .map_err(|issue| format!("TitleField: {issue}"))?;
             if rules.required_cast()
                 > 1 + usize::from(self.supporting_character.is_some()) + self.ensemble.len()
             {
-                return Err("TitleField: creator_rules refers to a speaking role missing from this cast.".into());
+                return Err(
+                    "TitleField: creator_rules refers to a speaking role missing from this cast."
+                        .into(),
+                );
             }
             if rules.image_ids().any(|id| !image_ids.contains(id)) {
-                return Err("TitleField: creator_rules references an image ID missing from sceneImages.".into());
+                return Err(
+                    "TitleField: creator_rules references an image ID missing from sceneImages."
+                        .into(),
+                );
             }
         }
         Ok(())
     }
 }
 
-pub(crate) fn encode(definition: Definition) -> Result<Vec<u8>, String> {
+// Early illustrated editions stored their full-resolution cover in the
+// scene list, including in local campaigns. Use a reviewed Studio-scale
+// copy for these exact images, even when exporting without a renderer.
+// Never trust a title name, local identifier or claim of bundled origin.
+fn portable_scene_art(definition: &mut Definition) {
+    if definition.scene_images.len() > MAX_SCENE_IMAGES {
+        return;
+    }
+    for image in &mut definition.scene_images {
+        if image.src.len() > MAX_PORTRAIT_BYTES || check_portrait(&image.src).is_ok() {
+            continue;
+        }
+        let digest = locallore::inspection::sha256(image.src.as_bytes());
+        let copies: std::collections::BTreeMap<&str, &str> = serde_json::from_str(
+            include_str!("../../../../content/stories/portable-artwork.json"),
+        ).expect("reviewed scene artwork");
+        if let Some(copy) = copies.get(digest.as_str()) {
+            image.src = copy.to_string();
+        }
+    }
+}
+
+pub(crate) fn encode(mut definition: Definition) -> Result<Vec<u8>, String> {
+    portable_scene_art(&mut definition);
     definition.validate()?;
     let mut bytes = serde_json::to_vec_pretty(&TitleFile {
         format: FORMAT.into(),
@@ -456,10 +628,13 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
     if header.format != FORMAT {
         return Err("InvalidTitleFile".into());
     }
-    if !matches!(header.version, LEGACY_VERSION | PUBLICATION_VERSION | CREATOR_ID_VERSION) {
+    if !matches!(
+        header.version,
+        LEGACY_VERSION | PUBLICATION_VERSION | CREATOR_ID_VERSION | ENDING_LINKS_VERSION
+    ) {
         return Err("UnsupportedTitleVersion".into());
     }
-    let file: TitleFile = serde_json::from_slice(bytes).map_err(|error| {
+    let mut file: TitleFile = serde_json::from_slice(bytes).map_err(|error| {
         let message = error.to_string();
         for (prefix, explanation) in [
             ("missing field `", "Missing required field"),
@@ -473,28 +648,46 @@ fn decode(bytes: &[u8]) -> Result<TitleImport, String> {
         }
         format!("TitleField: Check the title schema near line {}, column {} for an unknown, missing or incorrectly typed field.", error.line(), error.column())
     })?;
+    portable_scene_art(&mut file.definition);
     file.definition.validate()?;
     if file.version != file.definition.file_version() {
-        return Err("TitleField: version 1 requires no publication metadata, version 2 requires publication without a public creator ID, and version 3 requires publication.creatorId.".into());
+        return Err("TitleField: version 1 requires no publication metadata, version 2 requires publication without a public creator ID, version 3 requires publication.creatorId, and version 4 requires endingLinks.".into());
     }
-    // Canonical content identity survives whitespace changes and lets a retry
-    // find the same local publication if its first acknowledgement was lost.
-    let identity = if header.version == LEGACY_VERSION {
-        let mut bytes = b"locallore/import-creator-title/v1\0".to_vec();
-        bytes.extend(serde_json::to_vec(&file.definition).map_err(|_| "InvalidTitleFile")?);
-        bytes
-    } else {
-        let mut definition = serde_json::to_value(&file.definition).map_err(|_| "InvalidTitleFile")?;
-        definition.sort_all_objects();
-        let mut bytes = format!("locallore/import-creator-title/v{}\0", header.version).into_bytes();
-        bytes.extend(serde_json::to_vec(&definition).map_err(|_| "InvalidTitleFile")?);
-        bytes
-    };
-    let key = locallore::inspection::sha256(&identity)[..32].to_owned();
+    let key = edition_key(&file.definition)?;
     Ok(TitleImport {
         definition: file.definition,
         key,
     })
+}
+
+// Use the same canonical identity for a Studio publication and a file import.
+fn edition_key(definition: &Definition) -> Result<String, String> {
+    let version = definition.file_version();
+    let mut identity = format!("locallore/import-creator-title/v{version}\0").into_bytes();
+    let encoded = if version == LEGACY_VERSION {
+        serde_json::to_vec(definition)
+    } else {
+        let mut value = serde_json::to_value(definition).map_err(|_| "InvalidTitleFile")?;
+        value.sort_all_objects();
+        serde_json::to_vec(&value)
+    };
+    identity.extend(encoded.map_err(|_| "InvalidTitleFile")?);
+    Ok(locallore::inspection::sha256(&identity)[..32].to_owned())
+}
+
+pub(crate) fn checked_edition_key(definition: Definition) -> Result<String, String> {
+    // Identity is available only for a definition that could be exported.
+    decode(&encode(definition)?).map(|title| title.key)
+}
+
+pub(crate) fn archive_title_edition(file: &str) -> Result<Option<ArchiveTitleEdition>, String> {
+    let TitleImport { definition, key } = decode(file.as_bytes())?;
+    Ok(definition
+        .publication
+        .map(|publication| ArchiveTitleEdition {
+            number: publication.edition,
+            key,
+        }))
 }
 
 // A save's playable definition always comes from the accepted Studio seed. The
@@ -557,6 +750,20 @@ fn definition_with_media(
     serde_json::from_value(origin).ok()
 }
 
+/// Match the local catalog before accepting an edition switch. A private
+/// rehearsal may have the next edition number and the same gameplay seed.
+/// An absent catalog entry is normal after a validated adventure import.
+pub(crate) fn permits_edition_copy(
+    prefs: &std::collections::BTreeMap<String, String>,
+    story: &str,
+) -> bool {
+    let Some(raw) = prefs.get("locallore.creator.v1") else { return true };
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(raw) else { return false };
+    catalog["titles"].as_array().is_some_and(|titles| {
+        titles.iter().all(|t| t["scope"]["story"] != story || t["rehearsalFor"].is_null())
+    })
+}
+
 pub(crate) fn archive_title(
     prefs: &std::collections::BTreeMap<String, String>,
     seed: &locallore::contracts::Seed,
@@ -591,6 +798,30 @@ pub(crate) fn archive_title(
     ))?;
     validate_archived_title(file, seed, story_title).ok()?;
     Some(file.clone())
+}
+
+/// Only a local presentation can change. Verify against the source seed
+/// again, not just the edition numbers or a renderer-provided comparison.
+pub(crate) fn compatible_presentation(
+    original: &str,
+    revised: &str,
+    seed: &locallore::contracts::Seed,
+    story_title: &str,
+) -> bool {
+    let (Ok(previous), Ok(next)) = (decode(original.as_bytes()), decode(revised.as_bytes())) else {
+        return false;
+    };
+    let (Some(a), Some(b)) = (&previous.definition.publication, &next.definition.publication) else {
+        return false;
+    };
+    a.title_id == b.title_id
+        && a.creator == b.creator
+        && a.creator_id == b.creator_id
+        && a.edition < b.edition
+        && previous.definition.cast_directory.iter().map(|p| (&p.name, &p.role))
+            .eq(next.definition.cast_directory.iter().map(|p| (&p.name, &p.role)))
+        && validate_archived_title(original, seed, story_title).is_ok()
+        && validate_archived_title(revised, seed, story_title).is_ok()
 }
 
 pub(crate) fn validate_archived_title(
@@ -647,16 +878,28 @@ fn steam_workshop_cache() -> Option<PathBuf> {
     let common = exe.parent()?.parent()?;
     let apps = common.parent()?;
     if !common.file_name()?.to_str()?.eq_ignore_ascii_case("common")
-        || !apps.file_name()?.to_str()?.eq_ignore_ascii_case("steamapps")
-        || !apps.join("appmanifest_5780070.acf").is_file() { return None; }
+        || !apps
+            .file_name()?
+            .to_str()?
+            .eq_ignore_ascii_case("steamapps")
+        || !apps.join("appmanifest_5780070.acf").is_file()
+    {
+        return None;
+    }
     Some(apps.join("workshop").join("content").join("5780070"))
 }
 
-pub(crate) fn workshop_item(root: &Path, id: &str) -> Result<TitleImport,String> {
+pub(crate) fn workshop_item(root: &Path, id: &str) -> Result<TitleImport, String> {
     let number: u64 = id.parse().map_err(|_| "InvalidWorkshopItem")?;
-    if number == 0 || number.to_string() != id { return Err("InvalidWorkshopItem".into()); }
+    if number == 0 || number.to_string() != id {
+        return Err("InvalidWorkshopItem".into());
+    }
     read_file(&root.join(id).join("story.locallore-title")).map_err(|error| {
-        if error == "TitleReadFailed" { "WorkshopDownloadUnavailable".into() } else { error }
+        if error == "TitleReadFailed" {
+            "WorkshopDownloadUnavailable".into()
+        } else {
+            error
+        }
     })
 }
 
@@ -673,19 +916,28 @@ pub(crate) fn workshop_preview(
     Ok(current)
 }
 
-pub(crate) fn cached_workshop_titles(root: Option<&Path>, after: u64) -> Result<serde_json::Value,String> {
+pub(crate) fn cached_workshop_titles(
+    root: Option<&Path>,
+    after: u64,
+) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let empty = json!({"items":[],"more":false});
     let Some(root) = root else { return Ok(empty) };
-    if !root.exists() { return Ok(empty); }
+    if !root.exists() {
+        return Ok(empty);
+    }
     let _pins = archive::pin(root)?;
     let mut ids = Vec::new();
-    for entry in std::fs::read_dir(root).map_err(|_|"WorkshopReadFailed")? {
-        let entry = entry.map_err(|_|"WorkshopReadFailed")?;
+    for entry in std::fs::read_dir(root).map_err(|_| "WorkshopReadFailed")? {
+        let entry = entry.map_err(|_| "WorkshopReadFailed")?;
         let key = entry.file_name();
         let Some(name) = key.to_str() else { continue };
-        let Ok(id) = name.parse::<u64>() else { continue };
-        if id > after && id.to_string() == name { ids.push(id); }
+        let Ok(id) = name.parse::<u64>() else {
+            continue;
+        };
+        if id > after && id.to_string() == name {
+            ids.push(id);
+        }
     }
     ids.sort_unstable();
     let more = ids.len() > 20;
@@ -706,18 +958,31 @@ pub(crate) fn cached_workshop_titles(root: Option<&Path>, after: u64) -> Result<
 
 #[tauri::command]
 pub(crate) async fn portable_workshop_list(
-    window: WebviewWindow, workspace: State<'_,WorkspaceState>, after: Option<String>,
-) -> Result<serde_json::Value,String> {
+    window: WebviewWindow,
+    workspace: State<'_, WorkspaceState>,
+    after: Option<String>,
+) -> Result<serde_json::Value, String> {
     let epoch = workspace.lease.capture(window.label())?;
     let lease = workspace.lease.clone();
-    let after = after.as_deref().unwrap_or("0").parse().map_err(|_|"InvalidWorkshopItem")?;
+    let after = after
+        .as_deref()
+        .unwrap_or("0")
+        .parse()
+        .map_err(|_| "InvalidWorkshopItem")?;
     tauri::async_runtime::spawn_blocking(move || {
         let value = cached_workshop_titles(steam_workshop_cache().as_deref(), after)?;
         lease.dispatch(epoch, || Ok(value))
-    }).await.map_err(|_|"WorkshopReadFailed".to_owned())?
+    })
+    .await
+    .map_err(|_| "WorkshopReadFailed".to_owned())?
 }
 
-pub(crate) fn write_file(target: &Path, bytes: &[u8], lease: &WindowLease, epoch: u64) -> Result<(), String> {
+pub(crate) fn write_file(
+    target: &Path,
+    bytes: &[u8],
+    lease: &WindowLease,
+    epoch: u64,
+) -> Result<(), String> {
     if !title_extension(target) {
         return Err("InvalidTitleExtension".into());
     }
@@ -728,7 +993,8 @@ pub(crate) fn write_file(target: &Path, bytes: &[u8], lease: &WindowLease, epoch
 
 /// The backup caller already holds the player's lease throughout its SQLite transaction.
 pub(crate) fn write_checked_file(
-    target: &Path, bytes: &[u8],
+    target: &Path,
+    bytes: &[u8],
     publish: impl FnOnce(&File, &Path, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let parent = target.parent().ok_or("TitleWriteFailed")?;
@@ -786,6 +1052,22 @@ fn discard_stage(file: File, stage: &Path) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub(crate) async fn portable_title_edition_key(
+    window: WebviewWindow,
+    workspace: State<'_, WorkspaceState>,
+    definition: Definition,
+) -> Result<String, String> {
+    let epoch = workspace.lease.capture(window.label())?;
+    let lease = workspace.lease.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let key = checked_edition_key(definition)?;
+        lease.dispatch(epoch, || Ok(key))
+    })
+    .await
+    .map_err(|_| "Transport".to_owned())?
+}
+
+#[tauri::command]
 pub(crate) async fn portable_title_select(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
@@ -802,7 +1084,11 @@ pub(crate) async fn portable_title_select(
         }
         let title = if let Some(id) = workshop_item_id {
             let root = steam_workshop_cache().ok_or("WorkshopUnavailable")?;
-            Some(workshop_preview(&root, &id, workshop_edition_key.as_deref())?)
+            Some(workshop_preview(
+                &root,
+                &id,
+                workshop_edition_key.as_deref(),
+            )?)
         } else {
             choose(owner, None)?.as_deref().map(read_file).transpose()?
         };
@@ -853,12 +1139,29 @@ fn owner_handle(_: &WebviewWindow) -> Result<isize, String> {
 
 fn export_filename(title: &str) -> String {
     let title = title.trim().trim_end_matches(['.', ' ']);
-    let device = title.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let port = device.strip_prefix("COM").or_else(|| device.strip_prefix("LPT"));
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || port.is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
-    let unusable = title.is_empty() || reserved
-        || title.chars().any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c));
+    let device = title
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let port = device
+        .strip_prefix("COM")
+        .or_else(|| device.strip_prefix("LPT"));
+    let reserved = matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || port.is_some_and(|n| {
+        matches!(
+            n,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+        )
+    });
+    let unusable = title.is_empty()
+        || reserved
+        || title
+            .chars()
+            .any(|c| c.is_control() || r#"<>:"/\|?*"#.contains(c));
     let stem = if unusable { "LocalLore Title" } else { title };
     format!("{stem}.{EXTENSION}")
 }

@@ -146,7 +146,8 @@ class StoryCreationDraftFenceTest {
         assertDraft(edited, "idle_controls_are_not_vacuously_disabled")
         compose.runOnIdle { assertEquals(listOf(Sent(edited, a.story, a.branch)), sent); sent.clear() }
         compose.runOnIdle { assertTrue(retained.example()); assertTrue(sent.isEmpty()) }
-        assertDraft(example, "idle_full_preset_still_replaces_input")
+        compose.onNodeWithTag("play-example-replace").performClick()
+        assertDraft(example, "confirmed_preset_replaces_input")
         tag("play-send").performClick()
         compose.runOnIdle { assertEquals(listOf(Sent(example, a.story, a.branch)), sent) }
     }

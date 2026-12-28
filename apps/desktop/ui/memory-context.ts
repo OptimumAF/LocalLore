@@ -3,10 +3,15 @@ import type { MemoryContext } from "./memory-maintenance-controller";
 export function memoryContext(
     c: Pick<Controller, "get" | "selected">,
     epoch: number,
+    storyLabRoot?: string,
 ): MemoryContext | null {
     const s = c.get(),
         selected = c.selected(),
-        play = s.play;
+        actorRoot =
+            s.view === "lab" && s.playV2?.domain_version === 2
+                ? storyLabRoot
+                : undefined,
+        play = s.play ?? (actorRoot ? s.playV2 : null);
     if (
         !selected ||
         s.disposed ||
@@ -27,5 +32,6 @@ export function memoryContext(
         view: s.view,
         epoch,
         persistent: s.workspace?.persistent === true,
+        ...(actorRoot ? { actorRoot } : {}),
     };
 }

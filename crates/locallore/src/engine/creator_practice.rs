@@ -543,6 +543,10 @@ fn result_request<'a>(input: &'a [String], speaker: &str) -> Option<(Vec<String>
     Some((target, excluded))
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing gameplay resolver interface and its borrowed inputs."
+)]
 pub(super) fn resolve(
     state: &mut CreatorState,
     names: &Participants<'_>,

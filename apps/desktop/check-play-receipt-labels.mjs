@@ -107,7 +107,7 @@ const receipts = cases.map(
 const revision = receipts.length;
 const self_state = { name: "Rowan", energy: 2, location: "quay" };
 const calls = [];
-const controller = new Controller({
+const gateway = (domainVersion) => ({
     playSnapshotV2: true,
     async call(command) {
         calls.push(command.op);
@@ -124,10 +124,33 @@ const controller = new Controller({
                 return { session: "resumed", scope, revision };
             case "open":
                 return { revision };
+            case "inspection_query": {
+                const { observer, view } = command.query;
+                return {
+                    version: 1,
+                    scope,
+                    head: revision,
+                    revision,
+                    story_time: 0,
+                    observer,
+                    view,
+                    privacy:
+                        observer.kind === "player"
+                            ? "player_visible"
+                            : observer.kind === "character"
+                              ? "private_character"
+                              : "private_omniscient",
+                    status: "supported",
+                    total: 0,
+                    rows: [],
+                    next_cursor: null,
+                    unsupported: [],
+                };
+            }
             case "play_snapshot_v2":
                 return {
                     version: 2,
-                    domain_version: 1,
+                    domain_version: domainVersion,
                     scope,
                     revision,
                     rules: "fantasy_v1",
@@ -166,6 +189,7 @@ const controller = new Controller({
         };
     },
 });
+const controller = new Controller(gateway(1));
 await controller.start();
 assert.deepEqual(calls, [
     "workspace",
@@ -221,4 +245,74 @@ assert.equal(
 );
 console.log(
     "PASS: 6 stored narration sources survive startup and profile switches in the normal Play transcript.",
+);
+
+function assertLens(html, name, actor) {
+    const options = html.match(
+        new RegExp(`<label>${name}<select[^>]*>([\\s\\S]*?)</select></label>`),
+    )?.[1];
+    assert(options, name);
+    assert.deepEqual(
+        [...options.matchAll(/<option value="([^"]+)"/g)].map(([, id]) => id),
+        ["omniscient", "player", "mira", "sable", "oren"],
+        name,
+    );
+    assert(options.includes(`value="${actor}" selected=""`), name);
+    assert(!options.includes("unwitnessed"), name);
+}
+const nativeController = new Controller(gateway(2));
+await nativeController.start();
+assert.equal(nativeController.get().playV2.domain_version, 2);
+assert.equal(nativeController.get().play, null);
+for (const current of [controller, nativeController]) {
+    current.requestLab();
+    current.acknowledgeLab(true);
+    for (const actor of ["mira", "sable", "oren"]) {
+        current.setObserver(actor);
+        for (const shown of [false, true]) {
+            await current.showTrace(shown);
+            const html = renderToStaticMarkup(
+                createElement(App, { controller: current }),
+            );
+            if (!shown || current === nativeController) {
+                assertLens(html, "Inspection lens", actor);
+            }
+            if (shown) assertLens(html, "Trace inspection lens", actor);
+        }
+    }
+}
+console.log(
+    "PASS: Legacy and V2 Story Lab and trace lenses share all fixture actors and their selected observer.",
+);
+
+// Memory & evidence has a separate selector inside the legacy workspace.
+// A missing option can make the browser show the first actor instead.
+async function memoryLens() {
+    await controller.showQuery();
+    const html = renderToStaticMarkup(createElement(App, { controller }));
+    const panel = html.split('id="memory-controls"')[1];
+    assert(panel, "Memory inspector opened");
+    const lens = panel.match(
+        /<label>Inspection lens<select[^>]*>([\s\S]*?)<\/select><\/label>/,
+    )?.[1];
+    assert(lens);
+    const observer = controller.get().query.page.observer;
+    const selected = observer.id ?? observer.kind;
+    assert(lens.includes(`value="${selected}" selected=""`), selected);
+    return [...lens.matchAll(/<option value="([^"]+)"/g)].map(([, id]) => id);
+}
+for (const actor of ["oren", "mira", "sable", "player", "omniscient"]) {
+    controller.setObserver(actor);
+    assert.deepEqual(await memoryLens(), [
+        "player",
+        "mira",
+        "sable",
+        "oren",
+        "omniscient",
+    ]);
+}
+controller.returnToPlay();
+assert.deepEqual(await memoryLens(), ["player"]);
+console.log(
+    "PASS: Memory inspector names its queried observer, with only the player in Play.",
 );

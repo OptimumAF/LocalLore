@@ -15,7 +15,7 @@ fn reply(text: &str, tokens: u64) -> Value {
         "contexts_created":1,"abort_callbacks":0}})
 }
 fn parsed(value: &Value, bounds: ReplyBounds) -> Result<Reply, Error> {
-    parse_reply(&serde_json::to_vec(value).unwrap(), 17, bounds)
+    parse_reply(&serde_json::to_vec(value).unwrap(), 17, bounds, None, None)
 }
 fn author_generation(tokens: u16) -> Generation {
     Generation {
@@ -174,7 +174,7 @@ fn closed_author_reply_refuses_bad_identity_duplicate_tool_and_thinking_frames()
     assert_ne!(duplicate, raw, "duplicate control constructed");
     for malformed in [duplicate.as_bytes(), b"{", b"[]", b"null"] {
         assert_eq!(
-            parse_reply(malformed, 17, bounds).err(),
+            parse_reply(malformed, 17, bounds, None, None).err(),
             Some(Error::Protocol)
         );
     }

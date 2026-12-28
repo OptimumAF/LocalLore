@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { historyWords, playerWords } from "./creator-play";
 import type { CreatorTitle } from "./creator-library";
 import type {
     CreatorExchange,
@@ -6,7 +7,7 @@ import type {
     CreatorTurnVoice,
     CreatorVoiceFallbackReason,
 } from "./creator-play";
-import type { CreatorSceneValue } from "./creator-play-effects";
+import type { CreatorSceneValue, CreatorState } from "./creator-play-effects";
 import { sameScope, type Scope } from "./model";
 import { ReaderVoice } from "./ReaderTranscript";
 
@@ -61,32 +62,142 @@ export function CreatorSource({
     source,
     originalScope,
     context,
+    label = "View exchange",
     onOpen,
 }: {
     history: CreatorHistory | null;
     source?: number;
     originalScope?: Scope;
     context?: string;
+    label?: string;
     onOpen: (boundary: number) => void;
 }) {
     if (source === undefined) return null;
     const exchange = sourceExchange(history, source, originalScope);
     const words = context?.trim().split(/\s+/u) ?? [];
     const excerpt = words.slice(0, 18).join(" ");
-    const label = excerpt
-        ? `View exchange. ${excerpt}${words.length > 18 ? "…" : ""} (source event ${source})`
-        : undefined;
+    const accessibleLabel = excerpt
+        ? `${label}. ${excerpt}${words.length > 18 ? "…" : ""} (source event ${source})`
+        : `${label} (source event ${source})`;
     return exchange ? (
         <button
             type="button"
             className="sheet-source"
-            aria-label={label}
+            aria-label={accessibleLabel}
             onClick={() => onOpen(exchange.after)}
         >
-            View exchange
+            {label}
         </button>
     ) : (
-        <small className="sheet-dim">Source event {source}</small>
+        <small className="sheet-dim">
+            {label !== "View exchange" && `${label} · `}Source event {source}
+        </small>
+    );
+}
+
+type AgreementRecord = NonNullable<CreatorState["agreements"]>[number];
+
+export function AgreementResponsibility({
+    agreement,
+    history,
+}: {
+    agreement: AgreementRecord;
+    history: CreatorHistory | null;
+}) {
+    // A conversation partner need not be the person who promised to act.
+    const who = agreement.promisor_id;
+    if (!who || agreement.status === "proposed" || agreement.status === "declined") return null;
+    const name = who === history?.playerId ? "you"
+        : who === agreement.partner_id ? agreement.partner : undefined;
+    return name ? <> · Promised by {name}</> : null;
+}
+
+export function AgreementSources({
+    agreement,
+    history,
+    onOpen,
+}: {
+    agreement: AgreementRecord;
+    history: CreatorHistory | null;
+    onOpen: (boundary: number) => void;
+}) {
+    // Every agreement ID is the accepted event that first recorded it.
+    // The current source may instead identify a later revision or outcome.
+    if (agreement.id === agreement.source) {
+        return <CreatorSource
+            history={history}
+            source={agreement.source}
+            context={`Agreement with ${agreement.partner}. ${agreement.terms}`}
+            onOpen={onOpen}
+        />;
+    }
+    return (
+        <>
+            <CreatorSource
+                history={history}
+                source={agreement.id}
+                label="Original agreement"
+                context={`Agreement with ${agreement.partner}`}
+                onOpen={onOpen}
+            />
+            <CreatorSource
+                history={history}
+                source={agreement.source}
+                label="Latest change"
+                context={`Agreement with ${agreement.partner}. ${agreement.terms}`}
+                onOpen={onOpen}
+            />
+        </>
+    );
+}
+
+type PartnerCommitment = NonNullable<
+    CreatorState["direction"]
+>["partners"][string];
+
+export function activePartnerCommitment(
+    history: CreatorHistory | null,
+    actorId: string,
+) {
+    const partner = history?.creator?.direction?.partners[actorId];
+    // Terms come from the player’s accepted invitation or revised arrangement.
+    // Finished invitations are historical exchanges only.
+    return partner && partner.role !== "finished" ? partner : undefined;
+}
+
+export function PartnerCommitmentRow({
+    actorName,
+    partner,
+    history,
+    onOpen,
+}: {
+    actorName: string;
+    partner: PartnerCommitment;
+    history: CreatorHistory | null;
+    onOpen: (boundary: number) => void;
+}) {
+    if (partner.role === "finished") return null;
+    const status = {
+        companion: "Agreed to accompany you for one visit",
+        visiting: "One agreed visit underway",
+        stationary: "Agreed to stay at their post",
+    }[partner.role];
+    return (
+        <li>
+            <span>
+                <strong>
+                    {actorName} · {status}
+                </strong>
+                <br />
+                {partner.terms}
+            </span>
+            <CreatorSource
+                history={history}
+                source={partner.source}
+                context={`${actorName} · Commitment terms: ${partner.terms}`}
+                onOpen={onOpen}
+            />
+        </li>
     );
 }
 
@@ -129,6 +240,7 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                         title,
                         detail,
                         source,
+                        event_witnesses,
                         agreement,
                         trust,
                         practical,
@@ -170,21 +282,18 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                                     {practical.target}
                                 </span>
                                 <span>{practical.limit}</span>
-                                <small>
-                                    Witnessed by{" "}
-                                    {[
-                                        exchange.actor.name,
-                                        ...(exchange.witnesses ?? []),
-                                    ].join(", ")}
-                                </small>
                             </>
                         ) : (
                             detail && <span>{detail}</span>
                         )}
+                        {event_witnesses?.length ? (
+                            <small>Witnessed by {event_witnesses.join(", ")}</small>
+                        ) : null}
                         <small>
                             Event {source}
-                            {agreement !== undefined &&
-                                ` · Agreement ${agreement}`}
+                            {agreement !== undefined && (title === "Recalls the player’s view"
+                                ? <> · Account {agreement} <EarlierExchange event={agreement} label="Read the source" /></>
+                                : ` · Agreement ${agreement}`)}
                             {conduct?.account !== undefined && (
                                 <EarlierExchange
                                     event={conduct.account}
@@ -212,6 +321,15 @@ function GameplayRows({ exchange }: { exchange: CreatorExchange }) {
                             {trust?.basis !== undefined &&
                                 ` · Based on event ${trust.basis}`}
                         </small>
+                        {!handoff && conduct?.kind === "account_recalled" &&
+                            conduct.basis < source &&
+                            (title === "Handoff scope confirmed" || title === "Witness signs the handoff") && (
+                                <EarlierExchange
+                                    event={conduct.basis}
+                                    label={title === "Handoff scope confirmed"
+                                        ? "Read the handoff offer" : "Read the witnessed check"}
+                                />
+                            )}
                         {trust?.basis !== undefined &&
                             trust.basis !== source && (
                                 <EarlierExchange event={trust.basis} />
@@ -242,13 +360,19 @@ export function AuthoredTurnReceipt({
     voice,
     interpreted = false,
     acceptedReply,
+    replacedWording = false,
 }: {
     exchange: CreatorExchange;
     voice?: CreatorTurnVoice;
     interpreted?: boolean;
     acceptedReply?: ReactNode;
+    replacedWording?: boolean;
 }) {
     const effects = exchange.creator;
+    const structured =
+        exchange.input.startsWith("Open scene: {") ||
+        (exchange.input.startsWith("Share a firsthand account with ") &&
+            Boolean(exchange.interpretation?.original));
     const modelLabel = voice?.provenance === "local_model" && (
         voice.suggested_lead ? "Local model suggestion"
             : voice.presentation ? "Local model reaction" : "Local model dialogue"
@@ -267,7 +391,10 @@ export function AuthoredTurnReceipt({
                         : "Authored response"}
             </p>
             {voice?.witnessed_event !== undefined && voice.witnessed_event <= exchange.before && (
-                <p className="authored-turn-source">Witnessed event {voice.witnessed_event}</p>
+                <p className="authored-turn-source">
+                    Witnessed event {voice.witnessed_event}{" "}
+                    <EarlierExchange event={voice.witnessed_event} label="Read witnessed exchange" />
+                </p>
             )}
             {voice?.provenance === "local_model" && voice.suggested_lead && (
                 <p className="authored-turn-source">
@@ -331,8 +458,20 @@ export function AuthoredTurnReceipt({
                 )}
             {interpreted && (
                 <div className="reader-turn-option-group">
-                    <strong>Accepted interpretation</strong>
-                    <p>{exchange.input}</p>
+                    <strong>{structured && exchange.interpretation?.label
+                        ? exchange.interpretation.label
+                        : "Accepted interpretation"}</strong>
+                    <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                        {structured ? playerWords(exchange) : exchange.input}
+                    </p>
+                    {structured && (
+                        <details style={{ minWidth: 0, maxWidth: "100%" }}>
+                            <summary>Technical details</summary>
+                            <code style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                {exchange.input}
+                            </code>
+                        </details>
+                    )}
                     {exchange.interpretation?.model_profile && (
                         <small className="reader-narration-source">
                             Local model ·{" "}
@@ -341,7 +480,13 @@ export function AuthoredTurnReceipt({
                     )}
                 </div>
             )}
-            {acceptedReply && (
+            {acceptedReply && replacedWording && (
+                <details className="reader-turn-option-group">
+                    <summary>Saved wording before local dialogue</summary>
+                    <p>{exchange.response}</p>
+                </details>
+            )}
+            {acceptedReply && !replacedWording && (
                 <div className="reader-turn-option-group">
                     <strong>
                         {exchange.reply
@@ -356,18 +501,27 @@ export function AuthoredTurnReceipt({
 }
 
 export function AuthoredStoryRecord({
+    scope,
     history,
     title,
     onOpenExchange,
 }: {
+    scope: Scope;
     history: CreatorHistory | null;
     title: CreatorTitle;
     onOpenExchange: (boundary: number) => void;
 }) {
     if (!history) return <p className="sheet-dim">Opening the story record.</p>;
 
-    const { goal, agreements, custody, ending, scenes, work } =
+    const { goal, agreements, custody, ending, scenes, work, direction } =
         history.creator ?? {};
+    const directionBeforeGoal = direction && goal && direction.source < goal.source;
+    const latestRole = history.latestRole;
+    const roleRecord = latestRole?.record;
+    const partners = (history.participants ?? []).flatMap((actor) => {
+        const partner = activePartnerCommitment(history, actor.id);
+        return partner ? [{ actor, partner }] : [];
+    });
     const clues = title.creator_rules?.endings.flatMap((ending) => {
         const hint = ending.hint?.trim();
         if (!hint) return [];
@@ -376,10 +530,11 @@ export function AuthoredStoryRecord({
         );
         return [{ id: ending.id, hint, stat }];
     });
-    const link = (source: number) => (
+    const link = (source: number, context: string) => (
         <CreatorSource
             history={history}
             source={source}
+            context={context}
             onOpen={onOpenExchange}
         />
     );
@@ -397,36 +552,101 @@ export function AuthoredStoryRecord({
                                     ? "Completed"
                                     : "Active"}
                             </span>
-                            {link(goal.source)}
+                            {link(goal.source, `Goal: ${goal.title}`)}
                         </li>
                     </ul>
                 ) : (
                     <p className="sheet-dim">No goal has been set.</p>
                 )}
             </section>
+            {direction && direction.source > 0 && (direction.decision || direction.next) && (
+                <section className="sheet-section">
+                    <h3>{directionBeforeGoal ? "Earlier scene direction" : "Latest scene direction"}</h3>
+                    {directionBeforeGoal && <p className="sheet-dim">This record precedes the latest goal.</p>}
+                    {direction.decision && <p>{direction.decision}</p>}
+                    {direction.next && direction.next !== direction.decision && (
+                        <p>
+                            <strong>Recorded next step</strong><br />
+                            {direction.next}
+                        </p>
+                    )}
+                    <CreatorSource
+                        history={history}
+                        source={direction.source}
+                        label="Latest direction record"
+                        context={direction.decision || direction.next}
+                        onOpen={onOpenExchange}
+                    />
+                </section>
+            )}
+            {latestRole && (
+                <section className="sheet-section">
+                    <h3>Latest recorded work roles</h3>
+                    {roleRecord ? (
+                        <>
+                            <p><strong>{roleRecord.effect.title}</strong></p>
+                            {roleRecord.division.helper_task && (
+                                <p><strong>Recorded helper role</strong><br />
+                                    {roleRecord.division.helper && `${roleRecord.division.helper}: `}
+                                    {roleRecord.division.helper_task}</p>
+                            )}
+                            {roleRecord.division.player_task && (
+                                <p><strong>Recorded player role</strong><br />{roleRecord.division.player_task}</p>
+                            )}
+                            {roleRecord.effect.detail && roleRecord.effect.detail !== direction?.decision &&
+                                roleRecord.effect.detail !== direction?.next && <p>{roleRecord.effect.detail}</p>}
+                            <CreatorSource
+                                history={history}
+                                source={latestRole.source}
+                                originalScope={roleRecord.exchange.originalScope}
+                                context={roleRecord.effect.title}
+                                label="Latest work role record"
+                                onOpen={onOpenExchange}
+                            />
+                        </>
+                    ) : <p className="sheet-dim">Role record unavailable in this view · Source event {latestRole.source}</p>}
+                </section>
+            )}
             <section className="sheet-section">
                 <h3>Agreements and obligations</h3>
                 {agreements?.length ? (
                     <ul className="sheet-records">
                         {agreements.map(
-                            ({ id, partner, terms, status, source }) => (
-                                <li key={id}>
+                            (agreement) => (
+                                <li key={agreement.id}>
                                     <span>
-                                        <strong>{partner}</strong> · {status}
+                                        <strong>{agreement.partner}</strong> · {agreement.status}
+                                        <AgreementResponsibility agreement={agreement} history={history} />
                                         <br />
-                                        {terms}
+                                        {agreement.terms}
                                     </span>
-                                    {link(source)}
+                                    <AgreementSources agreement={agreement} history={history} onOpen={onOpenExchange} />
                                 </li>
                             ),
                         )}
                     </ul>
                 ) : (
                     <p className="sheet-dim">
-                        No agreements have been recorded.
+                        No formal agreements have been recorded.
                     </p>
                 )}
             </section>
+            {!!partners.length && (
+                <section className="sheet-section">
+                    <h3>Current partner commitments</h3>
+                    <ul className="sheet-records">
+                        {partners.map(({ actor, partner }) => (
+                            <PartnerCommitmentRow
+                                key={actor.id}
+                                actorName={actor.name}
+                                partner={partner}
+                                history={history}
+                                onOpen={onOpenExchange}
+                            />
+                        ))}
+                    </ul>
+                </section>
+            )}
             {!!custody?.length && (
                 <section className="sheet-section">
                     <h3>Custody</h3>
@@ -439,7 +659,7 @@ export function AuthoredStoryRecord({
                                         <br />
                                         {allocation}
                                     </span>
-                                    {link(source)}
+                                    {link(source, `${name} · Held by ${holder}`)}
                                 </li>
                             ),
                         )}
@@ -455,7 +675,7 @@ export function AuthoredStoryRecord({
                                 <span>
                                     <strong>{name}</strong> · {condition}
                                 </span>
-                                {link(source)}
+                                {link(source, `${name} · Condition: ${condition}`)}
                             </li>
                         ))}
                     </ul>
@@ -481,7 +701,7 @@ export function AuthoredStoryRecord({
                                     )}
                                 </span>
                                 {stat?.source !== undefined &&
-                                    link(stat.source)}
+                                    link(stat.source, `Ending clue: ${stat.name}`)}
                             </li>
                         ))}
                     </ul>
@@ -494,7 +714,7 @@ export function AuthoredStoryRecord({
                         {scenes?.map(({ id, title, source }) => (
                             <li key={id}>
                                 <span>{title}</span>
-                                {link(source)}
+                                {link(source, `Story milestone: ${title}`)}
                             </li>
                         ))}
                         {ending && (
@@ -504,7 +724,7 @@ export function AuthoredStoryRecord({
                                     <br />
                                     {ending.epilogue}
                                 </span>
-                                {link(ending.source)}
+                                {link(ending.source, `Ending: ${ending.title}`)}
                             </li>
                         )}
                     </ul>
@@ -520,10 +740,12 @@ export function AuthoredStoryRecord({
                             .map((exchange) => (
                                 <li key={exchange.id}>
                                     <div>
-                                        <strong>{exchange.input}</strong>
+                                        <strong>
+                                            {historyWords(scope, history.playerId, exchange)}
+                                        </strong>
                                         <GameplayRows exchange={exchange} />
                                     </div>
-                                    {link(exchange.after)}
+                                    {link(exchange.after, `Turn receipt. ${historyWords(scope, history.playerId, exchange)}`)}
                                 </li>
                             ))}
                     </ul>

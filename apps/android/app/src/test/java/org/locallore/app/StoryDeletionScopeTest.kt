@@ -103,7 +103,7 @@ class StoryDeletionScopeTest {
         val violations = mutableListOf<String>()
         for (name in listOf("confirm", "cancel", "dismiss")) {
             val gateway = Gateway(); val closed = mutableListOf<StoryDeleted?>()
-            val controller = StoryDeletionController(this, gateway, closed::add)
+            val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
             try {
                 controller.open(story); advanceUntilIdle()
                 val current = controller.state.value
@@ -124,7 +124,7 @@ class StoryDeletionScopeTest {
         val violations = mutableListOf<String>()
         for (target in listOf(story, other)) for (name in listOf("cancel", "dismiss")) {
             val gateway = Gateway(); val closed = mutableListOf<StoryDeleted?>()
-            val controller = StoryDeletionController(this, gateway, closed::add)
+            val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
             try {
                 controller.open(story); advanceUntilIdle()
                 val old = controller.state.value
@@ -144,7 +144,7 @@ class StoryDeletionScopeTest {
     }
 
     @Test fun currentPreviewCannotBorrowAPriorRenderedPageAndOldDtoChecksRemainRequired() = runTest {
-        val gateway = Gateway(); val controller = StoryDeletionController(this, gateway) {}
+        val gateway = Gateway(); val controller = StoryDeletionController(this, gateway) { _, _ -> }
         try {
             controller.open(story); advanceUntilIdle()
             val old = controller.state.value
@@ -167,7 +167,7 @@ class StoryDeletionScopeTest {
         for (name in listOf("cancel", "dismiss")) {
             val release = CompletableDeferred<Unit>(); val gateway = Gateway()
             val closed = mutableListOf<StoryDeleted?>()
-            val controller = StoryDeletionController(this, gateway, closed::add)
+            val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
             try {
                 controller.open(story); advanceUntilIdle()
                 val oldPage = controller.state.value
@@ -191,7 +191,7 @@ class StoryDeletionScopeTest {
         val collectorRelease = CompletableDeferred<Unit>(); val gateway = Gateway()
         val producer = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
         val closed = mutableListOf<StoryDeleted?>()
-        val controller = StoryDeletionController(producer, gateway, closed::add)
+        val controller = StoryDeletionController(producer, gateway) { value, _ -> closed += value }
         val observed = mutableListOf<Any>(); var pauseNextBusy = true
         val collector = launch(StandardTestDispatcher(testScheduler)) {
             productionFlow(controller, "getFrames", controller.state).collect { value ->
@@ -275,7 +275,7 @@ class StoryDeletionScopeTest {
     @Test fun freshConsentRemainsOneShotAndFreshCloseJoinsWithoutClaimingRollback() = runTest {
         val release = CompletableDeferred<Unit>(); val gateway = Gateway()
         val closed = mutableListOf<StoryDeleted?>()
-        val controller = StoryDeletionController(this, gateway, closed::add)
+        val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
         try {
             controller.open(story); advanceUntilIdle()
             val preparedPage = controller.state.value; val prepared = preparedPage.prepared!!

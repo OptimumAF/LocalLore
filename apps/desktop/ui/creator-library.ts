@@ -40,7 +40,41 @@ export type CastDirectoryEntry = {
     role: string;
     portrait?: string;
 };
+export const maxEndingLinks = 8;
+export const maxTitleEdition = 1_000_000;
+const titleIdPattern = /^[0-9a-f]{32}$/;
+const authoredIdPattern = /^[A-Za-z0-9_-]{1,32}$/;
+
+export type EndingLink = {
+    sourceTitleId?: string;
+    sourceEdition?: number;
+    sourceEditionKey: string;
+    sourceEndingId: string;
+    openingId: string;
+};
+
+function validEndingLinks(value: unknown): value is EndingLink[] {
+    if (!Array.isArray(value) || value.length > maxEndingLinks) return false;
+    const keys = new Set<string>();
+    return value.every((link) => {
+        if (!link || typeof link !== "object"
+            || Object.keys(link).some((key) => !["sourceTitleId", "sourceEdition",
+                "sourceEditionKey", "sourceEndingId", "openingId"].includes(key))
+            || typeof link.sourceEditionKey !== "string" || !titleIdPattern.test(link.sourceEditionKey)
+            || typeof link.sourceEndingId !== "string" || !authoredIdPattern.test(link.sourceEndingId)
+            || typeof link.openingId !== "string" || !authoredIdPattern.test(link.openingId)) return false;
+        if ((link.sourceTitleId !== undefined || link.sourceEdition !== undefined)
+            && (typeof link.sourceTitleId !== "string" || !titleIdPattern.test(link.sourceTitleId)
+                || !Number.isSafeInteger(link.sourceEdition) || link.sourceEdition < 1 || link.sourceEdition > maxTitleEdition)) return false;
+        const key = `${link.sourceEditionKey}:${link.sourceEndingId}`;
+        if (keys.has(key)) return false;
+        keys.add(key);
+        return true;
+    });
+}
+
 export type CreatorDraft = {
+    endingLinks?: EndingLink[];
     publication?: { titleId: string; edition: number; creator?: string; creatorId?: string; language?: string; genre?: string; advisories?: string; credits?: string };
     ensemble?: CreatorSupportingCharacter[];
     castDirectory?: CastDirectoryEntry[];
@@ -85,9 +119,13 @@ type Publication = {
 type CreatorCatalog = {
     version: 1;
     localPublicCreatorId?: string;
+    // Local cache observations only. Never put an item ID in a portable
+    // definition, an authored draft, or the campaign seed.
+    workshopSources?: { localId: string; item: string }[];
     titles: CreatorTitle[];
     draft: CreatorDraft | null;
     pending: Publication | null;
+    deferredPublications?: Publication[];
 };
 
 const empty: CreatorCatalog = {
@@ -97,6 +135,8 @@ const empty: CreatorCatalog = {
     pending: null,
 };
 const listeners = new Set<() => void>();
+const maxPendingPublications = 8;
+const maxPendingPublicationBytes = 4 * 1024 * 1024;
 const safePortrait =
     /^(?:data:image\/webp;base64,[a-zA-Z0-9+/]+=*|\/?media\/[a-z0-9_-]+\.webp)$/;
 const sceneImageId = /^[a-zA-Z0-9_-]{1,32}$/;
@@ -187,6 +227,7 @@ function validCreatorFields(draft: Omit<CreatorDraft, "kind"> | null) {
         ].every((value) => typeof value === "string") &&
         (draft.creator_rules === undefined ||
             isCreatorRulesShape(draft.creator_rules)) &&
+        (draft.endingLinks === undefined || validEndingLinks(draft.endingLinks)) &&
         (draft.confidence === undefined ||
             typeof draft.confidence === "string") &&
         (draft.supportingCharacter?.confidence === undefined ||
@@ -286,8 +327,20 @@ function restoreCastArt(title: CreatorTitle): CreatorTitle {
                 definition.title === title.title &&
                 definition.characterName === title.characterName
             ) {
+                // A campaign seed pins the rules, not the public edition.
+                // Keep its validated listing when recovering a portable copy.
+                const listing = definition.publication;
+                const publication = listing && typeof listing.titleId === "string" &&
+                    titleIdPattern.test(listing.titleId) &&
+                    Number.isSafeInteger(listing.edition) && listing.edition >= 1 &&
+                    listing.edition <= maxTitleEdition &&
+                    Object.entries(listing).every(([key, value]) => key === "edition" ||
+                        (typeof value === "string" && value.length <= 480 &&
+                            ["titleId", "creator", "creatorId", "credits", "language", "genre", "advisories"].includes(key)))
+                    ? listing : undefined;
                 const restored = {
                     ...title,
+                    publication: title.publication ?? publication,
                     portrait: title.portrait ?? definition.portrait,
                     ensemble: title.ensemble?.map((actor, i) => ({
                         ...actor,
@@ -368,25 +421,82 @@ function catalogEntry(title: CreatorTitle): CreatorTitle {
     };
 }
 
+function validPublication(value: Publication | null | undefined): value is Publication {
+    try {
+        return !!value && !!value.title && validTitle(value.title)
+            && /^[0-9a-f]{32}$/.test(value.creationId)
+            && value.title.scope.story === `original-${value.creationId}`
+            && typeof value.review?.job === "string"
+            && /^[0-9a-f]{64}$/.test(value.review.review_sha256);
+    } catch {
+        return false;
+    }
+}
+
+export function pendingCreatorPublications(current: CreatorCatalog) {
+    return [current.pending, ...(current.deferredPublications ?? [])]
+        .filter((entry): entry is Publication => !!entry);
+}
+
+function withPendingPublications(current: CreatorCatalog, records: Publication[]): CreatorCatalog {
+    return {
+        ...current,
+        pending: records[0] ?? null,
+        deferredPublications: records.length > 1 ? records.slice(1) : undefined,
+    };
+}
+
+function stagePublication(current: CreatorCatalog, publication: Publication): CreatorCatalog {
+    const existing = pendingCreatorPublications(current);
+    if (existing.some(entry => entry.title.id === publication.title.id && entry.creationId !== publication.creationId))
+        throw Error("Conflict");
+    const records = [publication, ...existing.filter(entry => entry.creationId !== publication.creationId)];
+    const bytes = new TextEncoder().encode(JSON.stringify(records)).length;
+    if (records.length > maxPendingPublications || bytes > maxPendingPublicationBytes) {
+        // Retain any valid older catalog records, but never grow an over-cap queue.
+        // An exact retry that does not increase storage can still resolve it.
+        const retry = existing.some(entry => entry.creationId === publication.creationId);
+        if (!retry || bytes > new TextEncoder().encode(JSON.stringify(existing)).length)
+            throw Error("PendingPublicationCapacity");
+    }
+    return withPendingPublications(current, records);
+}
+
+function removePublication(current: CreatorCatalog, creationId: string): CreatorCatalog {
+    return withPendingPublications(current, pendingCreatorPublications(current)
+        .filter(entry => entry.creationId !== creationId));
+}
+
+function validWorkshopItem(item: unknown): item is string {
+    return typeof item === "string" && /^[1-9][0-9]{0,19}$/.test(item)
+        && BigInt(item) <= 18446744073709551615n;
+}
+
 function load(): CreatorCatalog {
     try {
         const value = JSON.parse(
             getPlayerPreference(creatorStorageKey) ?? "null",
         ) as CreatorCatalog | null;
         if (value?.version === 1 && Array.isArray(value.titles)) {
+            const pending = validPublication(value.pending) ? value.pending : null;
+            const seen = new Set(pending ? [pending.creationId] : []);
+            const deferredPublications = Array.isArray(value.deferredPublications)
+                ? value.deferredPublications.filter(entry => {
+                    if (!validPublication(entry) || seen.has(entry.creationId)) return false;
+                    seen.add(entry.creationId);
+                    return true;
+                }) : [];
             return {
                 version: 1,
+                workshopSources: Array.isArray(value.workshopSources)
+                    ? value.workshopSources.filter(source =>
+                        typeof source?.localId === "string" && validWorkshopItem(source.item))
+                    : undefined,
                 localPublicCreatorId: /^[0-9a-f]{32}$/.test(value.localPublicCreatorId ?? "") ? value.localPublicCreatorId : undefined,
                 titles: value.titles.filter(validTitle).map(restoreCastArt),
                 draft: validDraft(value.draft) ? value.draft : null,
-                pending:
-                    value.pending &&
-                    validTitle(value.pending.title) &&
-                    /^[0-9a-f]{32}$/.test(value.pending.creationId) &&
-                    typeof value.pending.review?.job === "string" &&
-                    /^[0-9a-f]{64}$/.test(value.pending.review.review_sha256)
-                        ? value.pending
-                        : null,
+                pending,
+                deferredPublications: deferredPublications.length ? deferredPublications : undefined,
             };
         }
     } catch {
@@ -398,9 +508,31 @@ function load(): CreatorCatalog {
 let catalog = empty;
 let catalogWrites = Promise.resolve();
 let publishInFlight = false;
+const studioDraftLocks = new Map<string, number>();
+
+export function creatorDraftLocked(id: string) {
+    return studioDraftLocks.has(id);
+}
+
+function lockCreatorDraft(id: string) {
+    studioDraftLocks.set(id, (studioDraftLocks.get(id) ?? 0) + 1);
+    listeners.forEach(listener => listener());
+    return () => {
+        const remaining = (studioDraftLocks.get(id) ?? 1) - 1;
+        if (remaining) studioDraftLocks.set(id, remaining);
+        else studioDraftLocks.delete(id);
+        listeners.forEach(listener => listener());
+    };
+}
 
 export function initializeCreatorLibrary() {
     catalog = load();
+}
+
+export class CreatorCatalogWriteError extends Error {
+    constructor(cause: unknown) {
+        super("The draft or portrait could not be saved on this device.", { cause });
+    }
 }
 
 function save(change: (current: CreatorCatalog) => CreatorCatalog) {
@@ -415,16 +547,37 @@ function save(change: (current: CreatorCatalog) => CreatorCatalog) {
                     titles: next.titles.map(catalogEntry),
                 }),
             );
-        } catch {
-            throw new Error(
-                "The draft or portrait could not be saved on this device.",
-            );
+        } catch (error) {
+            throw new CreatorCatalogWriteError(error);
         }
         catalog = next;
         listeners.forEach((listener) => listener());
     });
     catalogWrites = operation.catch(() => {});
     return operation;
+}
+
+export function workshopItemsFor(localId: string, current = catalog) {
+    return (current.workshopSources ?? [])
+        .filter(source => source.localId === localId)
+        .map(source => source.item);
+}
+
+function withWorkshopSource(current: CreatorCatalog, localId: string, item: string) {
+    if (!validWorkshopItem(item)) throw Error("InvalidWorkshopItem");
+    if (workshopItemsFor(localId, current).includes(item)) return current;
+    return {
+        ...current,
+        workshopSources: [...(current.workshopSources ?? []), { localId, item }],
+    };
+}
+
+export function rememberWorkshopSource(title: CreatorTitle, item: string) {
+    return save(current => {
+        if (!current.titles.some(entry => !entry.rehearsalFor &&
+            entry.id === title.id && sameScope(entry.scope, title.scope))) throw Error("Conflict");
+        return withWorkshopSource(current, title.id, item);
+    });
 }
 
 export const creatorLibrary = {
@@ -436,6 +589,27 @@ export const creatorLibrary = {
         };
     },
 };
+
+
+export const editionLimitMessage =
+    "This title has reached its edition limit. You can still play or export it, or continue as a separate title.";
+
+export function nextLocalTitleEdition(titleId: string, afterEdition: number) {
+    return nextReservedTitleEdition(catalog, titleId, afterEdition);
+}
+
+function nextReservedTitleEdition(current: CreatorCatalog, titleId: string, afterEdition: number) {
+    let latest = afterEdition;
+    // Unconfirmed public titles can still be accepted later at their reviewed edition.
+    const reserved = pendingCreatorPublications(current).map(entry => entry.title);
+    for (const title of [...current.titles, ...reserved]) {
+        const publication = title.publication;
+        if (!title.rehearsalFor && publication?.titleId === titleId) {
+            latest = Math.max(latest, publication.edition);
+        }
+    }
+    return latest + 1;
+}
 
 export async function publicStudioCreatorId() {
     await save((current) => current.localPublicCreatorId ? current : {
@@ -472,6 +646,7 @@ export function currentCreatorDraft() {
 }
 
 export async function saveCreatorDraft(draft: CreatorDraft) {
+    if (creatorDraftLocked(draft.id)) throw Error("DraftPublicationPending");
     pendingDraft = draft;
     await save((current) =>
         pendingDraft === draft && current.draft !== draft
@@ -480,6 +655,16 @@ export async function saveCreatorDraft(draft: CreatorDraft) {
     );
     if (pendingDraft === draft && catalog.draft === draft)
         pendingDraft = undefined;
+}
+
+export async function discardCreatorDraft(draft: CreatorDraft) {
+    if (creatorDraftLocked(draft.id)) throw Error("DraftPublicationPending");
+    // The same write queue orders outstanding autosaves before the discard.
+    await save((current) => {
+        if ((pendingDraft ?? current.draft) !== draft) throw Error("Conflict");
+        return current.draft?.id === draft.id ? { ...current, draft: null } : current;
+    });
+    if (pendingDraft === draft) pendingDraft = undefined;
 }
 
 const shape = /^[^\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]*$/u;
@@ -596,15 +781,20 @@ function validSceneImages(
     }
 }
 
+export function publicCreatorIdError(creatorId?: string): string | undefined {
+    if (creatorId && !/^[0-9a-f]{32}$/.test(creatorId)) {
+        return "The optional public creator ID must have 32 lowercase hexadecimal digits.";
+    }
+}
+
 export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
     const publication = draft.publication;
-    if (publication?.creatorId && !/^[0-9a-f]{32}$/.test(publication.creatorId)) {
-        throw Error("The optional public creator ID must have 32 lowercase hexadecimal digits.");
-    }
+    const creatorIdError = publicCreatorIdError(publication?.creatorId);
+    if (creatorIdError) throw Error(creatorIdError);
     const publicText = (value: string | undefined, label: string, chars: number, bytes: number) =>
         value?.trim() ? oneLine(value, label, chars, bytes) : undefined;
     if (publication && (!/^[0-9a-f]{32}$/.test(publication.titleId)
-        || !Number.isSafeInteger(publication.edition) || publication.edition < 1 || publication.edition > 1_000_000)) {
+        || !Number.isSafeInteger(publication.edition) || publication.edition < 1 || publication.edition > maxTitleEdition)) {
         throw Error("Check the Studio title identifier and edition.");
     }
     const characterName = oneLine(
@@ -615,6 +805,13 @@ export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
     );
     const place = oneLine(draft.place, "a place name", 48, 192);
     const creator_rules = normalizeCreatorRules(draft.creator_rules);
+    const endingLinks = draft.kind === "story" && draft.endingLinks?.length
+        ? draft.endingLinks : undefined;
+    if (endingLinks && (!publication || !validEndingLinks(endingLinks)
+        || endingLinks.some((link) => link.sourceTitleId === publication.titleId
+            || !creator_rules?.alternate_openings?.some((opening) => opening.id === link.openingId)))) {
+        throw Error("Each earlier-ending link must use a different story and an alternate opening in this title.");
+    }
     const supportingCharacter =
         draft.kind === "story" && draft.supportingCharacter
             ? normalizedSupportingCharacter(
@@ -679,6 +876,7 @@ export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
         );
     return {
         ...draft,
+        endingLinks,
         publication: publication && {
             ...publication,
             creatorId: publication.creatorId || undefined,
@@ -710,6 +908,75 @@ export function normalizedDraft(draft: CreatorDraft): CreatorDraft {
         ensemble: ensemble?.length ? ensemble : undefined,
         creator_rules,
     };
+}
+
+export function creatorDraftDefaults(draft: CreatorDraft) {
+    const character = draft.characterName.replace(/\s+/gu, " ").trim();
+    const place = draft.place.trim() || (draft.kind === "story" ? "Starting scene" : "Meeting place");
+    return {
+        description: draft.kind === "story" ? `A story featuring ${character}.` : `A conversation with ${character}.`,
+        persona: `${character} meets the player in the opening scene.`,
+        place,
+        world: `The opening takes place at ${place}.`,
+    };
+}
+
+export function studioPublicationDraft(draft: CreatorDraft, edition?: number): CreatorDraft {
+    const defaults = creatorDraftDefaults(draft);
+    const publication = draft.publication;
+    const pending = pendingCreatorPublications(catalog).find(({ title }) =>
+        !title.rehearsalFor && title.id === draft.id && title.publication?.titleId === publication?.titleId);
+    return {
+        ...draft,
+        publication: publication && {
+            ...publication,
+            edition: edition ?? pending?.title.publication?.edition
+                ?? nextLocalTitleEdition(publication.titleId, publication.edition - 1),
+        },
+        description: draft.description.trim() || defaults.description,
+        persona: draft.persona.trim() || defaults.persona,
+        place: draft.place.trim() || defaults.place,
+        world: draft.world.trim() || defaults.world,
+    };
+}
+
+function publicationDefinition(title: CreatorTitle): CreatorDraft {
+    const { scope, revision, speaker, placeId, supportingSpeaker, supportingPlaceId,
+        ensembleCast, earnedEndingIds, rehearsalFor, ...definition } = title;
+    return { ...definition, kind: definition.kind ?? "story" };
+}
+
+function equalPublicationDefinition(left: CreatorDraft, right: CreatorDraft) {
+    const canonical = (value: CreatorDraft) => JSON.stringify(value, (_, field) =>
+        field && typeof field === "object" && !Array.isArray(field)
+            ? Object.fromEntries(Object.keys(field).sort().map(key => [key, field[key]]))
+            : field);
+    return canonical(left) === canonical(right);
+}
+
+function sameAcceptedPublication(existing: CreatorTitle, pending: CreatorTitle) {
+    return sameScope(existing.scope, pending.scope)
+        && equalPublicationDefinition(publicationDefinition(existing), publicationDefinition(pending));
+}
+
+function draftAfterPublication(draft: CreatorDraft | null, title: CreatorTitle): CreatorDraft | null {
+    if (draft?.id !== title.id) return draft;
+    try {
+        const checked = normalizedDraft(studioPublicationDraft(draft, title.publication?.edition));
+        if (equalPublicationDefinition(checked, publicationDefinition(title))) return null;
+    } catch {
+        // A draft that cannot currently be published is still the author's work.
+    }
+    // A recovered publication can predate edits from an older app version. Keep
+    // that work under a new local draft identity so publishing cannot resolve to the old title.
+    const id = crypto.randomUUID().replaceAll("-", "");
+    const publication = draft.publication;
+    if (!publication) return { ...draft, id };
+    const edition = Math.min(maxTitleEdition, Math.max(
+        nextLocalTitleEdition(publication.titleId, publication.edition - 1),
+        title.publication?.titleId === publication.titleId ? title.publication.edition + 1 : 1,
+    ));
+    return { ...draft, id, publication: { ...publication, edition } };
 }
 
 export async function previewCreatorDraft(
@@ -874,7 +1141,9 @@ async function creationId(id: string): Promise<string> {
 }
 
 async function acceptPublication(title: CreatorTitle, recovered?: Publication) {
-    if (title.supportingCharacter?.portrait) {
+    if (recovered && (!pendingCreatorPublications(catalog).includes(recovered) || publishInFlight)) return;
+    const existing = catalog.titles.find(entry => entry.id === title.id);
+    if (!existing && title.supportingCharacter?.portrait) {
         await writePlayerPreference(
             castArtworkPrefix + title.scope.story,
             JSON.stringify({
@@ -884,18 +1153,18 @@ async function acceptPublication(title: CreatorTitle, recovered?: Publication) {
         );
     }
     return save((current) => {
-        if (recovered && (current.pending !== recovered || publishInFlight))
+        const records = pendingCreatorPublications(current);
+        if (recovered && (!records.includes(recovered) || publishInFlight)) return current;
+        const already = current.titles.find(entry => entry.id === title.id);
+        if (already && !sameAcceptedPublication(already, recovered?.title ?? title))
             return current;
+        const record = recovered ?? records.find(entry => entry.title.id === title.id);
+        const next = record ? removePublication(current, record.creationId) : current;
+        const accepted = already ?? title;
         return {
-            ...current,
-            titles: [
-                title,
-                ...current.titles.filter(
-                    (existing) => existing.id !== title.id,
-                ),
-            ],
-            draft: current.draft?.id === title.id ? null : current.draft,
-            pending: null,
+            ...next,
+            titles: already ? current.titles : [title, ...current.titles],
+            draft: draftAfterPublication(current.draft, accepted),
         };
     });
 }
@@ -909,7 +1178,7 @@ async function rememberAssignments(title: CreatorTitle, rules: CreatorRules) {
 
 // Windows can close after the native commit and before the catalog view is saved.
 // Recover the complete series from the canonical seed even when the first job was cached.
-export async function syncCreatorAssignment(title: CreatorTitle): Promise<CreatorTitle> {
+export async function syncCreatorAssignment(title: CreatorTitle, persist = true): Promise<CreatorTitle> {
     if (!title.creator_rules?.advancement) return title;
     const entries = await window.__TAURI__.core.invoke("recover_creator_titles", { storyIds: [title.scope.story] });
     if (!Array.isArray(entries)) throw Error("The saved title could not be read.");
@@ -918,7 +1187,7 @@ export async function syncCreatorAssignment(title: CreatorTitle): Promise<Creato
     if (!validateCreatorRules(saved)) throw Error("The saved assignments could not be read.");
     if (title.creator_rules.follow_on &&
         (title.creator_rules.later_assignments?.length ?? 0) === (saved.later_assignments?.length ?? 0)) return title;
-    await rememberAssignments(title, saved);
+    if (persist) await rememberAssignments(title, saved);
     return { ...title, creator_rules: saved };
 }
 
@@ -943,29 +1212,90 @@ export async function appendCreatorAssignment(title: CreatorTitle, assignment: L
 }
 
 export async function recoverCreatorTitles() {
-    const pending = catalog.pending;
-    if (!pending || publishInFlight) return;
-    const workspace = (await creatorHost.call({ op: "workspace" })) as {
-        stories?: { scope: Scope; title: string; revision: number }[];
-    };
-    if (catalog.pending !== pending || publishInFlight) return;
-    const saved = workspace.stories?.find(
-        (story) =>
-            sameScope(story.scope, pending.title.scope) &&
-            story.title === pending.title.title,
-    );
-    if (saved && Number.isSafeInteger(saved.revision))
-        await acceptPublication(
-            { ...pending.title, revision: saved.revision },
-            pending,
-        );
+    if (publishInFlight) return;
+    const pending = pendingCreatorPublications(catalog);
+    if (!pending.length) {
+        const draft = currentCreatorDraft();
+        const accepted = catalog.titles.find(title => title.id === draft?.id && !title.rehearsalFor);
+        if (accepted) {
+            const release = lockCreatorDraft(accepted.id);
+            try {
+                await save(current => current.draft?.id === accepted.id
+                    ? { ...current, draft: draftAfterPublication(current.draft, accepted) }
+                    : current);
+            } finally {
+                release();
+            }
+        }
+        return;
+    }
+    const releases = pending.map(entry => lockCreatorDraft(entry.title.id));
+    try {
+        // A catalog entry already accepted must win over a preserved older attempt.
+        for (const entry of pending) {
+            const existing = catalog.titles.find(title => title.id === entry.title.id);
+            if (existing && sameAcceptedPublication(existing, entry.title))
+                await acceptPublication(existing, entry);
+        }
+        const unresolved = pending.filter(entry => pendingCreatorPublications(catalog).includes(entry));
+        if (!unresolved.length || publishInFlight) return;
+        const workspace = (await creatorHost.call({ op: "workspace" })) as {
+            stories?: { scope: Scope; title: string; revision: number }[];
+        };
+        for (const entry of unresolved) {
+            if (publishInFlight) return;
+            if (!pendingCreatorPublications(catalog).includes(entry)) continue;
+            const saved = workspace.stories?.find(
+                story => sameScope(story.scope, entry.title.scope) && story.title === entry.title.title,
+            );
+            if (saved && Number.isSafeInteger(saved.revision))
+                await acceptPublication({ ...entry.title, revision: saved.revision }, entry);
+        }
+    } finally {
+        releases.forEach(release => release());
+    }
+}
+
+export async function recoverCreatorTitlesForCreation(id: string) {
+    try {
+        await recoverCreatorTitles();
+    } catch (failure) {
+        const records = pendingCreatorPublications(catalog);
+        if (!records.length || records.some(entry => entry.title.id === id)) throw failure;
+    }
+}
+
+export async function retryPendingCreatorPublication(draftId: string): Promise<CreatorTitle> {
+    const pending = pendingCreatorPublications(catalog).find(entry => entry.title.id === draftId);
+    if (!pending) throw Error("DraftPublicationPending");
+    const release = lockCreatorDraft(draftId);
+    try {
+        await recoverCreatorTitles();
+        const existing = catalog.titles.find(title => title.id === draftId);
+        if (existing) {
+            if (!sameAcceptedPublication(existing, pending.title))
+                throw Error("Conflict");
+            return existing;
+        }
+        if (!pendingCreatorPublications(catalog).includes(pending)) throw Error("DraftPublicationPending");
+        // Retry the reviewed title, never a changed draft using its creation ID.
+        const definition = publicationDefinition(pending.title);
+        const review = await previewCreatorDraft(definition);
+        if (!pendingCreatorPublications(catalog).includes(pending)) throw Error("DraftPublicationPending");
+        const options = pending.title.rehearsalFor
+            ? { source: "rehearsal" as const, draftId: pending.title.rehearsalFor }
+            : { source: "studio" as const };
+        return await publishCreatorTitle(definition, review, options);
+    } finally {
+        release();
+    }
 }
 
 export async function recoverMissingCreatorTitles(
     stories: readonly { scope: Scope }[],
 ) {
     const known = new Set(catalog.titles.map(({ scope }) => scope.story));
-    if (catalog.pending) known.add(catalog.pending.title.scope.story);
+    pendingCreatorPublications(catalog).forEach(entry => known.add(entry.title.scope.story));
     const missing = stories
         .map(({ scope }) => scope)
         .filter(
@@ -986,7 +1316,7 @@ export async function recoverMissingCreatorTitles(
         const existing = new Set(
             current.titles.map(({ scope }) => scope.story),
         );
-        if (current.pending) existing.add(current.pending.title.scope.story);
+        pendingCreatorPublications(current).forEach(entry => existing.add(entry.title.scope.story));
         const titles = recovered.filter((title) => {
             if (
                 !validTitle(title) ||
@@ -1040,32 +1370,87 @@ export function rememberCreatorEnding(
     });
 }
 
+export function requiresTitleImportCopyConfirmation(draft: Pick<CreatorDraft, "id" | "publication">, current = catalog) {
+    if (!draft.publication) return false;
+    const pending = pendingCreatorPublications(current).map(entry => entry.title);
+    // A pending import with this exact local key is a retry; publication verifies
+    // its entire definition before allowing it to create anything.
+    if (pending.some(title => title.id === draft.id && !title.rehearsalFor)) return false;
+    return [...current.titles, ...pending].some(title =>
+        title.id !== draft.id && !title.rehearsalFor &&
+        title.publication?.titleId === draft.publication?.titleId &&
+        title.publication?.edition === draft.publication?.edition);
+}
+
+type PublicationOptions = { source: "studio" } | { source: "rehearsal"; draftId: string }
+    | { source: "import"; separateCopyConfirmed: boolean; workshopItem?: string };
+
 export async function publishCreatorTitle(
     draft: CreatorDraft,
     review: ManualReview,
-    rehearsalFor?: string,
+    options?: PublicationOptions,
+): Promise<CreatorTitle> {
+    const release = options?.source === "studio" ? lockCreatorDraft(draft.id) : undefined;
+    try {
+        return await publishCreatorTitleInternal(draft, review, options);
+    } finally {
+        release?.();
+    }
+}
+
+async function publishCreatorTitleInternal(
+    draft: CreatorDraft,
+    review: ManualReview,
+    options?: PublicationOptions,
 ): Promise<CreatorTitle> {
     if (publishInFlight) throw new Error("A title is already being published.");
-    // Reconcile any acknowledged native creation before replacing its pending entry.
-    await recoverCreatorTitles();
+    // Reconcile acknowledged creations when possible. An unrelated, still
+    // unconfirmed record stays in the catalog even if its status cannot be read.
+    await recoverCreatorTitlesForCreation(draft.id);
     const existing = catalog.titles.find((title) => title.id === draft.id);
-    if (existing) return existing;
+    if (existing) {
+        if (options?.source === "import" && existing.rehearsalFor) throw Error("Conflict");
+        if (options?.source === "import" && options.workshopItem) {
+            await rememberWorkshopSource(existing, options.workshopItem);
+        }
+        return existing;
+    }
     if (publishInFlight) throw new Error("A title is already being published.");
     publishInFlight = true;
     try {
-        const id = await creationId(draft.id);
         const checked = normalizedDraft(draft);
+        const publication = checked.publication;
+        const pending = pendingCreatorPublications(catalog).find(entry => entry.title.id === checked.id);
+        if (options?.source === "import" && pending?.title.rehearsalFor) throw Error("Conflict");
+        const exactRetry = pending && equalPublicationDefinition(checked, publicationDefinition(pending.title));
+        if (pending && !exactRetry) throw Error("DraftPublicationPending");
+        if (options?.source === "studio" && publication && !exactRetry
+            && nextLocalTitleEdition(publication.titleId, publication.edition - 1) !== publication.edition) {
+            throw Error("EditionChanged");
+        }
+        const id = await creationId(draft.id);
         const title: CreatorTitle = {
             ...checked,
-            rehearsalFor,
+            rehearsalFor: options?.source === "rehearsal" ? options.draftId : undefined,
             scope: { story: `original-${id}`, branch: "main" },
             ...reviewedCast(checked, review),
             revision: 0,
         };
-        await save((current) => ({
-            ...current,
-            pending: { title, creationId: id, review },
-        }));
+        await save(current => {
+            if (options?.source === "studio" && publication && !exactRetry &&
+                nextReservedTitleEdition(current, publication.titleId, publication.edition - 1) !== publication.edition) {
+                throw Error("EditionChanged");
+            }
+            if (options?.source === "import" && !options.separateCopyConfirmed &&
+                requiresTitleImportCopyConfirmation(checked, current)) {
+                throw Error("EditionCopyConfirmationRequired");
+            }
+            // Keep the source through interrupted publication and recovery.
+            const staged = stagePublication(current, { title, creationId: id, review });
+            return options?.source === "import" && options.workshopItem
+                ? withWorkshopSource(staged, title.id, options.workshopItem)
+                : staged;
+        });
         const created = (await creatorHost.call({
             op: "authoring_create",
             job: review.job,
@@ -1100,7 +1485,7 @@ export async function publishCreatorTitle(
 export async function rehearseCreatorDraft(draft: CreatorDraft, review: ManualReview) {
     // One private seed per edited definition. Restarting a rehearsal forks its original opening.
     const id = await creationId("studio-rehearsal/" + JSON.stringify(draft));
-    return publishCreatorTitle({ ...draft, id }, review, draft.id);
+    return publishCreatorTitle({ ...draft, id }, review, { source: "rehearsal", draftId: draft.id });
 }
 
 export function recordCreatorRevision(title: CreatorTitle, revision: number) {

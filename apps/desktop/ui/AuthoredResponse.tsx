@@ -14,6 +14,7 @@ import type { CreatorTitle } from "./creator-library";
 import {
     creatorTurnVoiceKey,
     parseSavedCreatorTurnVoice,
+    voicesDecision,
     readCreatorTurnVoice,
     type CreatorSession,
     type CreatorTurnVoice,
@@ -61,9 +62,20 @@ const accountSourceLabel: Record<string, string> = {
     arrive_place_relay: "Read the agreed signal",
     return_place_relay: "Read who agreed to help",
     recall_place_relay: "Read the exchange",
+    "Refusal recalled": "Read why they declined",
+    "Position recalled": "See where they put it",
+    "Transfer recalled": "See who took the item",
+    "Holder’s opinion": "See who took the item",
+    "Item positioned": "See who took the item",
+    "Placement declined": "See who took the item",
     "Work account": "Read the exchange they heard",
+    "Recalled own performance": "Read their original response",
     "Visual cue recalled": "Read the cue count",
     "Role carried out": "Read the agreement",
+    "Player followed through": "Read their part",
+    "Task called off": "Read the agreement",
+    "Role declined": "Read the offer",
+    "Recalls the player’s view": "Read the earlier account",
     "What the duty established": "Read the duty record",
     "Agreed inspection status": "Read the inspection agreement",
     "Views compared": "Read the first view",
@@ -265,7 +277,15 @@ export function AuthoredTurnControls({
         <div
             className="authored-turn-controls"
             onKeyDown={(event) => {
-                if (event.key !== "Escape" || !panel || event.defaultPrevented)
+                // The first Escape belongs to the input method while the
+                // player is still composing a report or another turn edit.
+                if (
+                    event.key !== "Escape" ||
+                    !panel ||
+                    event.defaultPrevented ||
+                    event.nativeEvent.isComposing ||
+                    event.nativeEvent.keyCode === 229
+                )
                     return;
                 event.preventDefault();
                 event.stopPropagation();
@@ -326,11 +346,16 @@ export function AuthoredTurnControls({
     );
 }
 
-export function AuthoredEnding({ ending }: { ending: CreatorEndingValue }) {
+export function AuthoredEnding({ ending, voiced = false }: { ending: CreatorEndingValue; voiced?: boolean }) {
     return (
         <section className="reader-ending">
             <h2>{ending.title}</h2>
-            <ReaderVoice speaker="Narrator" text={ending.epilogue} />
+            {voiced ? (
+                <details>
+                    <summary>Read the story epilogue</summary>
+                    <p>{ending.epilogue}</p>
+                </details>
+            ) : <ReaderVoice speaker="Narrator" text={ending.epilogue} />}
         </section>
     );
 }
@@ -345,6 +370,7 @@ export function AuthoredResponse({
     title,
     interpreted,
     ending,
+    termComplete,
     replaceReply,
     disabled,
     onOpenProfile,
@@ -359,6 +385,7 @@ export function AuthoredResponse({
     title: CreatorTitle;
     interpreted: boolean;
     ending?: CreatorEndingValue;
+    termComplete: boolean;
     replaceReply: boolean;
     disabled: boolean;
     onOpenProfile: (opener: HTMLButtonElement) => void;
@@ -403,7 +430,7 @@ export function AuthoredResponse({
     if (outcome) directions.push("consequences");
     const variant =
         selected && directions.includes(selected.direction) ? selected : null;
-    const localVoice = exchange.witnessedAnswer
+    const localVoice = exchange.witnessedAnswer && !voicesDecision(originalVoice, exchange)
         ? undefined
         : (variant?.voice ?? originalVoice);
     const preferredDirection =
@@ -438,8 +465,8 @@ export function AuthoredResponse({
     }
     const original = reply(exchange.response);
     const voiceText =
-        !ending &&
         localVoice &&
+        (!ending || localVoice.provenance === "local_model") &&
         "text" in localVoice &&
         typeof localVoice.text === "string" &&
         !sameWords(exchange.response, localVoice.text)
@@ -479,7 +506,20 @@ export function AuthoredResponse({
             {variant?.wording === 1 ? action.short : action.prose}
         </p>
     );
-    const quietOutcome = emphasize && outcome && (
+    const trialMark = voiceText && !reaction && effects?.gameplay?.some(e => e.practical)
+        ? effects.gameplay.find(e => e.kind === "fulfilled" && effects.stats.some(s => s.phrase === e.detail))
+        : undefined;
+    const lesson = voiceText && !reaction && effects?.gameplay?.some(e =>
+        e.kind === "learned" && e.title === "Lesson completed" && e.detail.endsWith(title.creator_rules?.advancement?.invitation ?? "")
+    ) ? title.creator_rules?.advancement : undefined;
+    const invitation = voiceText && !reaction && effects?.gameplay?.find(e =>
+        e.title === "Invitation answered" && (e.kind === "agreed" || e.kind === "declined")
+    );
+    const assignment = voiceText && !reaction && effects?.gameplay?.find(e =>
+        e.title === "Assignment completed" || e.title === "Completed assignment"
+    );
+    const effort = lesson && title.creator_rules?.stats.find(s => s.id === lesson.effort_stat);
+    const quietOutcome = emphasize && !trialMark && outcome && (
         <p className="authored-prose">{outcome}</p>
     );
     const replyFirst = variant?.direction === "dialogue";
@@ -573,9 +613,30 @@ export function AuthoredResponse({
                 ))}
 
                 {emphasize && quietOutcome}
+                {effects?.gameplay?.some(e => e.title === "Player words recalled") && (
+                    <small>Quoting your earlier words</small>
+                )}
+                {voiceText && !reaction && responseParagraphs.length === 2 &&
+                    effects?.gameplay?.some(e => e.kind === "performed" &&
+                        e.title === "Witness demonstrates the movement" &&
+                        e.agreement !== undefined && e.agreement === localVoice?.witnessed_event) && (
+                        <p className="authored-prose">{responseParagraphs[1]}</p>
+                    )}
                 {replyFirst && spoken}
                 {deed}
                 {!replyFirst && spoken}
+                {trialMark && <p className="reader-status">{trialMark.detail}</p>}
+                {invitation && <p className="reader-status">Invitation {invitation.kind === "agreed" ? "accepted · one visit" : "declined"}</p>}
+                {assignment && <p className="reader-status">
+                    {assignment.kind === "applied"
+                        ? [assignment.title, ...effects!.stats.map(change => change.phrase)].join(" · ")
+                        : "Already completed · No additional cost"}
+                </p>}
+                {termComplete && (invitation || assignment) && <p className="reader-status">Term complete</p>}
+                {lesson && effort && <>
+                    <p className="reader-status">{lesson.ability} · Rank 1 · {lesson.assignment_place} · Costs 1 {effort.name} to use</p>
+                    <p className="reader-status">Invitation from {speaker} · {lesson.invitation}</p>
+                </>}
                 {!emphasize && quietOutcome}
                 {effects?.gameplay?.map((effect) =>
                     effect.kind === "proposed" && effect.title === "Terms still open" ? (
@@ -588,6 +649,9 @@ export function AuthoredResponse({
                     ) : null,
                 )}
                 {effects?.gameplay?.map(e => {
+                    if (e.custody_source !== undefined && e.custody_source <= exchange.before) {
+                        return <EarlierExchange key={e.source} event={e.custody_source} label="See who took the item" />;
+                    }
                     const key = e.division?.relay ? e.division.step : e.title;
                     if (!Object.hasOwn(accountSourceLabel, key) || e.agreement === undefined || e.agreement > exchange.before ||
                         e.agreement === localVoice?.witnessed_event) return null;
@@ -624,7 +688,7 @@ export function AuthoredResponse({
                 {effects?.scenes?.map((scene) => (
                     <AuthoredScene key={scene.id} title={title} scene={scene} />
                 ))}
-                {ending && <AuthoredEnding ending={ending} />}
+                {ending && <AuthoredEnding ending={ending} voiced={!!voiceText && !reaction} />}
             </div>
             <AuthoredTurnControls
                 receiptLabel={
@@ -642,6 +706,7 @@ export function AuthoredResponse({
                         exchange={exchange}
                         voice={localVoice}
                         interpreted={interpreted}
+                        replacedWording={Boolean(voiceText && !showOriginal && spoken)}
                         acceptedReply={
                             showOriginal &&
                             originalText === exchange.response &&
@@ -740,12 +805,12 @@ export function AuthoredResponse({
                         <p>Describe the problem with a fictional example. You decide whether to share the preview.</p>
                         <label>
                             What went wrong?
-                            <textarea rows={2} maxLength={1200} value={reportProblem}
+                            <textarea rows={2} maxLength={1200} value={reportProblem} spellCheck={false}
                                 onChange={(event) => setReportProblem(event.currentTarget.value)} />
                         </label>
                         <label>
                             Response report preview
-                            <textarea readOnly rows={3} value={[
+                            <textarea readOnly rows={3} spellCheck={false} value={[
                                 "LocalLore Windows reader",
                                 "Recorded voice: " + (localVoice?.provenance ?? "unavailable"),
                                 "Problem observed: " + reportProblem,

@@ -306,6 +306,15 @@ pub fn set_focus(state: &mut CreatorState, title: &str, source: u64) {
 }
 
 impl Engine {
+    pub(crate) fn visiting_companion(&self, speaker: &str) -> bool {
+        self.state()
+            .creator
+            .as_ref()
+            .and_then(|s| s.direction.as_ref())
+            .and_then(|d| d.partners.get(speaker))
+            .is_some_and(|p| p.role == Role::Visiting)
+    }
+
     pub(in crate::engine) fn move_companions(
         &self,
         staged: &mut Projection,
@@ -320,7 +329,9 @@ impl Engine {
         };
         let player = &self.seed.player;
         for (id, partner) in &mut dir.partners {
-            if super::work_division::stays_on_post(self,id,from,partner.source){continue;}
+            if super::work_division::stays_on_post(self, id, from, partner.source) {
+                continue;
+            }
             let actor = staged.actors.get_mut(id).ok_or(Error::UnknownReference)?;
             if actor.location != from {
                 continue;

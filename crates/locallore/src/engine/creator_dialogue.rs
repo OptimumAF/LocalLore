@@ -17,7 +17,7 @@ pub struct CreatorState {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub open_scenes: Vec<super::creator_gameplay::open_episode::SceneBeat>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub responsibilities: BTreeMap<String,super::creator_gameplay::open_episode::Responsibility>,
+    pub responsibilities: BTreeMap<String, super::creator_gameplay::open_episode::Responsibility>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watch: Option<super::creator_gameplay::watch::Watch>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,7 +145,9 @@ impl CreatorState {
             turns: 0,
             watch: None,
             follow_on: None,
-            advancement: rules.and_then(|r| r.advancement.as_ref()).map(super::creator_gameplay::advancement::Advancement::new),
+            advancement: rules
+                .and_then(|r| r.advancement.as_ref())
+                .map(super::creator_gameplay::advancement::Advancement::new),
             direction: None,
             open_scenes: Vec::new(),
             responsibilities: BTreeMap::new(),
@@ -240,11 +242,21 @@ impl CreatorState {
             });
         }
         if let Some((id, delta, reason)) = gameplay.and_then(|t| t.course_delta.as_ref()) {
-            let stat = self.stats.iter_mut().find(|s| s.id == *id).ok_or(Error::Rule)?;
+            let stat = self
+                .stats
+                .iter_mut()
+                .find(|s| s.id == *id)
+                .ok_or(Error::Rule)?;
             let previous = stat.value;
             stat.value = (stat.value + delta).clamp(stat.min, stat.max);
             stat.source = Some(source);
-            effects.stats.push(CreatorStatEffect { id: id.clone(), name: stat.name.clone(), previous, value: stat.value, phrase: reason.clone() });
+            effects.stats.push(CreatorStatEffect {
+                id: id.clone(),
+                name: stat.name.clone(),
+                previous,
+                value: stat.value,
+                phrase: reason.clone(),
+            });
         }
         let mut lines = vec![];
         let Some(rules) = rules else {
@@ -349,13 +361,35 @@ impl CreatorState {
         let ending = rules.endings.iter().find(|ending| {
             if self.ending.is_some()
                 || self.turns < ending.min_turns
-                || ending.condition.as_ref().is_some_and(|guard| !condition_met(&self.stats, guard))
+                || ending
+                    .condition
+                    .as_ref()
+                    .is_some_and(|guard| !condition_met(&self.stats, guard))
             {
                 return false;
             }
             if let Some(required) = ending.decision {
                 // This is emitted only by the witness who actually disposed of an offered account.
                 return gameplay.is_some_and(|turn| turn.ending_decision == Some(required));
+            }
+            // A threshold reached in a supervised assignment can stay true
+            // through many later conversations. Don't treat incidental speech
+            // as closing the course. Either order of the two decisions works.
+            if recipe.course_closure() && ending.phrase.is_empty() {
+                if let (Some(course), Some(condition)) = (&self.advancement, &ending.condition) {
+                    if course.effort_stat == condition.stat && course.performance_source.is_some() {
+                        let signed_off = course.invitation_answer.is_some()
+                            && (course.performance_source == Some(source)
+                                || course.invitation_source == Some(source));
+                        let finish = !text.contains('?')
+                            && eligibility.as_ref().is_some_and(|words| ends_course(words));
+                        let new_cost = course.performance_source != Some(source)
+                            && effects.stats.iter().any(|s| {
+                                s.id == condition.stat && s.value != s.previous
+                            });
+                        return signed_off || finish || new_cost;
+                    }
+                }
             }
             eligibility.as_ref().is_some_and(|eligible| {
                 ending.phrase.is_empty()
@@ -379,6 +413,33 @@ impl CreatorState {
         }
         Ok((effects, lines))
     }
+}
+
+pub(super) fn ends_course(eligible: &[String]) -> bool {
+    let phrase = eligible.join(" ");
+    let Some(object) = [
+        "i end ",
+        "i finish ",
+        "i close ",
+        "i wrap up ",
+        "let s end ",
+    ]
+    .iter()
+    .find_map(|verb| phrase.strip_prefix(verb)) else {
+        return false;
+    };
+    let object = object
+        .strip_suffix(" here")
+        .or_else(|| object.strip_suffix(" now"))
+        .unwrap_or(object);
+    let object = object
+        .strip_prefix("the ")
+        .or_else(|| object.strip_prefix("this "))
+        .unwrap_or(object);
+    matches!(
+        object,
+        "show" | "performance" | "episode" | "story" | "term" | "session" | "assignment" | "course"
+    )
 }
 
 pub(super) fn condition_met(

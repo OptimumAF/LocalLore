@@ -56,6 +56,8 @@ class OriginalStoryInputValidationTest {
         for (cast in listOf(listOf(OriginalCast("IRIS", "A gardener.")),
             listOf(OriginalCast("Tovin", "A gardener."), OriginalCast("tovin", "A clockmaker.")))) {
             controller.edit(state, input.copy(cast = cast), null, "Orchard")
+            val issue = checkNotNull(OriginalStoryWire.generationIssue(state.input))
+            assertTrue(issue.contains("Character ${cast.size} repeats"))
             controller.generate(state); advanceUntilIdle()
             assertEquals(0, gateway.begins); assertEquals(0, gateway.generations); assertEquals(0, gateway.reviews)
             assertNull(state.job); assertFalse(state.busy)
@@ -86,6 +88,8 @@ class OriginalStoryInputValidationTest {
 
     @Test fun aggregateInputLimitPreventsGenerationBeforeBegin() = runTest {
         val oversized = oversizedInput()
+        val inputBytes = localUtf8(OriginalStoryWire.input(oversized).toString()).size
+        assertTrue(checkNotNull(OriginalStoryWire.generationIssue(oversized)).contains("$inputBytes of 4096"))
         assertTrue(validOriginalInput(oversized)) // Every individual field is within its own limit.
         assertTrue(localUtf8(OriginalStoryWire.input(oversized).toString()).size > 4096)
         assertFalse(OriginalStoryWire.valid(oversized))
@@ -130,6 +134,10 @@ class OriginalStoryInputValidationTest {
             beliefs = List(6) { OriginalBelief(1, "b".repeat(512), "suspected") },
             possessions = List(4) { OriginalPossession("Token$it", "p".repeat(512), 0, null) })
         assertTrue(validOriginalDraft(input, oversized))
+        val worldBytes = localUtf8(OriginalStoryWire.proposal(oversized).toString()).size
+        assertTrue(checkNotNull(OriginalStoryWire.worldIssue(oversized)).contains("$worldBytes of 8192"))
+        val missing = oversized.copy(facts = listOf(OriginalFact("", emptyList(), null)))
+        assertTrue(checkNotNull(OriginalStoryWire.worldIssue(missing)).startsWith("Fact 1"))
         assertTrue(localUtf8(OriginalStoryWire.proposal(oversized).toString()).size > 8192)
         assertFalse(OriginalStoryWire.valid(input, oversized))
         val gateway = Gateway(oversized)
@@ -140,6 +148,13 @@ class OriginalStoryInputValidationTest {
         controller.review(state); advanceUntilIdle()
         assertEquals(1, gateway.begins); assertEquals(1, gateway.generations); assertEquals(0, gateway.reviews)
         assertNull(state.review); assertFalse(state.busy)
+        controller.edit(state, input, world, " ")
+        controller.review(state); advanceUntilIdle()
+        assertEquals(0, gateway.reviews)
+        controller.edit(state, OriginalStoryEdit.Text(OriginalTextField.TITLE, "Orchard"))
+        controller.review(state); advanceUntilIdle()
+        assertEquals(1, gateway.reviews)
+        assertEquals(world, checkNotNull(state.review).proposal)
         controller.dispose()
     }
 }

@@ -3,10 +3,19 @@ package org.locallore.app
 
 enum class DemoAction { GIVE_POTION, TRY_ABILITY }
 enum class DemoMode { ACCEPTED, MALFORMED, REJECTED, DELAYED, FAILED }
-data class SceneMessage(val id: Long, val text: String, val isPlayer: Boolean)
+enum class DeletionRefresh { CONFIRMED, UNCONFIRMED }
+/** The player's addressees, distinct from the actual witnesses on each source event. */
+data class MessageAddress(val audience: String, val requestedSpeaker: String?)
+data class SceneMessage(
+    val id: Long,
+    val text: String,
+    val isPlayer: Boolean,
+    val address: MessageAddress? = null,
+    val witnessedRecall: String? = null,
+)
 
 /** Read-only projection of one validated native observer inventory row. */
-data class PlayerInventoryItem(val id: String, val quantity: Int)
+data class PlayerInventoryItem(val id: String, val quantity: Int, val returnTo: String? = null)
 data class SavedStory(val story: String, val branch: String, val title: String, val revision: Long)
 data class SavedTimeline(
     val story: String, val branch: String, val parentBranch: String?, val forkRevision: Long?,
@@ -53,7 +62,21 @@ data class ShellState(
     /** Process-local response identity for UI cancellation; never serialized or gameplay authority. */
     internal val responseOwner: Any? = null,
     val localRestartRequired: Boolean = false,
-)
+    /** A deletion was attempted. No cached selection is safe until the next Library read. */
+    internal val deletionRefresh: DeletionRefresh? = null,
+    /** A dismissed archive in an unselected Library must not implicitly open its first story. */
+    internal val catalogRefreshPending: Boolean = false,
+) {
+    internal val canOpenArchive: Boolean
+        get() = persistent && !busy && !recoveryRequired && !archiveActive && !deletionActive &&
+            !forkActive && !creationActive && (selectedStory != null || schemaVersion != null)
+
+    internal val deletionRefreshPending: Boolean get() = deletionRefresh != null
+
+    internal val awaitingDraftScope: Boolean
+        get() = persistent && selectedStory == null && deletionRefresh != DeletionRefresh.CONFIRMED &&
+            (busy || recoveryRequired)
+}
 
 sealed interface DemoResult {
     data class Prepared(val session: Long, val operation: Long) : DemoResult
@@ -75,6 +98,7 @@ fun interface DemoGateway {
         throw StoryRecordFailure(StoryRecordProblem.UNAVAILABLE)
     suspend fun initialize(): SavedSnapshot? = null
     suspend fun snapshot(): SavedSnapshot? = null
+    suspend fun unselectedCatalog(): SavedSnapshot = throw WorkspaceFailure("Unsupported")
     suspend fun commitAsync(result: DemoResult): DemoResult = commit(result)
     suspend fun createSaved(): SavedSnapshot? { reset(); return null }
     suspend fun resumeSaved(story: SavedStory): SavedSnapshot? = null

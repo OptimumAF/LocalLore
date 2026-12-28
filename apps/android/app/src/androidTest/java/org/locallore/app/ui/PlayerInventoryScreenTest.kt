@@ -30,7 +30,7 @@ class PlayerInventoryScreenTest {
     private val b = SavedStory("inventory-b", "main", "SCRIPTED Pier", 7)
     private val messages = listOf(SceneMessage(1, "SCRIPTED accepted player input", true),
         SceneMessage(2, "SCRIPTED accepted narration, never an inventory source.", false))
-    private val rows = listOf(PlayerInventoryItem("opaque-a", 0), PlayerInventoryItem("opaque-z", 65535))
+    private val rows = listOf(PlayerInventoryItem("opaque-a", 0), PlayerInventoryItem("opaque-z", 65535, "lender"))
     private class Calls { var count = 0 }
     private fun initial() = ShellState(persistent = true, selectedStory = a, stories = listOf(b, a),
         revision = 7, messages = messages, textProvider = TextProvider.SCRIPTED, inventory = rows)
@@ -81,7 +81,9 @@ class PlayerInventoryScreenTest {
         compose.onNodeWithTag("potion-owner").assertDoesNotExist()
         open()
         row("opaque-a", 0)
+        compose.onNodeWithTag("player-inventory-return-opaque-a").assertDoesNotExist()
         row("opaque-z", 65535)
+        compose.onNodeWithTag("player-inventory-return-opaque-z").assertTextEquals("Return to · lender")
         compose.onNodeWithTag("player-inventory-item-potion").assertDoesNotExist()
         close()
 

@@ -23,10 +23,23 @@ NPC History contains witnessed events only; player prompt and narrator Message
 rows are rejected by the consumer for character lenses as well as excluded by
 the shared query. Actual speech remains in an observed Said event.
 
+The desktop V2 inspector checks who owns a private observation or belief,
+including both sides of a turn comparison. A character lens must match the
+recorded observer or believer. Live player reads use the gameplay actor from
+the selected snapshot. A mismatched page is rejected as a whole. A permitted
+statement can name another speaker, and a witnessed discovery can name a
+different discoverer. Seeing that record does not make it the observer's own
+belief. The Rust query still decides which statements and discoveries were
+visible. Saved evaluation evidence without a player ID cannot establish the
+identity of the original player from a row alone.
+
 The initial view is a table, not a raw JSON dump. Selecting a record opens readable
 detail; exact JSON is a collapsed secondary disclosure. Mutable fields link to
 seed or eligible event sources. Withheld evidence is labelled and cannot be
-followed. **Why is this true?** opens the matching field provenance. Removed fields use
+followed. A seed link searches revision zero under the same lens. It selects a
+record only when its key and seed match. If the result page lacks that evidence,
+the inspector explains the gap and leaves the selection empty.
+**Why is this true?** opens the matching field provenance. Removed fields use
 the prior head, explicitly show absence at the after-head, and offer separate
 observer-filtered completed-turn history. Event/message records route to accepted
 event sources instead of nonexistent field-provenance keys; unavailable evidence
@@ -59,7 +72,9 @@ cursor, workspace mode and operation epoch. Late success and error responses mus
 still match that whole context. Story/lens/head changes synchronously remove old
 rows and selected records. Story/lens changes also reset derived search, inspected
 revision and change-trace parameters; a private Why key does not linger under a
-new lens. Return to play closes the browser, switches mode/observer to Play/Player
+new lens. Switching observers also clears unsent search and revision entries.
+Changing only the page size preserves them. Return to play closes the browser,
+switches mode/observer to Play/Player
 and clears the legacy private inspection. Source navigation checks its captured
 query epoch again after awaiting, including selection and status text.
 A stale current head shows no old results and offers

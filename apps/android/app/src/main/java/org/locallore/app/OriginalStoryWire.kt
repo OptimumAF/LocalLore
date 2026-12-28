@@ -6,6 +6,8 @@ import org.json.JSONObject
 
 /** Closed author metadata. No Seed JSON or generation response is accepted from UI code. */
 internal object OriginalStoryWire {
+    private const val INPUT_BYTES = 4096
+    private const val WORLD_BYTES = 8192
     private fun fields(o: JSONObject, vararg names: String) { check(o.keys().asSequence().toSet() == names.toSet()) }
     private fun text(o: JSONObject, key: String) = o.get(key) as? String ?: error("Wire")
     private fun number(o: JSONObject, key: String): Int {
@@ -48,7 +50,7 @@ internal object OriginalStoryWire {
         .put("cast",JSONArray(value.cast.map { JSONObject().put("name",it.name).put("description",it.description) }))
         .put("profile",value.profile).put("presentation",StoryCreationWire.presentation(value.presentation))
     fun input(o: JSONObject): OriginalInput = decode {
-        cap(o,4096); fields(o,"version","premise","player_name","player_description","cast","profile","presentation"); version(o)
+        cap(o,INPUT_BYTES); fields(o,"version","premise","player_name","player_description","cast","profile","presentation"); version(o)
         val p = o.getJSONObject("presentation"); fields(p,"version","tone","excluded_phrases"); version(p)
         val a = p.get("excluded_phrases") as JSONArray; check(a.length() <= 8)
         val presentation = StoryPresentation(text(p,"tone"),originalList((0 until a.length()).map { a.get(it) as String }))
@@ -65,7 +67,7 @@ internal object OriginalStoryWire {
         .put("beliefs",JSONArray(v.beliefs.map { JSONObject().put("believer",it.believer).put("text",it.text).put("confidence",it.confidence) }))
         .put("possessions",JSONArray(v.possessions.map { JSONObject().put("name",it.name).put("description",it.description).put("owner",it.owner).put("return_to",it.returnTo ?: JSONObject.NULL) }))
     fun proposal(o: JSONObject): OriginalProposal = decode {
-        cap(o,8192); fields(o,"version","locations","player_location","characters","routes","facts","beliefs","possessions"); version(o)
+        cap(o,WORLD_BYTES); fields(o,"version","locations","player_location","characters","routes","facts","beliefs","possessions"); version(o)
         val locations = rows(o,"locations",1,4) { fields(it,"name","description"); OriginalLocation(name(text(it,"name")),label(text(it,"description"))) }
         val actors = (o.get("characters") as JSONArray).length()+1; check(actors in 2..4)
         val characters = rows(o,"characters",1,3) { fields(it,"name","description","location","known_by")
@@ -85,7 +87,26 @@ internal object OriginalStoryWire {
         OriginalReview(id(text(o,"job")),hash(text(o,"review_sha256")),input(o.getJSONObject("input")),proposal(o.getJSONObject("proposal")),
             text(o,"title").also { check(validStoryTitle(it)) },originalList((0 until a.length()).map { (a.get(it) as String).also { s -> check(s.isNotEmpty() && localUtf8(s).size <= 4096) } })) }
     fun cancelled(o: JSONObject): Boolean = decode { fields(o,"cancelled"); o.get("cancelled") as Boolean }
-    fun valid(value: OriginalInput, world: OriginalProposal? = null): Boolean = try {
-        check(validOriginalInput(value)); input(input(value)); if(world != null) proposal(proposal(world)); true
-    } catch (_: Exception) { false }
+    fun generationIssue(value: OriginalInput): String? = try {
+        originalInputIssue(value) ?: run {
+            val encoded = input(value)
+            val bytes = localUtf8(encoded.toString()).size
+            if (bytes > INPUT_BYTES)
+                "Starting inputs use $bytes of $INPUT_BYTES UTF-8 bytes including formatting. Shorten the premise or descriptions."
+            else { input(encoded); null }
+        }
+    } catch (_: Exception) { "Check the premise, cast and narration settings." }
+
+    fun worldIssue(world: OriginalProposal): String? = try {
+        originalWorldIssue(world) ?: run {
+            val encoded = proposal(world)
+            val bytes = localUtf8(encoded.toString()).size
+            if (bytes > WORLD_BYTES)
+                "Starting world uses $bytes of $WORLD_BYTES UTF-8 bytes including formatting. Shorten descriptions, facts or beliefs."
+            else { proposal(encoded); null }
+        }
+    } catch (_: Exception) { "Check the routes, owners and who knows each fact." }
+
+    fun valid(value: OriginalInput, world: OriginalProposal? = null): Boolean =
+        generationIssue(value) == null && (world == null || worldIssue(world) == null)
 }

@@ -18,7 +18,6 @@ mod author_ipc;
 mod author_ipc_review;
 mod capture_exports;
 mod close_gate;
-mod timeline_retirement;
 mod comparison_commands;
 mod comparison_native_commands;
 #[cfg(feature = "dev-harness")]
@@ -41,9 +40,12 @@ mod generation_admission_review;
 mod lease;
 mod memory_inspection_commands;
 mod memory_maintenance_commands;
+mod model_acceleration;
+mod model_acquisition;
 mod model_commands;
 mod models;
 mod player_preferences;
+mod profile_ownership;
 mod player_stdio;
 mod player_transfer;
 mod portable_title;
@@ -58,6 +60,7 @@ mod selected_story_preference;
 mod shutdown;
 #[cfg(feature = "dev-harness")]
 mod shutdown_harness;
+mod timeline_retirement;
 use lease::WindowLease;
 #[cfg(feature = "dev-harness")]
 mod domain2_fork_harness;
@@ -92,6 +95,11 @@ struct WorkspaceState {
 }
 impl WorkspaceState {
     fn new(path: std::path::PathBuf) -> Result<Self, String> {
+        if let Err(error) = player_preferences::recover_cold_story_cleanup(&path) {
+            // Leave authoritative preferences and any ambiguous receipt intact.
+            // One profile's cleanup error must not prevent opening Library.
+            eprintln!("Native preference recovery held: {error}");
+        }
         #[cfg(target_os = "linux")]
         let incarnation = {
             let mut bytes = [0; 16];
@@ -160,12 +168,7 @@ async fn host_call(
     permits: tauri::State<'_, Arc<tokio::sync::Semaphore>>,
     input: String,
 ) -> Result<Value, String> {
-    host_call_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        input,
-    ).await
+    host_call_for_player(window.label(), workspace.inner(), permits.inner(), input).await
 }
 
 pub(crate) async fn host_call_for_player(
@@ -174,10 +177,7 @@ pub(crate) async fn host_call_for_player(
     permits: &Arc<tokio::sync::Semaphore>,
     input: String,
 ) -> Result<Value, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     if input.len() > locallore::host::MAX_INPUT {
         return Err("TooLarge".into());
     }
@@ -186,7 +186,8 @@ pub(crate) async fn host_call_for_player(
     // Only generation consumes the bounded permit; cancel/status can still run.
     let permit = if preparing {
         Some(
-            permits.clone()
+            permits
+                .clone()
                 .try_acquire_owned()
                 .map_err(|_| "Busy".to_owned())?,
         )
@@ -230,19 +231,27 @@ fn player_data_dir(
     // Keep the original location for existing players. A named profile isolates
     // the entire catalog, including its WebView, drafts and model preferences.
     for arg in std::env::args_os() {
-        let Some(name) = arg.to_str().and_then(|s| s.strip_prefix("--player-profile=")) else {
+        let Some(name) = arg
+            .to_str()
+            .and_then(|s| s.strip_prefix("--player-profile="))
+        else {
             continue;
         };
         if name.is_empty()
             || name.len() > 40
-            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
         {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "Player profile names need 1â€“40 letters, digits, hyphens or underscores.",
-            ).into());
+            )
+            .into());
         }
-        return Ok(root.join("Profiles").join(format!("player-{}", name.to_ascii_lowercase())));
+        return Ok(root
+            .join("Profiles")
+            .join(format!("player-{}", name.to_ascii_lowercase())));
     }
     Ok(root)
 }
@@ -368,13 +377,24 @@ fn build_window(app: &tauri::AppHandle, reopened: bool) -> Result<(), Box<dyn st
         script
     };
     let episode = std::env::args_os().find_map(|arg| {
-        let (story, branch) = arg.to_str()?.strip_prefix("--continue-episode=")?.split_once('/')?;
-        let valid = |id: &str| !id.is_empty() && id.len() <= 128
-            && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        let (story, branch) = arg
+            .to_str()?
+            .strip_prefix("--continue-episode=")?
+            .split_once('/')?;
+        let valid = |id: &str| {
+            !id.is_empty()
+                && id.len() <= 128
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        };
         (valid(story) && valid(branch)).then(|| format!("{story}/{branch}"))
     });
     let script = match episode {
-        Some(target) if !testing => format!("{script}window.__LOCALLORE_CONTINUE__={};", serde_json::json!(target)),
+        Some(target) if !testing => format!(
+            "{script}window.__LOCALLORE_CONTINUE__={};",
+            serde_json::json!(target)
+        ),
         _ => script,
     };
     let builder =
@@ -512,7 +532,14 @@ fn harness_reopen(
     Ok(())
 }
 fn packaged_context() -> tauri::Context<tauri::Wry> {
-    tauri::generate_context!()
+    #[cfg(feature = "dev-harness")]
+    {
+        include!(concat!(env!("OUT_DIR"), "/harness-context.rs"))
+    }
+    #[cfg(not(feature = "dev-harness"))]
+    {
+        tauri::generate_context!()
+    }
 }
 
 fn main() {
@@ -593,6 +620,7 @@ fn main() {
             creator_recovery::recover_creator_titles,
             creator_recovery::publish_creator_assignment,
             episode_recaps::episode_recaps,
+            episode_recaps::episode_ending,
             shutdown::application_close,
             archive_commands::archive_catalog,
             author_ipc::author_prepare_start,
@@ -647,7 +675,17 @@ fn main() {
             portable_title::portable_workshop_list,
             portable_title::portable_title_select,
             portable_title::portable_title_export,
+            portable_title::portable_title_edition_key,
             model_commands::model_load,
+            model_commands::set_hardware_acceleration,
+            model_commands::retry_hardware_acceleration,
+            model_commands::use_bundled_model,
+            model_commands::dialogue_model_catalog,
+            model_commands::install_dialogue_model,
+            model_commands::import_dialogue_model,
+            model_commands::select_dialogue_model,
+            model_commands::remove_dialogue_model,
+            model_commands::set_context_window,
             model_commands::model_unload,
             model_commands::model_cancel,
             export_commands::inspection_preview,
@@ -677,6 +715,7 @@ fn main() {
         creator_recovery::recover_creator_titles,
         creator_recovery::publish_creator_assignment,
         episode_recaps::episode_recaps,
+        episode_recaps::episode_ending,
         shutdown::application_close,
         archive_commands::archive_catalog,
         author_ipc::author_prepare_start,
@@ -715,11 +754,21 @@ fn main() {
         creator_portrait::creator_portrait_pick,
         creator_voice::creator_turn_voice,
         creator_voice::creator_turn_interpret,
-            creator_voice::named_parties::creator_named_parties,
+        creator_voice::named_parties::creator_named_parties,
         portable_title::portable_workshop_list,
         portable_title::portable_title_select,
         portable_title::portable_title_export,
+        portable_title::portable_title_edition_key,
         model_commands::model_load,
+        model_commands::set_hardware_acceleration,
+        model_commands::retry_hardware_acceleration,
+        model_commands::use_bundled_model,
+        model_commands::dialogue_model_catalog,
+        model_commands::install_dialogue_model,
+        model_commands::import_dialogue_model,
+        model_commands::select_dialogue_model,
+        model_commands::remove_dialogue_model,
+        model_commands::set_context_window,
         model_commands::model_unload,
         model_commands::model_cancel,
         export_commands::inspection_preview,
@@ -742,7 +791,29 @@ fn main() {
             app.manage(Arc::new(
                 comparison_run_native_harness::NativeComparisonHarness::default(),
             ));
-            let path = player_data_dir(app.handle())?.join("stories-v1.sqlite");
+            let path = match player_data_dir(app.handle()) {
+                Ok(root) => root.join("stories-v1.sqlite"),
+                Err(error) => {
+                    #[cfg(all(windows, not(feature = "dev-harness")))]
+                    {
+                        eprintln!("LocalLore could not locate the player profile: {error}");
+                        let invalid = error.downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::InvalidInput);
+                        show_windows_reader_error(
+                            windows::core::w!("LocalLore could not find the player profile"),
+                            if invalid {
+                                windows::core::w!("Check the --player-profile launch option. Use the original profile name with 1 to 40 English letters, digits, hyphens or underscores. A different name opens a different Library.")
+                            } else {
+                                windows::core::w!("Check that the game and user folders are accessible. Keep the original files in place and see Quick start.md in the install folder for help.")
+                            },
+                        );
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
+                    #[cfg(any(not(windows), feature = "dev-harness"))]
+                    return Err(error.into());
+                }
+            };
             #[cfg(feature = "dev-harness")]
             let path = if harness::active() {
                 std::path::PathBuf::from(
@@ -752,6 +823,35 @@ fn main() {
             } else {
                 path
             };
+            let profile = path.parent().ok_or_else(|| std::io::Error::other("InvalidInput"))?;
+            let ownership = match profile_ownership::ProfileOwnership::acquire(profile) {
+                Ok(ownership) => ownership,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    eprintln!("This LocalLore profile is already open. Return to its window or open a different profile.");
+                    #[cfg(all(windows, not(feature = "dev-harness")))]
+                    show_windows_reader_error(
+                        windows::core::w!("LocalLore is already using this profile"),
+                        windows::core::w!("Return to the open game. If you just closed it, wait a moment for saving to finish, then try again.\n\nKeep the lock and save files in place."),
+                    );
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                Err(error) => {
+                    #[cfg(all(windows, not(feature = "dev-harness")))]
+                    {
+                        eprintln!("LocalLore could not secure the save folder: {error}");
+                        show_windows_reader_error(
+                            windows::core::w!("LocalLore could not open the save folder"),
+                            windows::core::w!("Check that you have free disk space and can write to the save folder, then try again.\n\nKeep the lock and save files in place. If this continues, see Quick start.md in the install folder for help."),
+                        );
+                        app.handle().exit(1);
+                        return Ok(());
+                    }
+                    #[cfg(any(not(windows), feature = "dev-harness"))]
+                    return Err(error.into());
+                }
+            };
+            app.manage(ownership);
             #[cfg(feature = "dev-harness")]
             if harness::active()
                 && std::env::var("LOCALLORE_D08_TIMELINE_HARNESS").as_deref() == Ok("1")
@@ -804,9 +904,10 @@ fn main() {
             } else {
                 model_root
             };
-            app.manage(Arc::new(models::ModelManager::new(
+            app.manage(Arc::new(models::ModelManager::desktop(
                 model_root,
                 app.path().resource_dir()?.join("runtime"),
+                path.with_file_name(selected_story_preference::FILE_NAME),
             )));
             app.manage(Arc::new(evaluation::EvaluationManager::new(
                 path.parent()
@@ -873,6 +974,10 @@ fn main() {
         .expect("desktop startup failed")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                // An already-owned profile exits before setting up a workspace.
+                if app.try_state::<WorkspaceState>().is_none() {
+                    return;
+                }
                 #[cfg(feature = "dev-harness")]
                 if harness::active() && code.is_none() && !shutdown_harness::finishing() {
                     api.prevent_exit();

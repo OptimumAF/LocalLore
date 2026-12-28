@@ -19,6 +19,10 @@ node apps/desktop/player.mjs evening start '{"exe":"D:/Games/LocalLore/LocalLore
 
 The CLI uses a Windows named pipe and a per-session secret. Each session has its own directory in D:\Dev\LocalLore-Agent\agent-profiles. Set LOCALLORE_AGENT_ROOT to use another physical D: directory. Stop calls the identified session, closes Chromium and sends EOF to the native host so its worker exits. It preserves the profile for the next start. A second reader can play concurrently using another name. Keep saved profiles, diagnostic JSON and screenshots private.
 
+### If the host refuses a profile
+
+Use a different session name for each player. If the host reports “Agent profile is already in use”, reconnect to that session or stop only its own player before reopening it. Leave the lock and databases intact. Direct adapter callers must pass an absolute directory immediately under `agent-profiles`. A rejected start does not need a reset.
+
 ## Read the turn the player saw
 
 A successful Send returns the saved turn ID, the exact rendered response, attributed speech, source-linked engine changes, witness IDs per event and the stored voice provenance. The saved reply can be local_model or authored_fallback. The native receipts say what was accepted. A pending result means the reader retained a question, an error or a clarification. Inspect the offered choices. Use send with a choice value containing the actual displayed label, or revise the draft. Use a reply’s `end` as the next Send’s `after` value. This is the canonical end of the accepted turn. If part of the turn happened off-screen, `visibleEnd` identifies its last visible event and `canForkAfter` is false. The reply includes only the events and details allowed by the native player view. After an interrupted request, inspect the existing history before resending.
@@ -31,6 +35,8 @@ node apps/desktop/player.mjs evening library
 node apps/desktop/player.mjs evening resume
 node apps/desktop/player.mjs evening send
 ~~~
+
+From an open episode, `library`, `discover`, `studio` and `resume` use the reader’s Back button before opening the destination. Wait for the current Send to finish first. To resume an older edition or branch, run `library` followed by `inspect`. Copy the full **Resume** or **Continue** button name into the `label` argument of `resume`. Without a label the player chooses the single featured Continue button.
 
 Use view for visible controls and draft details, inspect for the accessibility tree, and audience to choose a speaker and any additional listeners present in the scene. Travel, profiles, memories, timelines and Studio use the ordinary reader controls. Use click with an exact button name, details to open a disclosure, fill for a labeled text field, toggle for a checkbox and select for a list. An optional zero-based index disambiguates repeated controls.
 
@@ -63,9 +69,19 @@ node apps/desktop/player.mjs evening click '{"name":"Send"}'
 node apps/desktop/player.mjs evening view
 ~~~
 
+When a helper checks whether to start an agreed job, the same turn can include a visible gesture. Open the turn record to distinguish **Visible demonstration** from **Role carried out**. The witness can describe a movement without knowing what you meant or whether it worked. A proposed movement alone gives them no firsthand account. Ask the same listener what they saw before and after trying the idea. If the listener asks what you want to change about an object, you can explain your aim without demonstrating anything. A **Discussion only** entry points back to the proposal and keeps it open for a later attempt.
+
+Check the difference between **Duty on hold** and **Task called off** in a private conversation. After a pause, a clear cue can release the same helper’s task. After cancellation, the same words can start a conversation about a replacement. They do not renew the agreement. Propose the replacement in your own words and follow its new source through **Role carried out** and **Work account**.
+
+You can ask the same listener about a goal you just stated, including after reopening. The conversation can recall what you wanted without marking it done. A listener who missed that statement cannot supply it from your Library card. When you suggest how to help someone reach that goal, a reply about what you could do leaves their choice and any handoff open.
+
 ## Creator files
 
 Use a new session for each fresh catalog. The session's exchange directory stands in for an operating-system picker. Put the title to import there as story.locallore-title. Start the authored opening through Discover or Library after import. An adventure uses the archive preview, consent and import controls and the name adventure.json. Inspect the conflict preview before confirming. Export the private adventure only to someone who should receive its play history. The native transfer service limits its reads and writes to the session exchange.
+
+For a local Workshop preview, put a synthetic title at `exchange/workshop-cache/<item number>/story.locallore-title`. In Library open **Downloaded Workshop titles** and **Check downloads**. Review the item number and any conflicts before adding a title. For an identical file under another item, **Remember Workshop item** records another reporting route on this device. The file does not establish ownership. After a restart without the cache, check each edition’s details and report preview. Neither the observed item IDs nor the campaign travel in a title export. This exercise uses the local import path only. Live subscription and download need Steam.
+
+A confirmed adventure import can be the first operation in an empty profile. The player initializes the Library before committing the staged story. Previewing or discarding a file alone does not create a campaign. On a duplicate story ID, open the existing episode or use a different test profile for the incoming copy.
 
 ## MCP
 

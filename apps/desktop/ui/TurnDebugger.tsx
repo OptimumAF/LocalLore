@@ -1,8 +1,46 @@
 import type { ReactNode } from "react";
 import type { Controller } from "./controller";
-import type { State } from "./model";
-import { attemptKey, traceStages } from "./trace-model";
+import { sameScope, type State } from "./model";
+import type {
+    V2BoundPage,
+    V2PlayController,
+    V2PlayState,
+} from "./v2-play-controller";
+import { attemptKey, traceStages, type TraceAttempt } from "./trace-model";
+import { RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
+import { labActorLenses, labLensValue } from "./inspection-lenses";
 const label = (value: string) => value.replaceAll("_", " ");
+// A rejected stage can precede a successful repair or commit. Show the
+// first issue in the permitted trace without inferring a final cause.
+function AttemptOutcome({ attempt }: { attempt: TraceAttempt }) {
+    const issue = attempt.stages.find(({ outcome }) =>
+        ["rejected", "failed", "cancelled", "stale"].includes(outcome),
+    );
+    return (
+        <>
+            <div>
+                {label(attempt.outcome)}
+                {attempt.truncated ? " · truncated" : ""}
+            </div>
+            {issue && (
+                <small>
+                    First reported issue · {label(issue.stage)} {label(issue.outcome)}
+                    {issue.error ? ` · ${label(issue.error)}` : ""}
+                </small>
+            )}
+        </>
+    );
+}
+// Failed retrieval emits default counters because there is no compiled selection to count.
+function eligibleCount(stage: TraceAttempt["stages"][number]) {
+    if (
+        stage.stage === "retrieval" &&
+        stage.outcome !== "accepted" &&
+        stage.counts.eligible_records === 0
+    )
+        return "Eligible count unavailable";
+    return stage.counts.eligible_records + " eligible";
+}
 const duration = (us: number) => `${(us / 1000).toFixed(2)} ms`;
 const tokens = (value: { value: number; basis: string } | null) =>
     value ? `${value.value} (${value.basis})` : "Not reported";
@@ -30,10 +68,14 @@ export function TurnDebugger({
     controller: c,
     state: s,
     memoryStatus,
+    v2State,
+    v2,
 }: {
     controller: Controller;
     state: State;
     memoryStatus?: ReactNode;
+    v2?: V2PlayController;
+    v2State?: V2PlayState | null;
 }) {
     if (!s.trace.shown) return null;
     const currentState = s === c.get();
@@ -75,6 +117,94 @@ export function TurnDebugger({
             (privateLens && diagnostic.error === "Stale"),
         result = privateLens && !stale && query ? diagnostic.reply : null,
         validation = result?.status === "recorded" ? result.decision : null;
+    // Compare only native evidence already visible in this same player lens.
+    // Candidate stages and replies from another session are not accepted history.
+    const v2Context = v2State?.context,
+        v2Candidate = v2State?.receipt,
+        v2End = v2Candidate?.events.at(-1)?.sequence,
+        matched =
+            !stale &&
+            currentState &&
+            s.playV2 &&
+            !s.play &&
+            s.view === "play" &&
+            s.observer === "player" &&
+            session &&
+            play &&
+            reply?.observer.kind === "player" &&
+            reply.head === play.revision &&
+            reply.base_revision === t.baseRevision &&
+            sameScope(reply.scope, play.scope) &&
+            selected?.outcome === "committed" &&
+            selected.identity.base_revision === t.baseRevision &&
+            selected.identity.observer === play.player.observer &&
+            sameScope(selected.identity.scope, play.scope) &&
+            sameScope(session.scope, play.scope) &&
+            v2Context?.view === "play" &&
+            v2Context.observer.kind === "player" &&
+            v2Context.session === session.id &&
+            v2Context.player === play.player.observer &&
+            v2Context.revision === play.revision &&
+            sameScope(v2Context.scope, play.scope) &&
+            v2State?.snapshot &&
+            sameScope(v2State.snapshot.scope, play.scope) &&
+            v2State.snapshot.revision === play.revision &&
+            v2State.snapshot.player.observer === play.player.observer,
+        v2Receipt =
+            matched &&
+            play &&
+            selected &&
+            v2Candidate &&
+            sameScope(v2Candidate.request.scope, play.scope) &&
+            v2Candidate.request.turn === selected.identity.turn &&
+            v2Candidate.request.expected_revision ===
+                selected.identity.base_revision &&
+            v2End !== undefined &&
+            v2End > selected.identity.base_revision &&
+            v2End <= play.revision
+                ? v2Candidate
+                : null;
+    // A later turn may have replaced the live receipt. Only link a whole
+    // recorded narration from this branch, never infer a commit from a trace.
+    function matchRecorded(bound?: V2BoundPage | null) {
+        if (
+            !matched ||
+            !play ||
+            !selected ||
+            v2Receipt ||
+            !bound ||
+            bound.query.view !== "history" ||
+            bound.page.view !== "history" ||
+            bound.query.observer.kind !== "player" ||
+            bound.page.privacy !== "player_visible" ||
+            !sameScope(bound.query.scope, play.scope) ||
+            bound.query.expected_head !== play.revision
+        )
+            return null;
+        const row = bound.page.rows.find(
+            (r) =>
+                r.kind === "scoped_message" &&
+                r.message_kind === "narration" &&
+                r.origin === "recorded_message" &&
+                r.turn === selected.identity.turn &&
+                sameScope(r.original_scope, selected.identity.scope) &&
+                r.event_ids.length > 0 &&
+                r.event_ids.every(
+                    (id, index) =>
+                        Number.isSafeInteger(id) &&
+                        id > 0 &&
+                        id === selected.identity.base_revision + 1 + index &&
+                        id <= bound.page.revision &&
+                        id <= play.revision,
+                ),
+        );
+        return row?.kind === "scoped_message" ? { row, bound } : null;
+    }
+    const recorded =
+        v2 && v2State && v2.get() === v2State
+            ? (matchRecorded(v2State.inspection) ??
+              matchRecorded(v2State.history))
+            : null;
     const lens = !currentState
         ? "Unavailable"
         : s.view === "play"
@@ -144,34 +274,57 @@ export function TurnDebugger({
                 >
                     Refresh metadata
                 </button>
-                <label>
-                    Captured base revision
-                    <input
-                        type="number"
-                        min="0"
-                        max={play?.revision}
-                        disabled={!play || t.busy || t.controlBusy}
-                        step="1"
-                        value={currentState ? t.baseRevision : ""}
-                        onChange={(e) =>
-                            void c.traceBasis(e.target.valueAsNumber)
+                <form
+                    className="trace-controls"
+                    key={JSON.stringify([
+                        session?.id, play?.scope.story, play?.scope.branch,
+                        play?.revision, s.view, s.observer, t.baseRevision,
+                    ])}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        const input = event.currentTarget.elements.namedItem("revision");
+                        if (play && !t.busy && !t.controlBusy && input instanceof HTMLInputElement) {
+                            void c.traceBasis(input.valueAsNumber);
                         }
-                    />
-                </label>
+                    }}
+                >
+                    <label>
+                        Captured base revision
+                        <input
+                            name="revision"
+                            type="number"
+                            min="0"
+                            max={play?.revision}
+                            step="1"
+                            required
+                            disabled={!play || t.controlBusy}
+                            defaultValue={currentState ? t.baseRevision : ""}
+                        />
+                    </label>
+                    <button type="submit" disabled={!play || t.busy || t.controlBusy}>
+                        Inspect revision
+                    </button>
+                </form>
                 {currentState && s.view === "lab" && (
                     <label>
                         Trace inspection lens
                         <select
-                            value={s.observer}
+                            aria-label="Trace inspection lens"
+                            value={labLensValue(s)}
                             onChange={(e) => c.setObserver(e.target.value)}
                         >
+                            {labLensValue(s) === "" && (
+                                <option value="" disabled>
+                                    Character selection unavailable
+                                </option>
+                            )}
                             <option value="omniscient">
                                 Omniscient · original player attempts
                             </option>
                             <option value="player">Player</option>
-                            {["mira", "sable", "oren"].map((id) => (
+                            {labActorLenses(s).map(({ id, label }) => (
                                 <option key={id} value={id}>
-                                    {id} · own attempts only
+                                    {label} · own attempts only
                                 </option>
                             ))}
                         </select>
@@ -292,9 +445,9 @@ export function TurnDebugger({
                 </p>
                 {s.playV2 && (
                     <p>
-                        Canonical receipt comparison and legacy inspection are
-                        unavailable through this metadata debugger for this
-                        timeline.
+                        Receipt comparison is limited to a retained native receipt
+                        in the original player view. Legacy inspection is
+                        unavailable for this timeline.
                     </p>
                 )}
             </section>
@@ -335,8 +488,7 @@ export function TurnDebugger({
                                     </th>
                                     <td>{a.identity.attempt}</td>
                                     <td>
-                                        {label(a.outcome)}
-                                        {a.truncated ? " · truncated" : ""}
+                                        <AttemptOutcome attempt={a} />
                                     </td>
                                     <td>{duration(a.elapsed_us)}</td>
                                 </tr>
@@ -390,8 +542,8 @@ export function TurnDebugger({
                                                 </small>
                                             </td>
                                             <td>
-                                                {r.counts.eligible_records}{" "}
-                                                eligible · {r.counts.operations}{" "}
+                                                {eligibleCount(r)} ·{" "}
+                                                {r.counts.operations}{" "}
                                                 operations · {r.counts.repairs}{" "}
                                                 repairs
                                                 <small>
@@ -441,7 +593,92 @@ export function TurnDebugger({
                                     )}
                                 </dl>
                             </details>
-                            {receipt ? (
+                            {selected.outcome !== "committed" ? (
+                                <p>
+                                    This attempt has no confirmed commit. A retry
+                                    can use the same turn ID. Select a committed
+                                    attempt to check for a matching receipt.
+                                </p>
+                            ) : v2Receipt && v2State?.snapshot ? (
+                                <div>
+                                    <h3>Separate accepted evidence</h3>
+                                    <p>
+                                        Matching native receipt at r
+                                        {v2Receipt.events.at(-1)?.sequence}.{" "}
+                                        {v2Receipt.events.length} accepted event(s).
+                                        Narration is display text, separate from
+                                        canonical effects.
+                                    </p>
+                                    <p>{v2Receipt.narration}</p>
+                                    <V2ReceiptProvenance receipt={v2Receipt} />
+                                    <RecordedContext
+                                        receipt={v2Receipt}
+                                        observer={selected.identity.observer}
+                                        domain={v2State.snapshot.domain_version}
+                                    />
+                                    <details>
+                                        <summary>Accepted proposal and events</summary>
+                                        <pre>
+                                            {JSON.stringify(
+                                                {
+                                                    proposal: v2Receipt.proposal,
+                                                    events: v2Receipt.events,
+                                                },
+                                                null,
+                                                2,
+                                            )}
+                                        </pre>
+                                    </details>
+                                    <p>
+                                        Use Inspect accepted turn changes in the
+                                        native receipt panel to view the
+                                        permitted state diff.
+                                    </p>
+                                </div>
+                            ) : recorded && v2 && v2State ? (
+                                <div>
+                                    <h3>Recorded changes</h3>
+                                    <p>
+                                        Player history through r
+                                        {recorded.row.event_ids.at(-1)}. The
+                                        original receipt is no longer in view.
+                                    </p>
+                                    <button
+                                        disabled={
+                                            v2State.queryBusy ||
+                                            v2State.readBusy
+                                        }
+                                        onClick={async () => {
+                                            if (
+                                                c.get() !== s ||
+                                                c.traceAttempt() !== selected ||
+                                                v2.get() !== v2State ||
+                                                matchRecorded(recorded.bound)
+                                                    ?.row !== recorded.row
+                                            )
+                                                return;
+                                            const result =
+                                                await v2.traceRecordedTurn(
+                                                    recorded.row,
+                                                    recorded.bound,
+                                                );
+                                            if (
+                                                result &&
+                                                c.get() === s &&
+                                                c.traceAttempt() === selected &&
+                                                v2.get().inspection === result
+                                            )
+                                                document
+                                                    .getElementById(
+                                                        "v2-turn-inspector",
+                                                    )
+                                                    ?.focus();
+                                        }}
+                                    >
+                                        Inspect this recorded turn
+                                    </button>
+                                </div>
+                            ) : receipt ? (
                                 <div>
                                     <h3>Separate accepted evidence</h3>
                                     <p>
@@ -484,8 +721,10 @@ export function TurnDebugger({
                 </p>
                 <p>
                     Private capture and exact export require separate consent.
-                    Pause/step and generation rerun are unavailable. Accepted
-                    history{" "}
+                    This debugger cannot pause/step through a turn or rerun
+                    generation. A turn trace does not show whether summary
+                    maintenance finished. A memory job status, when available,
+                    describes the current revision. Accepted history{" "}
                     {s.playV2
                         ? "is not reconstructed by this metadata debugger."
                         : "can be inspected through Memory & evidence without an LLM."}

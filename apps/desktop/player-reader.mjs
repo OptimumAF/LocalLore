@@ -39,6 +39,14 @@ function host(exe, profile) {
         pending.clear();
     }
     child.once("error", fail);
+    // The host can refuse a profile before the first RPC reaches stdin.
+    // Drain stderr and let close report the native reason to pending calls.
+    child.stdin.once("error", (error) => {
+        ended = true;
+        const timeout = setTimeout(() => fail(error), 1500);
+        timeout.unref();
+        child.once("close", () => clearTimeout(timeout));
+    });
     const finished = new Promise((resolve) =>
         child.once("close", (code) => {
             fail(Error("Player host exited " + code + " " + stderr));
@@ -176,7 +184,7 @@ function saved(profile, presentation, turn, scope, allowPending = false) {
     const visibleEnd = events.at(-1).sequence;
     const canForkAfter = shown.can_fork_after !== false && end === visibleEnd;
     const voice = canForkAfter
-        ? savedVoice(profile, row, receipt.play, end)
+        ? savedVoice(profile, row, receipt.play, end, presentation, shown)
         : { provenance: "engine_authored", text: shown.narration };
     return {
         story: row.story_id,
@@ -203,30 +211,26 @@ function saved(profile, presentation, turn, scope, allowPending = false) {
     };
 }
 
-function savedVoice(profile, row, play, end) {
+function savedVoice(profile, row, play, end, presentation, shown) {
     const prefs = new DatabaseSync(
         path.join(profile, "player-preferences-v1.sqlite"),
         { readOnly: true },
     );
     let voice = null;
     try {
-        for (const r of prefs
-            .prepare(
-                "select preference_key,value from player_preferences where preference_key like 'locallore.reader.response.%'",
-            )
-            .iterate()) {
-            const k = JSON.parse(
-                r.preference_key.slice(r.preference_key.indexOf("[")),
-            );
-            if (
-                k[1] === row.story_id &&
-                k[2] === row.branch_id &&
-                k.at(-1) === end
-            ) {
-                voice = JSON.parse(r.value);
-                break;
-            }
-        }
+        // Match the same turn as AuthoredResponse. Interpretation and
+        // response history keys also end in the same revision number.
+        const lookup = (kind, scope) => {
+            const key = "locallore.reader.response.v1." + JSON.stringify([
+                kind, scope.story, scope.branch, presentation.player.observer,
+                row.turn_id, shown.event_ids[0] - 1, end,
+            ]);
+            const value = prefs.prepare("select value from player_preferences where preference_key=?").get(key)?.value;
+            return value ? JSON.parse(value) : null;
+        };
+        const history = lookup("authored", presentation.scope);
+        voice = history?.variants?.[history.selected]?.voice ??
+            lookup("authored-model-v2", shown.original_scope) ?? null;
     } finally {
         prefs.close();
     }
@@ -419,7 +423,7 @@ export async function createPlayer(paths, options) {
         await page
             .getByRole("button", { name: "Discover", exact: true })
             .waitFor({ timeout: 30000 });
-        const field = page.locator(".reader-composer textarea:visible");
+        const field = page.locator(".reader-compose-form textarea:visible");
         const button = (name) =>
             page.getByRole("button", { name, exact: true });
         async function settled() {
@@ -476,6 +480,16 @@ export async function createPlayer(paths, options) {
                     : null,
             };
         }
+        async function navigate(name) {
+            // Reading mode hides the navigation rail. Follow the same Back
+            // action a player uses so the draft and bookmark are persisted.
+            const destination = button(name);
+            const back = page.locator(".shell-reader-header .shell-back");
+            if (!(await destination.isVisible()) && (await back.isVisible()))
+                await back.click();
+            await destination.click();
+        }
+
         async function run(command, a) {
             switch (command) {
                 case "view":
@@ -485,13 +499,13 @@ export async function createPlayer(paths, options) {
                 case "discover":
                 case "library":
                 case "studio":
-                    await button(
+                    await navigate(
                         {
                             discover: "Discover",
                             library: "Library",
                             studio: "Create",
                         }[command],
-                    ).click();
+                    );
                     return view();
                 case "title": {
                     if (typeof a.title !== "string" || !a.title.trim()) {
@@ -516,14 +530,19 @@ export async function createPlayer(paths, options) {
                     await field.waitFor({ timeout: 30000 });
                     return view();
                 case "resume":
-                    await button("Library").click();
+                    await navigate("Library");
+                    // Imported episodes wait for their catalog to confirm the
+                    // preferred branch. Read the settled accessible names, as
+                    // the Library command does, before checking uniqueness.
+                    await settled();
                     {
                         const target = page.getByRole("button", {
                             name: a.label || /^Continue .+ from /,
+                            exact: Boolean(a.label),
                         });
                         if ((await target.count()) !== 1)
                             throw Error(
-                                "Choose the exact Continue label from Library.",
+                                "Choose the exact Continue or Resume label from Library.",
                             );
                         await target.click();
                         await field.waitFor({ timeout: 30000 });
@@ -622,9 +641,17 @@ export async function createPlayer(paths, options) {
                     if (a.text !== undefined) await field.fill(a.text);
                     const send = button(a.choice || "Send");
                     await send.waitFor({ timeout: 30000 });
-                    if (!a.choice && await send.isDisabled()
-                        && await button("Recover local dialogue").isVisible()) {
-                        return { ...(await view()), pending: true };
+                    if (!a.choice && await send.isDisabled()) {
+                        // Loading can finish with a working model or an action
+                        // the reader must take. Never click a recovery option
+                        // or switch to story rules on the player's behalf.
+                        const setup = page.locator(".reader-model-line").getByRole("button", {
+                            name: /^(?:Recover|Set up|Start|Retry|Restart) local dialogue$/,
+                        });
+                        await send.and(page.locator(":enabled")).or(setup)
+                            .first().waitFor({ timeout: 90000 });
+                        if (await setup.isVisible() && await send.isDisabled())
+                            return { ...(await view()), pending: true, committed: false };
                     }
                     const recovery = page
                         .locator(".reader-status")
@@ -649,7 +676,7 @@ export async function createPlayer(paths, options) {
                             // reader clears its durable pending draft only after saving it.
                             if (retrying && before && list[list.length - 1]?.id === before &&
                                 composer && !composer.disabled && composer.value === "" &&
-                                !document.querySelector(".reader-status button")) return true;
+                                !document.querySelector(".authored-turn-recovery button")) return true;
                             return (
                                 (list.length &&
                                     list[list.length - 1].id !== before) ||
@@ -749,7 +776,7 @@ export async function createPlayer(paths, options) {
                     return page.evaluate(() => {
                         const focus = document.activeElement;
                         const composer = document.querySelector(
-                            ".reader-composer textarea",
+                            ".reader-compose-form textarea",
                         );
                         const bounds = composer?.getBoundingClientRect();
                         const history =

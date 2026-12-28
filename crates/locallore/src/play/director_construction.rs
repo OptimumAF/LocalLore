@@ -15,6 +15,7 @@ struct MemoryDirector {
     forwarded: ForwardedEstimateV1,
 }
 struct LiteralDirector {
+    named_listener: Option<String>,
     source: LiteralTranscriptSourceV1,
     initial: RenderedLiteralDirectorV1,
 }
@@ -52,7 +53,6 @@ impl PreparedDirector {
                 let Intent::FreeText { kind, text } = &request.intent else {
                     return Err(Error::Agency);
                 };
-                let reserved_tokens = 512.min(profile.context_tokens.saturating_sub(1));
                 let compilation = crate::context_compiler::compile_for_director_cancelled(
                     engine,
                     &crate::context_compiler::CompileRequest {
@@ -68,11 +68,9 @@ impl PreparedDirector {
                             String::new()
                         },
                         referenced_ids: vec![],
-                        budget: crate::context_compiler::Budget {
-                            estimated_tokens: profile.context_tokens,
-                            reserved_tokens,
-                            ..crate::context_compiler::Budget::default()
-                        },
+                        budget: crate::context_compiler::Budget::for_director(
+                            profile.context_tokens,
+                        ),
                     },
                     input.policy,
                     input.proof,
@@ -80,10 +78,15 @@ impl PreparedDirector {
                     &|| cancel.is_cancelled(),
                 )
                 .map_err(compile_error)?;
-                let record = PlayContextRecord::from_policy_compilation(
+                let mut record = PlayContextRecord::from_policy_compilation(
                     &compilation.policy,
                     input.source_fallback_reason,
                 );
+                if engine.domain_version() == 2
+                    && record.coverage.mode == PlayCoverageMode::Verified
+                {
+                    record.version = ACTOR_MEMORY_CONTEXT_RECORD_VERSION;
+                }
                 Ok(Self(Body::Memory(Box::new(MemoryDirector {
                     frame,
                     package: compilation.policy.compilation.package,
@@ -109,7 +112,15 @@ impl PreparedDirector {
                     DirectorPassV25::Initial,
                     &|| cancel.is_cancelled(),
                 )?;
+                // Preserve the literal comparison prompt. The same safety
+                // check applies to its live proposal before any staging.
+                let named_listener = match &request.intent {
+                    Intent::FreeText { kind: PlayInputKind::Dialogue, text } =>
+                        director_budget::named_dialogue_listener(engine, text)?,
+                    _ => None,
+                };
                 Ok(Self(Body::Literal(Box::new(LiteralDirector {
+                    named_listener,
                     source,
                     initial,
                 }))))
@@ -164,7 +175,7 @@ impl PreparedDirector {
     pub(super) fn validate_proposal(&self, proposal: &Proposal) -> Result<(), Error> {
         match &self.0 {
             Body::Memory(m) => m.frame.validate_proposal(proposal),
-            Body::Literal(_) => Ok(()),
+            Body::Literal(l) => director_budget::validate_listener(l.named_listener.as_ref(), proposal),
         }
     }
     pub(super) fn render(

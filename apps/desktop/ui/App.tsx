@@ -22,7 +22,7 @@ import type { MemoryInspectionContext } from "./memory-inspection-model";
 import { BrokerRetentionPanel } from "./BrokerRetentionPanel";
 import { AuthorPanel } from "./AuthorPanel";
 import type { AuthorController } from "./author-controller";
-import type { AuthorContext } from "./author-model";
+import type { AuthorContext, AuthorOutcome } from "./author-model";
 import { V2PlayPanel } from "./V2PlayPanel";
 import type { V2PlayController, V2PlayState } from "./v2-play-controller";
 import type { BrokerRetention } from "./broker-retention";
@@ -35,9 +35,15 @@ import { timelineContext } from "./timeline-controller";
 import type { TimelineController } from "./timeline-controller";
 import type { EvaluationController } from "./evaluation-controller";
 import { TurnDebugger } from "./TurnDebugger";
+import {
+    fixtureActorLenses,
+    isCreatorScope,
+    labActorLenses,
+    labLensValue,
+} from "./inspection-lenses";
 import { CapturePanel } from "./CapturePanel";
 import type { CaptureController } from "./capture-controller";
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Controller } from "./controller";
 import { AdventureReplay } from "./AdventureReplay";
 import { LanternAdventurePanel } from "./LanternAdventurePanel";
@@ -328,6 +334,67 @@ export function App({
     const receipts = s.play?.receipts ?? [],
         rows = receipts.slice(s.page * PAGE_SIZE, (s.page + 1) * PAGE_SIZE);
     const play = s.play ?? s.playV2;
+    const [correctionMemory, setCorrectionMemory] = useState<{
+        outcome: AuthorOutcome;
+        root: string;
+    } | null>(null);
+    const memorySummary = useRef<HTMLElement>(null);
+    const focusedCorrection = useRef<typeof correctionMemory>(null);
+    const openingCorrection = useRef(false);
+    const memory = maintenanceContext?.();
+    const correctedMemorySelected =
+        !!correctionMemory &&
+        !!selected &&
+        !!play &&
+        s.view === "lab" &&
+        sameScope(selected.scope, correctionMemory.outcome.scope) &&
+        sameScope(play.scope, correctionMemory.outcome.scope) &&
+        play.revision >= correctionMemory.outcome.author_revision;
+    const correctedMemoryReady =
+        !!correctionMemory &&
+        correctedMemorySelected &&
+        !s.trace.shown &&
+        !!memory &&
+        memory.actorRoot === correctionMemory.root &&
+        sameScope(memory.scope, correctionMemory.outcome.scope) &&
+        memory.expected_head === play?.revision &&
+        !!maintenance?.matchesContext(memory);
+
+    async function openCorrectionMemory() {
+        const context = maintenanceContext?.();
+        if (!author || !context?.actorRoot || openingCorrection.current) return;
+        openingCorrection.current = true;
+        try {
+            const outcome = await author.openConfirmed();
+            const current = c.selected();
+            const currentView = c.get();
+            if (
+                !outcome || !current || currentView.view !== "lab" ||
+                !sameScope(current.scope, outcome.scope)
+            ) return;
+            setCorrectionMemory({ outcome, root: context.actorRoot });
+        } finally {
+            openingCorrection.current = false;
+        }
+    }
+
+    useLayoutEffect(() => {
+        if (!correctionMemory) return;
+        if (!correctedMemorySelected) {
+            setCorrectionMemory(null);
+            return;
+        }
+        if (
+            correctedMemoryReady &&
+            focusedCorrection.current !== correctionMemory &&
+            memorySummary.current
+        ) {
+            focusedCorrection.current = correctionMemory;
+            const details = memorySummary.current.parentElement;
+            if (details instanceof HTMLDetailsElement) details.open = true;
+            memorySummary.current.focus();
+        }
+    }, [correctionMemory, correctedMemorySelected, correctedMemoryReady]);
     useComparisonSnapshot(comparisonRun);
     useComparisonSnapshot(nativeComparisonRun);
     // Native metadata may arrive without a gameplay notification. Subscribe
@@ -336,6 +403,11 @@ export function App({
         memoryInspection?.subscribe ?? noScopedSubscription,
         memoryInspection?.get ?? noScopedSnapshot,
         memoryInspection?.get ?? noScopedSnapshot,
+    );
+    useSyncExternalStore<ReturnType<MemoryMaintenanceController["get"]> | null>(
+        maintenance?.subscribe ?? noScopedSubscription,
+        maintenance?.get ?? noScopedSnapshot,
+        maintenance?.get ?? noScopedSnapshot,
     );
     type RunMode = "scripted_baseline" | "approved_native";
     const [runMode, setRunMode] = useState<RunMode>("scripted_baseline");
@@ -821,29 +893,57 @@ export function App({
                         <BrokerRetentionPanel retention={brokerRetention} />
                     )}
                     {s.view === "lab" && s.playV2 && (
-                        <label>
-                            Inspection lens
-                            <select
-                                value={s.observer}
-                                onChange={(event) =>
-                                    c.setObserver(event.target.value)
-                                }
-                            >
-                                <option value="omniscient">
-                                    Omniscient developer
-                                </option>
-                                <option value="player">Player history</option>
-                                <option value="mira">Mira</option>
-                                <option value="sable">
-                                    Sable · unwitnessed
-                                </option>
-                            </select>
-                        </label>
+                        <>
+                            <label>
+                                Inspection lens
+                                <select
+                                    aria-label="Inspection lens"
+                                    value={labLensValue(s)}
+                                    onChange={(event) =>
+                                        c.setObserver(event.target.value)
+                                    }
+                                >
+                                    {labLensValue(s) === "" && (
+                                        <option value="" disabled>
+                                            Character selection unavailable
+                                        </option>
+                                    )}
+                                    <option value="omniscient">
+                                        Omniscient developer
+                                    </option>
+                                    <option value="player">Player history</option>
+                                    {labActorLenses(s).map(({ id, label }) => (
+                                        <option key={id} value={id}>
+                                            {label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                            {isCreatorScope(s.playV2.scope) && s.labActorRoster?.status !== "ready" && (
+                                <div>
+                                    <p role="status">
+                                        {s.labActorRoster?.status === "loading"
+                                            ? "Reading current story cast…"
+                                            : "Current story cast unavailable."}
+                                    </p>
+                                    {s.labActorRoster?.status === "unavailable" && (
+                                        <button type="button" onClick={() => c.refreshLabActorRoster()}>
+                                            Retry cast read
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+                        </>
                     )}
                     {author && authorContext && s.view === "lab" && (
                         <AuthorPanel
                             author={author}
                             context={authorContext()}
+                            onOpenMemory={
+                                maintenance && memory?.actorRoot
+                                    ? () => void openCorrectionMemory()
+                                    : undefined
+                            }
                         />
                     )}
                     {s.view === "lab" &&
@@ -855,7 +955,21 @@ export function App({
                                 context={memoryInspectionContext()}
                             />
                         )}
-                    {!s.playV2 &&
+                    {/* Actor maintenance always targets the current head.
+                        Never put its write controls beside a historical V2 trace. */}
+                    {s.playV2 && s.trace.shown && maintenanceContext?.()?.actorRoot && (
+                        <p className="muted">
+                            Close the debugger to manage character memory at the
+                            current revision. Inspecting a trace does not change it.
+                        </p>
+                    )}
+                    {correctedMemorySelected && !correctedMemoryReady && !s.trace.shown && (
+                        <p role="status">
+                            Corrected timeline opened. Memory maintenance requires
+                            the current granted Story Lab actor context.
+                        </p>
+                    )}
+                    {(!s.playV2 || (!s.trace.shown && maintenanceContext?.()?.actorRoot)) &&
                         maintenance &&
                         maintenanceContext &&
                         selected && (
@@ -863,7 +977,16 @@ export function App({
                                 className="workspace-tool"
                                 open={s.view === "lab"}
                             >
-                                <summary>Memory maintenance</summary>
+                                <summary ref={memorySummary}>Memory maintenance</summary>
+                                {correctedMemoryReady && (
+                                    <p role="status">
+                                        Corrected timeline selected at its current accepted revision.
+                                        Read available actors, choose whose memory to prepare,
+                                        then read its status. Review and approve preparation
+                                        before processing each bounded chunk. Returning to the
+                                        original timeline retains its own memory.
+                                    </p>
+                                )}
                                 <MemoryMaintenancePanel
                                     maintenance={maintenance}
                                     context={maintenanceContext()}
@@ -995,7 +1118,12 @@ export function App({
                     )}
                     {s.playV2 && v2 ? (
                         <div id="v2-play" tabIndex={-1}>
-                            <TurnDebugger controller={c} state={s} />
+                            <TurnDebugger
+                                controller={c}
+                                state={s}
+                                v2={v2}
+                                v2State={scoped === v2.get() ? scoped : null}
+                            />
                             <ModelPanel controller={c} state={s} />
                             <V2PlayPanel
                                 controller={v2}
@@ -1008,10 +1136,10 @@ export function App({
                             />
                             <p className="muted">
                                 This timeline uses scoped native views. Legacy
-                                receipt inspection, inspection exports and
-                                derived-memory maintenance remain unavailable
-                                for this domain version until their shared
-                                adapters support it.
+                                receipt inspection and inspection exports remain
+                                unavailable for this domain version.
+                                {!maintenanceContext?.()?.actorRoot &&
+                                    " Character memory maintenance is available to a granted Story Lab session."}
                             </p>
                             <button
                                 disabled={!selected}
@@ -1423,10 +1551,13 @@ export function App({
                                         <option value="player">
                                             Rowan · player
                                         </option>
-                                        <option value="mira">Mira</option>
-                                        <option value="sable">
-                                            Sable · unwitnessed
-                                        </option>
+                                        {fixtureActorLenses.map(
+                                            ({ id, label }) => (
+                                                <option key={id} value={id}>
+                                                    {label}
+                                                </option>
+                                            ),
+                                        )}
                                     </select>
                                 </label>
                             )}

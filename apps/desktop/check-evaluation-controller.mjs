@@ -457,6 +457,16 @@ const cu = new EvaluationController(async (name, args) => {
         assert.equal(args.query.clientId, originalClient);
         return { ...curatedStatus, client_id: originalClient };
     }
+    if (args.action === "open" && args.query.runId === token) {
+        const second = structuredClone(curatedStatus);
+        second.run_id = token;
+        second.snapshot.report.cases.unshift({
+            ...second.snapshot.report.cases[0],
+            id: "mock-case-1",
+        });
+        second.completed_cases = second.snapshot.checkpointed_stories = 2;
+        return second;
+    }
     if (args.action === "evidence") {
         if (heldEvidence) return await heldEvidence;
         return badEvidence ?? evidence;
@@ -469,6 +479,12 @@ await cu.curatedShow();
 await cu.curatedStart("scripted");
 assert.equal(cu.get().pendingClient, originalClient);
 assert.equal(cu.get().curatedError, "EvaluationIo");
+const offeredOnce = curatedCalls.length;
+const pendingId = originalClient;
+await cu.curatedStart("scripted", null, "one");
+await cu.curatedStart("scripted", "spent-potion");
+assert.equal(curatedCalls.length, offeredOnce);
+assert.equal(cu.get().pendingClient, pendingId);
 await cu.curatedRecover();
 assert.equal(cu.get().curatedStatus.client_id, originalClient);
 assert.equal(cu.get().pendingClient, null);
@@ -488,6 +504,155 @@ const curatedMarkup = renderToStaticMarkup(
 assert(curatedMarkup.includes("&lt;img"));
 assert(!curatedMarkup.includes("<img"));
 assert(curatedMarkup.includes("not retained"));
+assert(curatedMarkup.includes("0 passed · 1 failed · 0 unsupported"));
+assert(curatedMarkup.includes("First canonical failure · spent-potion"));
+cu.keepCuratedReference();
+assert.equal(cu.get().curatedReference.id, "spent-potion");
+assert(!JSON.stringify(cu.get().curatedReference).includes(roleText));
+await cu.curatedOpen(token);
+assert.equal(cu.get().curatedStatus.run_id, token);
+assert.equal(cu.get().curatedReference.run, id);
+const comparisonHtml = (controller = cu) => renderToStaticMarkup(
+    createElement(EvaluationPanel, {
+        controller,
+        context: "curated|lab|omniscient",
+        allowed: true,
+    }),
+);
+assert(comparisonHtml().includes("All recorded check statuses match."));
+assert(comparisonHtml().includes("narration source unknown"));
+assert.deepEqual(Object.keys(cu.get().curatedReference.checks[0]).sort(), [
+    "id", "stage", "status", "turn",
+]);
+// Same total failures and state fingerprint, but a different assertion broke.
+const compareRun = structuredClone(curatedStatus);
+const [openCase] = compareRun.snapshot.report.cases;
+const [check] = openCase.checks;
+const other = { ...check, id: "gift-count" };
+openCase.checks.push(other);
+other.status = "passed";
+const compare = new EvaluationController(async (name, args) => {
+    if (name === "evaluation_catalog") return catalog;
+    if (args.action === "catalog") return curatedCatalog;
+    if (args.action === "open") return { ...structuredClone(compareRun), run_id: args.query.runId };
+    throw Error("unexpected comparison action");
+});
+compare.contextChanged("curated|lab|omniscient", true);
+await compare.show();
+await compare.curatedShow();
+await compare.curatedOpen(id);
+compare.keepCuratedReference();
+const openComparison = async () => {
+    await compare.curatedOpen(token);
+    return comparisonHtml(compare);
+};
+other.status = "failed";
+check.status = "passed";
+const difference = await openComparison();
+assert(difference.includes("Check differences (2)"));
+assert(difference.includes("failed → passed"));
+assert(difference.includes("passed → failed"));
+assert(difference.includes("State fingerprint matches"));
+assert(difference.includes("Review gift-count in the open run"));
+other.status = "unsupported";
+openCase.checks.push({ ...check, turn: null, id: "story-wide" });
+const partial = await openComparison();
+assert(partial.includes("passed → unsupported"));
+assert(partial.includes("missing → passed"));
+openCase.checks.push({ ...other });
+assert((await openComparison()).includes("Repeated checks or missing turn references"));
+openCase.checks.pop();
+other.turn = "foreign-turn";
+assert((await openComparison()).includes("Repeated checks or missing turn references"));
+compare.contextChanged("curated|play|player", false);
+assert.equal(compare.get().curatedReference, null);
+assert.equal(cu.get().curatedCase, "spent-potion");
+assert.equal(cu.get().curatedEvidence, null);
+assert.equal(cu.get().curatedTurn, null);
+// A retained checkpoint can remain readable after a later operation failed.
+// Its failure belongs to the run, whereas a bad evidence page belongs to one turn.
+const failedRun = structuredClone(curatedStatus);
+const [gift] = failedRun.snapshot.report.cases[0].turns;
+gift.intent = { kind: "free_text", value: { kind: "action", text: "Give <gift> to Mira." } };
+gift.repairs = 0;
+failedRun.snapshot.report.cases[0].turns.push({
+    ...gift,
+    id: "mock-turn-1",
+    intent: { kind: "choice", value: "second-choice" },
+    phase: "failed",
+    error: "Inventory",
+    narration: "Unaccepted text should stay hidden",
+});
+failedRun.phase = "error";
+failedRun.error = "EvaluationIo";
+failedRun.completed = false;
+failedRun.snapshot.completed = false;
+failedRun.snapshot.report.completed = false;
+const feedback = new EvaluationController(async (name, args) => {
+    if (name === "evaluation_catalog") return catalog;
+    if (args.action === "catalog") return curatedCatalog;
+    if (args.action === "open") return failedRun;
+    if (args.action === "evidence") return badEvidence ?? evidence;
+    throw Error("unexpected synthetic action");
+});
+const feedbackHtml = () => renderToStaticMarkup(
+    createElement(EvaluationPanel, {
+        controller: feedback,
+        context: "curated|lab|omniscient",
+        allowed: true,
+    }),
+);
+feedback.contextChanged("curated|lab|omniscient", true);
+await feedback.show();
+await feedback.curatedShow();
+await feedback.curatedOpen(id);
+assert(feedbackHtml().includes("EvaluationIo"));
+feedback.curatedSelectTurn("gift-0");
+const accepted = feedbackHtml();
+assert(accepted.includes("Give &lt;gift&gt; to Mira."));
+assert(accepted.includes("Repairs: 0"));
+assert(accepted.includes("&lt;img src=x onerror=alert(1)&gt;"));
+assert(!accepted.includes("<img"));
+feedback.curatedSelectTurn("mock-turn-1");
+const refused = feedbackHtml();
+assert(refused.includes("second-choice"));
+assert(!refused.includes("Unaccepted text should stay hidden"));
+assert(!refused.includes("Accepted narration"));
+assert(!refused.includes("Give &lt;gift&gt;"));
+feedback.curatedSelectTurn("gift-0");
+await feedback.curatedInspect();
+assert(feedback.get().curatedEvidence);
+const afterRead = feedbackHtml();
+badEvidence = structuredClone(evidence);
+badEvidence.evidence.revision = 2;
+await feedback.curatedInspect();
+const afterFailure = feedbackHtml();
+assert(afterFailure.includes("EvaluationInvalidReply"));
+assert(afterFailure.includes("spent-potion / gift-0"));
+assert.equal(feedback.get().curatedEvidence, null);
+feedback.curatedSelectTurn("");
+assert(!feedbackHtml().includes("EvaluationInvalidReply"), "unselected turn still displayed its old failure");
+assert(afterRead.includes("EvaluationIo"), "inspecting a retained turn hid the run failure");
+assert(afterFailure.includes("EvaluationIo"));
+assert(feedbackHtml().includes("EvaluationIo"));
+feedback.curatedSelectTurn("gift-0");
+await feedback.curatedInspect();
+feedback.curatedSelectCase("spent-potion");
+assert.equal(feedback.get().curatedEvidenceError, null);
+badEvidence = null;
+feedback.curatedSelectTurn("gift-0");
+await feedback.curatedInspect();
+assert(feedback.get().curatedEvidence);
+assert(!feedbackHtml().includes("EvaluationInvalidReply"));
+assert(feedbackHtml().includes("EvaluationIo"));
+feedback.contextChanged("curated|play|player", false);
+assert(!feedbackHtml().includes("Give &lt;gift&gt;"));
+assert.equal(feedback.get().curatedEvidence, null);
+assert.equal(feedback.get().curatedEvidenceError, null);
+assert.equal(feedback.get().curatedStatus, null);
+
+await cu.curatedOpen(id);
+cu.curatedSelectTurn("gift-0");
 for (const mutate of [
     (v) => (v.evidence.binding_sha256 = "d".repeat(64)),
     (v) => (v.run_id = token),
@@ -500,7 +665,7 @@ for (const mutate of [
     mutate(badEvidence);
     await cu.curatedInspect();
     assert.equal(cu.get().curatedEvidence, null);
-    assert.equal(cu.get().curatedError, "EvaluationInvalidReply");
+    assert.equal(cu.get().curatedEvidenceError, "EvaluationInvalidReply");
 }
 badEvidence = null;
 let releaseEvidence;
@@ -514,7 +679,9 @@ releaseRetirement();
 assert.equal(retiredSnapshots.length, 1);
 assert.equal(retiredSnapshots[0].shown, false);
 assert.equal(retiredSnapshots[0].curatedStatus, null);
+assert.equal(retiredSnapshots[0].curatedReference, null);
 assert.equal(retiredSnapshots[0].curatedEvidence, null);
+assert.equal(retiredSnapshots[0].curatedEvidenceError, null);
 releaseEvidence(evidence);
 await oldEvidence;
 assert.equal(cu.get().curatedEvidence, null);
@@ -562,6 +729,7 @@ const ownership = new EvaluationController(async (name, { action, query }) => {
         assert.equal(action, "lookup");
         return { ...curatedStatus, client_id: foreignRun };
     }
+    if (bindMode === "missing-request") throw Error("UnknownEvaluationRun");
     if (bindMode === "correct-lookup") {
         assert.equal(action, "lookup");
         return { ...curatedStatus, client_id: query.clientId };
@@ -636,6 +804,16 @@ await ownership.curatedOpen(id);
 await ownership.curatedResume();
 assert.equal(ownership.get().curatedStatus.run_id, id);
 assert.equal(ownership.get().curatedStatus.run_token, foreignRun);
+bindMode = "wrong-start-client";
+await ownership.curatedStart("scripted");
+const unconfirmed = ownership.get().pendingClient;
+assert.ok(unconfirmed);
+bindMode = "missing-request";
+await ownership.curatedOpen(id);
+assert.equal(ownership.get().pendingClient, unconfirmed);
+await ownership.curatedRecover();
+assert.equal(ownership.get().curatedError, "UnknownEvaluationRun");
+assert.equal(ownership.get().pendingClient, null);
 
 const curatedPollEntered = deferred(),
     curatedPoll = deferred(),

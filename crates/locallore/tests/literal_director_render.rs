@@ -452,6 +452,55 @@ fn packing_stops_at_first_nonfitting_older_whole_unit_without_backfill() {
     assert_eq!(b.selected_start(), a.selected_start());
 }
 
+#[test]
+fn wider_literal_history_keeps_a_larger_whole_suffix_for_both_passes() {
+    let mut e = engine();
+    for n in 0..11 {
+        let text = format!("utterance-{n}: {}", "\"".repeat(1500));
+        dialogue(&mut e, &format!("turn-{n}"), &text);
+    }
+    let s = source(&e);
+    let q = request(&e, PlayInputKind::Dialogue, "What did you hear?");
+    let standard = profile();
+    let mut wide = standard.clone();
+    wide.context_tokens = 8192;
+    let narrow = render(&e, &q, &s, &standard, DirectorPassV25::Initial);
+    let initial = render(&e, &q, &s, &wide, DirectorPassV25::Initial);
+    let repair = render(&e, &q, &s, &wide, DirectorPassV25::Repair);
+    assert_render(&initial, &s, &q, &wide, DirectorPassV25::Initial);
+    assert_render(&repair, &s, &q, &wide, DirectorPassV25::Repair);
+    assert!(initial.prompt().len() > 24_576);
+    assert!(initial.selected_units() > narrow.selected_units());
+    assert!(initial
+        .selected_provenance()
+        .ends_with(narrow.selected_provenance()));
+    assert_eq!(initial.selected_provenance(), repair.selected_provenance());
+    assert_eq!(initial.schema(), repair.schema());
+    assert!(director_repair_matches_v25(
+        initial.prompt(),
+        repair.prompt()
+    ));
+
+    wide.context_tokens = 16_384;
+    let wider_initial = render(&e, &q, &s, &wide, DirectorPassV25::Initial);
+    let wider_repair = render(&e, &q, &s, &wide, DirectorPassV25::Repair);
+    assert!(wider_initial.prompt().len() > 32_000);
+    assert_eq!(wider_initial.selected_units(), s.units().len());
+    assert!(wider_initial.selected_units() > initial.selected_units());
+    assert!(wider_initial
+        .selected_provenance()
+        .ends_with(initial.selected_provenance()));
+    assert_eq!(
+        wider_initial.selected_provenance(),
+        wider_repair.selected_provenance()
+    );
+    assert_eq!(wider_initial.schema(), wider_repair.schema());
+    assert!(director_repair_matches_v25(
+        wider_initial.prompt(),
+        wider_repair.prompt()
+    ));
+}
+
 fn assert_selection_cap_is_128_whole_newest_units_even_when_129_fit_shared_budget() {
     let mut e = engine();
     for n in 0..129 {

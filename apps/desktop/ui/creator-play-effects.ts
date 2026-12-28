@@ -49,6 +49,7 @@ const activityKinds = ["applied", "shared", "performed_by_companion"] as const;
 
 export type CreatorGameplay = {
     division?: {
+        source?: number;
         step: string;
         speaker: string;
         answer: string;
@@ -84,6 +85,10 @@ export type CreatorGameplay = {
     title: string;
     detail: string;
     source: number;
+    event_witnesses?: string[];
+    event_witness_ids?: string[];
+    heard_question_by?: string;
+    custody_source?: number;
     agreement?: number;
     conduct?: {
         kind: string;
@@ -214,6 +219,8 @@ export type CreatorState = {
     agreements?: {
         id: number;
         partner: string;
+        partner_id?: string;
+        promisor_id?: string;
         terms: string;
         status: (typeof agreementStatuses)[number];
         source: number;
@@ -392,6 +399,9 @@ export function parseCreatorState(value: unknown): CreatorState | undefined {
                 object(agreement) &&
                 source(agreement.id) &&
                 strings(agreement, ["partner", "terms"]) &&
+                [agreement.partner_id, agreement.promisor_id].every(
+                    (id) => id === undefined || (typeof id === "string" && id.length > 0),
+                ) &&
                 agreementStatuses.some(
                     (status) => status === agreement.status,
                 ) &&
@@ -484,9 +494,22 @@ export function parseCreatorEffects(
                 gameplayKinds.some((kind) => kind === entry.kind) &&
                 strings(entry, ["title", "detail"]) &&
                 source(entry.source) &&
+                optionalList(
+                    entry.event_witnesses,
+                    (name) => typeof name === "string" && name.length > 0,
+                ) &&
+                optionalList(entry.event_witness_ids, (id) => typeof id === "string" && id.length > 0) &&
+                (entry.custody_source === undefined ||
+                    (entry.title === "Known custody" && source(entry.custody_source) &&
+                        source(entry.source) && entry.custody_source < entry.source)) &&
+                (entry.heard_question_by === undefined ||
+                    (typeof entry.heard_question_by === "string" && entry.heard_question_by.length > 0 &&
+                        object(entry.division) && entry.division.step === "carry")) &&
                 (entry.agreement === undefined || source(entry.agreement)) &&
                 (entry.division === undefined || (object(entry.division) &&
                     strings(entry.division, ["step","speaker","answer","helper","helper_task","player_task"]) &&
+                    (entry.division.source === undefined || source(entry.division.source)) &&
+                    (entry.division.recipient == null || typeof entry.division.recipient === "string") &&
                     (entry.division.relay === undefined || (object(entry.division.relay) &&
                         strings(entry.division.relay, ["issuer", "recipient", "subject", "report"]) &&
                         (entry.division.relay.delivery === undefined || source(entry.division.relay.delivery)) &&

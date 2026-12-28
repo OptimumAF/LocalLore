@@ -245,6 +245,13 @@ async function verifyFrontend() {
             sourceRevision,
         });
     }
+    // A developer may have a private edition configured for packaging.
+    // Keep normal verification independent of those machine-local inputs.
+    const childEnv = { ...process.env };
+    for (const name of Object.keys(childEnv)) {
+        if (/^LOCALLORE_(FEATURED_TITLE|SHELF_TITLES)$/i.test(name))
+            delete childEnv[name];
+    }
     for (const args of [
         ["check-frontend-evidence-policy-review.mjs"],
         ["comparison-run-process-policy-check.mjs"],
@@ -330,9 +337,7 @@ async function verifyFrontend() {
                 process.execPath,
                 args,
                 {
-                    ...process.env,
-                    LOCALLORE_CHECK_OUTPUT_DIR:
-                        process.env.LOCALLORE_CHECK_OUTPUT_DIR,
+                    ...childEnv,
                     TEMP: path.join(
                         process.env.LOCALLORE_CHECK_OUTPUT_DIR,
                         "_tmp",
@@ -377,8 +382,9 @@ async function verifyFrontend() {
                 cwd: root,
                 stdio: "inherit",
                 shell: false,
+                windowsHide: true,
                 env: {
-                    ...process.env,
+                    ...childEnv,
                     LOCALLORE_CHECK_OUTPUT_DIR:
                         process.env.LOCALLORE_CHECK_OUTPUT_DIR ??
                         fileURLToPath(new URL("artifacts/checks/", root)),

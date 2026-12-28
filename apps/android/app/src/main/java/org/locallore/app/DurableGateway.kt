@@ -29,6 +29,9 @@ internal class DurableGateway(
     // Navigation IDs are an unresolved UI hint, never a saved engine/session.
     // Keep them through initialization failures, including failures after attach.
     private var pendingSelectionHint = initialScopeHint
+    // A live Library refresh should reopen its surviving selection. A missing
+    // target after deletion is an expected fallback, unlike a lost startup hint.
+    private var pendingReconcileScope: PlayDraftScope? = null
     private var startupNavigationRead = initialScopeHint != null || navigationStore == null
     private var selectionHintUnavailable = false
     override val durable = true
@@ -44,6 +47,7 @@ internal class DurableGateway(
     private var latestSnapshotRead: Any = Any()
     private var coherentPlayerSnapshot = false
     private var playerBinding: PlayerSnapshotBinding? = null
+    private var lastTurnMemory: PlayerTurnMemory? = null
     private data class PlayerReadOwner(val attachment: Any,val session: String,val scopeObject: JSONObject,val scope: PlayDraftScope)
     private fun invalidatePlayerSnapshot() = synchronized(playerMetadataLock) { coherentPlayerSnapshot=false }
     /** Called under playerMetadataLock. No native call or suspension is permitted in this guard. */
@@ -118,7 +122,11 @@ internal class DurableGateway(
                 StoryRecordProblem.STALE else StoryRecordProblem.UNAVAILABLE)
         }
         if (!current()) throw StoryRecordFailure(StoryRecordProblem.STALE)
-        return StoryRecordWire.decode(data, query, binding.observer)
+        val page = StoryRecordWire.decode(data, query, binding.observer)
+        return synchronized(playerMetadataLock) {
+            if (!current()) throw StoryRecordFailure(StoryRecordProblem.STALE)
+            page.copy(lastTurnMemory = lastTurnMemory?.explanation)
+        }
     }
     private fun scoped(op: String, pending: Pending? = null): JSONObject = command(op)
         .put("session", pending?.session ?: checkNotNull(session))
@@ -181,13 +189,28 @@ internal class DurableGateway(
     } catch (_: Exception) {
         throw WorkspaceFailure("Malformed")
     }
+    /** Refresh an import-only Library without creating a story or attaching a play session. */
+    override suspend fun unselectedCatalog(): SavedSnapshot {
+        val attachment = synchronized(playerMetadataLock) {
+            if (session != null || closed.get()) throw WorkspaceFailure("Stale")
+            playerAttachment
+        }
+        val workspace = workspace()
+        val stories = workspaceStories(workspace)
+        synchronized(playerMetadataLock) {
+            if (session != null || closed.get() || playerAttachment !== attachment) throw WorkspaceFailure("Stale")
+        }
+        return SavedSnapshot(0, "", emptyList(), workspace.getString("location"), 1, stories, null,
+            databaseSchemaVersion = workspace.getInt("database_schema_version"))
+    }
     private suspend fun openLibrary(
         allowCreate: Boolean,
         attachment: Any = synchronized(playerMetadataLock) { playerAttachment },
     ): SavedSnapshot {
         val workspace = workspace()
         val stories = workspaceStories(workspace)
-        val hint = pendingSelectionHint
+        val restoreHint = pendingSelectionHint
+        val hint = restoreHint ?: pendingReconcileScope
         val hintedRoot = hint?.let { candidate -> stories.singleOrNull { it.story == candidate.story } }
         val hintedTimeline = if (hintedRoot != null) {
             // Only native, strictly decoded active branch metadata can authorize resume.
@@ -196,7 +219,7 @@ internal class DurableGateway(
         } else null
         synchronized(playerMetadataLock) {
             if (playerAttachment !== attachment) throw WorkspaceFailure("Stale")
-            selectionHintUnavailable = hint != null && hintedTimeline == null
+            selectionHintUnavailable = restoreHint != null && hintedTimeline == null
             // Automatic bootstrap is one-time. The hint does not enable or retry it.
             mayAutoCreate = false
         }
@@ -222,6 +245,7 @@ internal class DurableGateway(
     private fun resolvedSelectionHint(saved: SavedSnapshot): SavedSnapshot {
         val unavailable = pendingSelectionHint != null && selectionHintUnavailable
         pendingSelectionHint = null
+        pendingReconcileScope = null
         selectionHintUnavailable = false
         return saved.copy(selectionRestoreUnavailable = unavailable)
     }
@@ -230,7 +254,17 @@ internal class DurableGateway(
         mayAutoCreate = false
         operation?.cancelled = true
         operation = null
-        val attachment = closeSession() ?: throw WorkspaceFailure("Stale")
+        val (expectedAttachment, previousScope) = synchronized(playerMetadataLock) {
+            playerAttachment to scope?.let { PlayDraftScope(it.getString("story"), it.getString("branch")) }
+        }
+        val attachment = closeSession(expectedAttachment) ?: throw WorkspaceFailure("Stale")
+        synchronized(playerMetadataLock) {
+            if (closed.get()) throw WorkspaceFailure("Closed")
+            if (playerAttachment !== attachment) throw WorkspaceFailure("Stale")
+            // Keep the exact scope through a failed catalog read and retry.
+            // The Library still decides whether this timeline can be resumed.
+            if (previousScope != null) pendingReconcileScope = previousScope
+        }
         return openLibrary(allowCreate = false, attachment = attachment)
     }
     private fun sessionHead(data: JSONObject, expected: PlayDraftScope, session: String? = null): Long {
@@ -271,9 +305,11 @@ internal class DurableGateway(
             if(closed.get())throw WorkspaceFailure("Closed")
             if (expectedAttachment != null && playerAttachment !== expectedAttachment) throw WorkspaceFailure("Stale")
             playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null
+            lastTurnMemory=null
             session=attachedSession; scope=attachedScope; revision=head; operation=null
             if (clearSelectionHint) {
                 pendingSelectionHint = null
+                pendingReconcileScope = null
                 selectionHintUnavailable = false
             }
         }
@@ -320,7 +356,9 @@ internal class DurableGateway(
             inventory = presentation.inventory, playerProfile = presentation.playerProfile)
         synchronized(playerMetadataLock) {
             requireCurrentRead()
-            playerBinding = bindPlayerSnapshot(owner.session, owner.scope, nativeObserver, playerBinding)
+            val binding = bindPlayerSnapshot(owner.session, owner.scope, nativeObserver, playerBinding)
+            lastTurnMemory = lastTurnMemory?.takeIf { it.matches(binding, presentation) }
+            playerBinding = binding
             revision = playerRevision
             textProvider = provider
             coherentPlayerSnapshot = true
@@ -412,6 +450,16 @@ internal class DurableGateway(
             "committed" -> {
                 val receipt = data.getJSONObject("receipt")
                 check(sameJson(receipt.getJSONObject("request"), pending.request))
+                synchronized(playerMetadataLock) {
+                    if (operation === pending && scope === pending.scope && session == pending.session) {
+                        val binding = playerBinding
+                        val play = receipt.optJSONObject("play")
+                        lastTurnMemory = if (binding != null && pending.mode == null && play != null &&
+                            textProvider == TextProvider.LOCAL)
+                            PlayerTurnMemory.decode(play, binding, pending.request.getLong("expected_revision"), pending.turn)
+                        else null
+                    }
+                }
                 DemoResult.Accepted(pending.request.getLong("expected_revision") + 1, "", receipt.getString("narration"))
             }
             "cancelled", "failed", "stale" -> {
@@ -509,6 +557,7 @@ internal class DurableGateway(
         val detached=synchronized(playerMetadataLock) {
             if (expectedAttachment != null && playerAttachment !== expectedAttachment) throw WorkspaceFailure("Stale")
             playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null
+            lastTurnMemory=null
             Triple(playerAttachment,session,scope?.let { PlayDraftScope(it.getString("story"),it.getString("branch")) })
         }
         if (detached.second != null) {
@@ -661,14 +710,25 @@ internal class DurableGateway(
         return snapshot()
     }
     override suspend fun resumeSaved(story: SavedStory): SavedSnapshot {
+        val requested = PlayDraftScope(story.story, story.branch)
         val currentAttachment = synchronized(playerMetadataLock) { playerAttachment }
         val attachment = release(expectedAttachment = currentAttachment) ?: throw WorkspaceFailure("Stale")
-        resumeSelection(PlayDraftScope(story.story, story.branch), attachment, clearSelectionHint = true)
+        synchronized(playerMetadataLock) {
+            if (closed.get()) throw WorkspaceFailure("Closed")
+            if (playerAttachment !== attachment) throw WorkspaceFailure("Stale")
+            // Release can succeed before Resume does. Retain only the requested
+            // scope for an explicit recovery through the validated Library.
+            pendingSelectionHint = requested
+            pendingReconcileScope = null
+            selectionHintUnavailable = false
+            startupNavigationRead = true
+        }
+        resumeSelection(requested, attachment, clearSelectionHint = true)
         return snapshot()
     }
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            synchronized(playerMetadataLock) { playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null }
+            synchronized(playerMetadataLock) { playerAttachment=Any(); coherentPlayerSnapshot=false; playerBinding=null; lastTurnMemory=null }
             operation?.cancelled=true; transport.close()
         }
     }

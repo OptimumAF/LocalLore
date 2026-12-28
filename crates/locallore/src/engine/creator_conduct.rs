@@ -475,7 +475,7 @@ fn role_reply(text: &str, recent: bool) -> Option<RoleReply> {
     {
         let role = names_check(w);
         let term = |list: &str| list.split_whitespace().any(|v| w.iter().any(|x| x == v));
-        let phrase = |p: &str| has_role_phrase(&w, p);
+        let phrase = |p: &str| has_role_phrase(w, p);
         let document = term("sign signature endorse loan lend borrow give publish send return")
             || phrase("put your name");
         let negative = term("no never decline refuse")
@@ -505,15 +505,15 @@ fn role_reply(text: &str, recent: bool) -> Option<RoleReply> {
             || matches!(w, [a,b] if matches!((a.as_str(),b.as_str()), ("yes","please") | ("please","do")
                 | ("go","ahead") | ("i","accept") | ("no","thanks") | ("not","now")))
             || w.len() <= 3 && (phrase("i ll pass") || phrase("please go ahead"));
-        let request = starts(&w, &["will", "you"])
-            || starts(&w, &["could", "you"])
-            || starts(&w, &["would", "you"])
-            || starts(&w, &["can", "you"])
-            || starts(&w, &["please"])
-            || starts(&w, &["take"])
-            || starts(&w, &["go", "ahead"])
-            || starts(&w, &["i", "want", "you"])
-            || starts(&w, &["yes"]);
+        let request = starts(w, &["will", "you"])
+            || starts(w, &["could", "you"])
+            || starts(w, &["would", "you"])
+            || starts(w, &["can", "you"])
+            || starts(w, &["please"])
+            || starts(w, &["take"])
+            || starts(w, &["go", "ahead"])
+            || starts(w, &["i", "want", "you"])
+            || starts(w, &["yes"]);
         if negative && (role || pronoun || short) {
             no = true;
         } else if short

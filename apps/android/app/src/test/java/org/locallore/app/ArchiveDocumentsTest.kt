@@ -53,6 +53,30 @@ class ArchiveDocumentsTest {
         assertEquals(3, output.writes)
         assertTrue(output.flushed)
         assertTrue(output.closed)
+
+        val changed = object : Sink() {
+            override fun flush() {
+                super.flush()
+                val altered = this.output.toByteArray()
+                altered[17000] = (altered[17000] + 1).toByte()
+                this.output.reset()
+                this.output.write(altered)
+            }
+        }
+        try { writeEmptyArchive(changed, bytes); fail("Different bytes at the same length reported success") }
+        catch (failure: ArchiveFailure) { assertEquals("Io", failure.category) }
+        assertTrue(changed.closed)
+
+        var scratch: ByteArray? = null
+        val partialRead = object : Sink() {
+            override fun readAt(position: Long, buffer: ByteArray, count: Int): Int {
+                scratch = buffer
+                return super.readAt(position, buffer, minOf(count, 3000))
+            }
+        }
+        writeEmptyArchive(partialRead, bytes)
+        assertTrue(checkNotNull(scratch).all { it == 0.toByte() })
+        assertTrue(partialRead.closed)
     }
 
     @Test fun cancellationAfterAPartialNewWriteClosesButNeverClaimsRollback() {
@@ -107,8 +131,12 @@ class ArchiveDocumentsTest {
     private open class Sink(private val initialSize: Long = 0, private val initialPosition: Long = 0) : ArchiveDocumentSink {
         val output = ByteArrayOutputStream()
         var closed = false; var flushed = false; var writes = 0
-        override fun size() = initialSize
-        override fun position() = initialPosition
+        override fun size() = initialSize + output.size()
+        override fun position() = initialPosition + output.size()
+        override fun readAt(position: Long, buffer: ByteArray, count: Int): Int {
+            output.toByteArray().copyInto(buffer, 0, position.toInt(), position.toInt() + count)
+            return count
+        }
         override fun write(bytes: ByteArray, offset: Int, count: Int) { writes++; output.write(bytes, offset, count) }
         override fun flush() { flushed = true }
         override fun close() { closed = true }

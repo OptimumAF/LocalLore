@@ -12,7 +12,7 @@ mod verified;
 pub use literal_source::{
     player_literal_transcript_v1_cancelled, LiteralTranscriptSourceV1, LiteralTranscriptUnitV1,
 };
-pub(crate) use policy::compile_for_director_cancelled;
+pub(crate) use policy::{compile_for_director_cancelled, DirectorMemoryProof};
 pub use policy::{
     compile_policy_cancelled, ConstructionDiagnostics, ContextPolicy, PolicyCompilation,
     TranscriptUnit, POLICY_COMPILER_VERSION,
@@ -29,6 +29,12 @@ pub use verified::{
 
 pub const COMPILER_VERSION: u16 = 1;
 pub const MAX_CONTEXT_BYTES: usize = 24_576;
+// The internal package also carries provenance and diagnostics that the
+// Director projection does not forward. Keep the existing 48 KiB tier through
+// 8K and scale its six bytes per token for larger validated Play profiles.
+const DIRECTOR_PACKAGE_BYTES_PER_TOKEN: usize = 6;
+const MAX_DIRECTOR_CONTEXT_BYTES: usize =
+    DIRECTOR_PACKAGE_BYTES_PER_TOKEN * crate::play::MAX_PLAY_CONTEXT_TOKENS as usize;
 const MAX_CANDIDATES: usize = 8192;
 const MAX_CANDIDATE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SELECTED: usize = 128;
@@ -56,6 +62,21 @@ impl Default for Budget {
             reserved_tokens: 512,
             recent_events: 4,
             optional_records: 16,
+        }
+    }
+}
+impl Budget {
+    pub(crate) fn for_director(context_tokens: u32) -> Self {
+        Self {
+            max_bytes: if context_tokens > crate::play::STANDARD_PLAY_CONTEXT_TOKENS {
+                DIRECTOR_PACKAGE_BYTES_PER_TOKEN
+                    * context_tokens.max(crate::play::LEGACY_WIDE_PLAY_CONTEXT_TOKENS) as usize
+            } else {
+                MAX_CONTEXT_BYTES
+            },
+            estimated_tokens: context_tokens,
+            reserved_tokens: 512.min(context_tokens.saturating_sub(1)),
+            ..Self::default()
         }
     }
 }
@@ -188,6 +209,10 @@ struct Candidate {
     sources: Vec<Source>,
     revision: u64,
 }
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Keep ephemeral transcript candidates inline during ranking."
+)]
 enum CandidatePayload {
     Row(Row),
     TranscriptUnit(TranscriptUnit),
@@ -388,11 +413,68 @@ fn identifiers(row: &Row) -> (BTreeSet<String>, BTreeSet<String>) {
     ids.extend(actors.iter().cloned());
     (ids, actors)
 }
-fn tokens(text: &str) -> BTreeSet<String> {
-    text.split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+// A mark attached to a name is part of the spelling. Splitting before it can
+// promote a different actor's ID, alias and supporting events to mandatory.
+fn token_char(c: char, current: bool) -> bool {
+    use unicode_general_category::{get_general_category, GeneralCategory};
+    c.is_alphanumeric()
+        || c == '-'
+        || c == '_'
+        || (current
+            && !c.is_ascii()
+            && matches!(
+                get_general_category(c),
+                GeneralCategory::NonspacingMark
+                    | GeneralCategory::SpacingMark
+                    | GeneralCategory::EnclosingMark
+            ))
+}
+fn tokens(text: &str, current: bool) -> BTreeSet<String> {
+    text.split(|c| !token_char(c, current))
         .filter(|s| !s.is_empty())
         .map(str::to_lowercase)
         .collect()
+}
+/// Find complete literal name mentions from the already eligible alias map.
+/// A contained shorter name is not an independent mention, but another
+/// occurrence outside that longer name remains eligible for resolution.
+fn maximal_alias_mentions<'a>(
+    aliases: &'a BTreeMap<String, BTreeSet<String>>,
+    query: &str,
+    cancel: &dyn Fn() -> bool,
+) -> Result<BTreeSet<&'a str>, CompileError> {
+    let part_of_name = |c| token_char(c, true);
+    let mut spans = Vec::new();
+    for name in aliases.keys() {
+        check(cancel)?;
+        if tokens(name, true).is_empty() {
+            continue;
+        }
+        for (start, _) in query.char_indices() {
+            if !query[start..].starts_with(name) {
+                continue;
+            }
+            let end = start + name.len();
+            if query[..start].chars().next_back().is_some_and(part_of_name)
+                || query[end..].chars().next().is_some_and(part_of_name)
+            {
+                continue;
+            }
+            spans.push((start, end, name.as_str()));
+        }
+    }
+    // Earlier starts and longer matches at the same start come first. An
+    // interval ending within a previous one is wholly contained by it.
+    spans.sort_unstable_by_key(|(start, end, _)| (*start, std::cmp::Reverse(*end)));
+    let mut furthest_end = 0;
+    let mut matched = BTreeSet::new();
+    for (_, end, name) in spans {
+        if end > furthest_end {
+            matched.insert(name);
+            furthest_end = end;
+        }
+    }
+    Ok(matched)
 }
 fn tags(row: &Row) -> &'static str {
     match row {
@@ -611,13 +693,20 @@ fn compile_inner_with_fit(
     if !construction.is_current() && engine.domain_version() != 1 {
         return Err(CompileError::Version);
     }
-    if let FitBasis::Director(frame) = fit_basis {
-        frame.validate_basis(request)?;
-    }
+    let (max_bytes, max_tokens) = match fit_basis {
+        FitBasis::DiagnosticWire => (MAX_CONTEXT_BYTES, Budget::default().estimated_tokens),
+        FitBasis::Director(frame) => {
+            frame.validate_basis(request)?;
+            (
+                MAX_DIRECTOR_CONTEXT_BYTES,
+                crate::play::MAX_PLAY_CONTEXT_TOKENS,
+            )
+        }
+    };
     let b = request.budget;
-    if !(1024..=MAX_CONTEXT_BYTES).contains(&b.max_bytes)
+    if !(1024..=max_bytes).contains(&b.max_bytes)
         || b.estimated_tokens == 0
-        || b.estimated_tokens > 4096
+        || b.estimated_tokens > max_tokens
         || b.reserved_tokens >= b.estimated_tokens
         || b.recent_events > 8
         || b.optional_records > 64
@@ -625,7 +714,7 @@ fn compile_inner_with_fit(
         || request.query.chars().any(char::is_control)
         || request.referenced_ids.len() > 16
         || request.referenced_ids.iter().any(|id| !valid_id(id))
-        || tokens(&request.query).len() > 64
+        || tokens(&request.query, construction.is_current()).len() > 64
     {
         return Err(CompileError::InvalidRequest);
     }
@@ -688,10 +777,10 @@ fn compile_inner_with_fit(
                 .insert(actor.clone());
         }
     }
-    let query_tokens = tokens(&request.query);
+    let query_tokens = tokens(&request.query, construction.is_current());
     let exact_query_tokens: BTreeSet<_> = request
         .query
-        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+        .split(|c| !token_char(c, construction.is_current()))
         .filter(|s| !s.is_empty())
         .collect();
     let query_words = request.query.to_lowercase();
@@ -705,18 +794,27 @@ fn compile_inner_with_fit(
             .filter(|id| exact_query_tokens.contains(id.as_str()))
             .cloned(),
     );
-    for (name, actors) in aliases {
+    // Compiler 1 retains the legacy substring matching and package bytes.
+    let maximal_aliases = construction
+        .is_current()
+        .then(|| maximal_alias_mentions(&aliases, &query_words, cancel))
+        .transpose()?;
+    for (name, actors) in &aliases {
         check(cancel)?;
-        let name_tokens = tokens(&name);
-        if !name_tokens.is_empty()
-            && name_tokens.is_subset(&query_tokens)
-            && query_words.contains(&name)
-        {
+        let matched = if let Some(maximal) = &maximal_aliases {
+            maximal.contains(name.as_str())
+        } else {
+            let name_tokens = tokens(name, false);
+            !name_tokens.is_empty()
+                && name_tokens.is_subset(&query_tokens)
+                && query_words.contains(name)
+        };
+        if matched {
             if actors.len() > 1 && !actors.iter().any(|id| references.contains(id)) {
                 return Err(CompileError::AmbiguousAlias);
             }
             if actors.len() == 1 {
-                references.extend(actors);
+                references.extend(actors.iter().cloned());
             }
         }
     }
@@ -922,7 +1020,7 @@ fn compile_inner_with_fit(
                 };
             }
             let exact = c.ids.intersection(&references).count() as u32;
-            let words = tokens(&format!("{} {}", c.encoded, c.row().map_or("transcript",tags)));
+            let words = tokens(&format!("{} {}", c.encoded, c.row().map_or("transcript",tags)), construction.is_current());
             let lexical = query_tokens.intersection(&words).count() as u32;
             let score = exact
                 .saturating_mul(10000)

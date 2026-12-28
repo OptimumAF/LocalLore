@@ -33,7 +33,7 @@ narrator request for the same story/branch/turn/revision/model profile. Identica
 polls return the cached result. A repair may change its bounded prompt while
 the same turn identity and schema remain fixed; a second repair is rejected before native work. A changed active prompt, role, schema, budget or
 scope is fenced with RetryMismatch and cancellation; another turn needs a new
-provider. Public model profile must match the pinned PROFILE constant. Roles are
+provider. The request profile must match the provider's profile. Roles are
 director/narrator, schema must be an object, output cap is1–350tokens/1–16384
 bytes. Role parent deadline is min(request deadline,60000ms); the shared pipeline
 separately owns its complete-turn/repair budget.
@@ -57,6 +57,31 @@ never treated as an accepted receipt by this adapter. Runtime Cancelled/Timeout/
 InvalidRequest map to engine Cancelled/Timeout/Rule; other runtime failures map
 to Provider while their fixed category remains in `last_failure()`. `metrics()`
 retains only bounded aggregate native metrics, no prompts or generated trace.
+
+## Configured Windows companions
+
+Build in separate Release directories with `native/llama-worker/build.ps1`.
+Pass `-ConfiguredWorker` for `locallore-model-worker-cpu.exe`; add `-Vulkan` for
+`locallore-model-worker-vulkan.exe`. These switches use the same pinned llama.cpp
+source. The default build still targets the pinned worker.
+
+`LocalRuntime::spawn_configured_owned_cancelled` takes the trusted native
+catalog's model length/digest, expected companion digest and context ceiling. It
+verifies and holds the files across worker startup. Call `load` for CPU or
+`load_vulkan` to obtain the validated adapter identity. Use `RuntimeProvider::new_profile`
+with the same profile ID used in engine requests.
+
+The companion accepts an exact ceiling of 4096–32768 tokens, up to the model's
+trained context. Vulkan fitting and the pre-map RAM/commit check estimate
+weights, cache and compute at that window.
+Host or device availability can change after this check. The worker rejects the
+actual formatted prompt plus its reserved reply when it exceeds the ceiling,
+even if llama.cpp rounds the allocation up. `ContextLimit` maps to the engine's
+Rule result and remains visible through `last_failure()`. The configured request
+frame is capped at 524,288 bytes (512 KiB) before its terminating LF; reply frames
+and Play role/output limits are unchanged.
+The companion accepts explicit non-thinking templates, including Gemma 3's,
+and runs with thinking disabled.
 
 Earlier Play-adapter verification used model-free processes only. Historical commands:
 

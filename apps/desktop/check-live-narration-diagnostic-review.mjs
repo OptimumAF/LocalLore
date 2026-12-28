@@ -952,6 +952,12 @@ for (const change of ["lens", "head"])
             const original = render(c, `trace-before-${change}`, previous);
             assert(original.includes(originalTurn));
             assert(original.includes("scene_first_person"));
+            const attempts = original.split("Retained attempts")[1].split("</table>")[0];
+            assert.equal(
+                attempts.match(/First reported issue · narration validation rejected · narration/g)?.length,
+                2,
+            );
+            assert.equal(attempts.match(/committed/g)?.length, 2);
 
             if (change === "lens") c.setObserver("mira");
             else {
@@ -966,6 +972,7 @@ for (const change of ["lens", "head"])
                 originalTurn,
                 "scene_first_person",
                 "Retained attempts",
+                "First reported issue",
                 "Compare accepted turn",
             ])
                 assert(!stale.includes(privateText));

@@ -220,6 +220,14 @@ function ScopedMemorySheet({
                                 : currentGoal || "No active goal."}
                         </p>
                     </section>
+                    {memory.goalSources.length > 0 && (
+                        <RecordList
+                            title="Goal history"
+                            entries={memory.goalSources}
+                            empty=""
+                            openTurn={openSource}
+                        />
+                    )}
                     <RecordList
                         title="Skills"
                         entries={memory.skills}
@@ -238,6 +246,22 @@ function ScopedMemorySheet({
                         empty="No relationship changes recorded."
                         openTurn={openSource}
                     />
+                    {memory.discoveries.length > 0 && (
+                        <RecordList
+                            title="What you discovered"
+                            entries={memory.discoveries}
+                            empty=""
+                            openTurn={openSource}
+                        />
+                    )}
+                    {memory.replies.length > 0 && (
+                        <RecordList
+                            title="What they told you"
+                            entries={memory.replies}
+                            empty=""
+                            openTurn={openSource}
+                        />
+                    )}
                     <PlayerNotes
                         storyId={play.scope.story}
                         sharedTitle={{

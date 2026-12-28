@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { editionLabel } from "./ListingMetadata";
 import type { ArchiveController } from "./archive-controller";
 import type { Controller } from "./controller";
 import type { Scope } from "./model";
@@ -6,7 +7,13 @@ import type { Scope } from "./model";
 function playerArchiveError(error: string) {
     switch (error) {
         case "Conflict":
-            return "This story is already in your library. Your existing save was kept.";
+            return "This campaign is already in your library. Your existing save was kept. Choose another file or open this one in a different library.";
+        case "IncompatibleEdition":
+            return "LocalLore could not verify this edition against your saved adventure. Choose its original edition to export the existing history.";
+        case "NativeTemplateRetirement":
+            return "The adventure's original identity is reserved or this backup cannot restore it here. Use Restore a removed adventure with the matching private backup, or import a copy into another profile.";
+        case "StoryActive":
+            return "This adventure is still open. Close it before trying to restore it.";
         case "Malformed":
         case "Integrity":
             return "This archive could not be verified. Choose another copy of the archive.";
@@ -35,21 +42,25 @@ export function ArchivePanel({
     context,
     allowed,
     onOpenImportedStory,
+    onOpenExistingStory,
     exportStory,
 }: {
     archive: ArchiveController;
     controller: Controller;
     exportStory?: {
         title: string;
+        editionCopyLabel?: string;
         capture: () => Promise<void>;
         preparing: boolean;
     };
     context: string;
     allowed: boolean;
     onOpenImportedStory?: (scope: Scope) => void;
+    onOpenExistingStory?: (story: string) => void;
 }) {
+    const current = useSyncExternalStore(c.subscribe, c.get, c.get);
     const s = useSyncExternalStore(a.subscribe, a.get, a.get),
-        play = c.get().play ?? c.get().playV2,
+        play = current.play ?? current.playV2,
         session = c.selected();
     const player = !!onOpenImportedStory || !!exportStory;
     if (!allowed || !a.matchesContext(context)) return null;
@@ -64,6 +75,20 @@ export function ArchivePanel({
             </button>
         );
     const p = s.preview?.preview;
+    const archiveEdition = s.preview?.title_edition;
+    const capturedTitleLabel = archiveEdition
+        ? `${editionLabel(archiveEdition.number)} · Title file ${archiveEdition.key.slice(-8)}`
+        : exportStory?.editionCopyLabel;
+    const restoreDigest = s.preview?.restore_file_sha256;
+    // A collected identity is a reservation only. A retained parent also
+    // appears in branch_heads and travels with the playable timelines.
+    const includesRemovedHistory = p?.retired_branch_ids?.some((branch) =>
+        Object.hasOwn(p.branch_heads, branch),
+    );
+    // Local preview only. A later commit in another window can still
+    // introduce a conflict, so native import remains authoritative.
+    const collision = s.preview?.kind === "import" &&
+        current.workspace?.stories.some(story => story.scope.story === p?.story_id);
     const currentPanel = () => a.matchesContext(context) && a.get().shown;
     const currentPreview = () =>
         currentPanel() && !a.get().busy && a.get().preview === s.preview;
@@ -76,9 +101,7 @@ export function ArchivePanel({
                 <>
                     <h3 id="archive-title">{exportStory.title}</h3>
                     <p>
-                        Take your named episodes, conversations and private
-                        story facts to another local library. Opening the file
-                        resumes this episode.
+                        This private copy includes every timeline and conversation. Changes after export stay in this Library.
                     </p>
                 </>
             ) : player ? (
@@ -90,7 +113,7 @@ export function ArchivePanel({
                 <>
                     <div className="panel-heading">
                         <h2 id="archive-title">Playable story archive</h2>
-                        <button onClick={() => currentPanel() && a.hide()}>
+                        <button disabled={a.awaitingImport()} onClick={() => currentPanel() && a.hide()}>
                             Close playable archive
                         </button>
                     </div>
@@ -162,7 +185,7 @@ export function ArchivePanel({
                     </>
                 )}
                 {exportStory ? (
-                    <button
+                    (exportStory.editionCopyLabel && s.preview) ? null : <button
                         type="button"
                         className="shell-primary"
                         disabled={s.busy || exportStory.preparing}
@@ -184,6 +207,18 @@ export function ArchivePanel({
                         {player
                             ? "Choose archive file…"
                             : "Choose playable archive to review"}
+                    </button>
+                )}
+                {onOpenImportedStory && !exportStory && (
+                    <button
+                        type="button"
+                        className="shell-secondary"
+                        disabled={s.busy}
+                        onClick={() => {
+                            if (currentPanel()) void a.previewImport(true);
+                        }}
+                    >
+                        Restore a removed adventure…
                     </button>
                 )}
                 {(!player || s.busy) && (
@@ -216,7 +251,9 @@ export function ArchivePanel({
                           ? "Waiting for you to choose a file."
                           : s.status?.phase === "validating" || !s.consent
                             ? "Reviewing archive…"
-                            : "Importing story…"}
+                            : restoreDigest
+                              ? "Restoring your adventure. Keep this window open until confirmation."
+                              : "Importing story…"}
                 </p>
             )}
             {!player && s.status && (
@@ -228,13 +265,18 @@ export function ArchivePanel({
             {p && (
                 <div className="archive-preview">
                     <h3>
-                        {player
-                            ? p.title
-                            : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
+                        {restoreDigest
+                            ? `Review original adventure restore: ${p.title}`
+                            : player
+                              ? p.title
+                              : `${s.preview!.kind === "import" ? "Review private import" : "Review captured export"}: ${p.title}`}
                     </h3>
+                    {capturedTitleLabel && (
+                        <p>Edition in this private archive: {capturedTitleLabel}.{exportStory && " Your original adventure stays on its current edition."}</p>
+                    )}
                     {player ? (
                         <dl>
-                            <dt>Timelines</dt>
+                            <dt>Playable timelines</dt>
                             <dd>
                                 {
                                     Object.keys(p.branch_heads).filter(
@@ -316,47 +358,110 @@ export function ArchivePanel({
                             )}
                         </>
                     )}
+                    {player && includesRemovedHistory && (
+                        <p>
+                            This file includes shared history from removed timelines
+                            that other timelines still need. Removed timelines stay closed.
+                        </p>
+                    )}
+                    {restoreDigest && (
+                        <dl>
+                            {player && (
+                                <>
+                                    <dt>Original saved identity</dt>
+                                    <dd>
+                                        <code>{p.story_id}</code>
+                                    </dd>
+                                    <dt>Original root branch</dt>
+                                    <dd>{p.root_branch}</dd>
+                                    <dt>Root revision</dt>
+                                    <dd>{p.branch_heads[p.root_branch]}</dd>
+                                </>
+                            )}
+                            <dt>Selected restore file SHA-256</dt>
+                            <dd>
+                                <code style={{ overflowWrap: "anywhere" }}>{restoreDigest}</code>
+                            </dd>
+                        </dl>
+                    )}
                     <p>{p.privacy_warning}</p>
                     <p>
-                        {exportStory
-                            ? "Import into a library that has never opened this title. Notes, draft messages and custom artwork live in your Player Data folder."
-                            : player
-                              ? "Import adds a story only if it is new to this library. Your existing saves stay as they are."
-                              : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
+                        {restoreDigest
+                            ? "Restore returns this previously removed adventure to its original saved identity in this library, using this exact private backup. Other saved adventures remain as they are."
+                            : exportStory
+                              ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. Personal notes and drafts stay in Player Data."
+                              : player
+                                ? "This private snapshot does not sync later changes. Existing saves stay as they are."
+                                : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}
                     </p>
-                    {player && <p>Confirm within ten minutes of previewing.</p>}
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={s.consent}
-                            disabled={s.busy}
-                            onChange={(e) => {
-                                if (currentPreview())
-                                    a.consent(e.target.checked);
-                            }}
-                        />{" "}
-                        {exportStory
-                            ? "I reviewed this private save and want to export all timelines."
-                            : player
-                              ? "I reviewed this archive and want to import the full private story."
-                              : "I reviewed this full-private snapshot and understand its identity and exclusions."}
-                    </label>
-                    <button
-                        type="button"
-                        className={player ? "shell-primary" : undefined}
-                        disabled={!s.consent || s.busy}
-                        onClick={() => {
-                            if (currentPreview() && s.consent) void a.confirm();
-                        }}
-                    >
-                        {exportStory
-                            ? "Choose folder and save adventure"
-                            : player
-                              ? "Import story"
-                              : s.preview!.kind === "export"
-                                ? "Choose folder and export exact snapshot"
-                                : "Confirm staged import"}
-                    </button>
+                    {collision ? (
+                        <>
+                            <p role="status">
+                                This library already has this campaign. Your current
+                                save will stay as it is. Choose another file above,
+                                or use a different library to play this snapshot.
+                            </p>
+                            {a.needsReopen(p.story_id) ? (
+                                <p role="alert">Restart LocalLore to read this campaign’s saved dialogue.</p>
+                            ) : onOpenExistingStory && (
+                                <button
+                                    type="button"
+                                    className="shell-secondary"
+                                    disabled={s.busy || !!current.pending}
+                                    onClick={() => {
+                                        if (!currentPreview() || c.get().pending || c.get().disposed) return;
+                                        const story = p.story_id;
+                                        if (c.get().workspace?.stories.some(row => row.scope.story === story))
+                                            onOpenExistingStory(story);
+                                    }}
+                                >
+                                    Continue my local campaign
+                                </button>
+                            )}
+                        </>
+                    ) : (
+                        <>
+                            {player && <p>Confirm within ten minutes of previewing.</p>}
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={s.consent}
+                                    disabled={s.busy}
+                                    onChange={(e) => {
+                                        if (currentPreview())
+                                            a.consent(e.target.checked);
+                                    }}
+                                />{" "}
+                                {exportStory
+                                    ? capturedTitleLabel
+                                        ? `I reviewed this private save and want to export all timelines with ${capturedTitleLabel}.`
+                                        : "I reviewed this private save and want to export all timelines."
+                                    : restoreDigest
+                                      ? "I want to restore this exact private adventure to its original saved identity in this library."
+                                      : player
+                                        ? "I reviewed this archive and want to import the full private story."
+                                        : "I reviewed this full-private snapshot and understand its identity and exclusions."}
+                            </label>
+                            <button
+                                type="button"
+                                className={player ? "shell-primary" : undefined}
+                                disabled={!s.consent || s.busy}
+                                onClick={() => {
+                                    if (currentPreview() && s.consent) void a.confirm();
+                                }}
+                            >
+                                {exportStory
+                                    ? "Choose folder and save adventure"
+                                    : restoreDigest
+                                      ? "Restore original adventure"
+                                      : player
+                                        ? "Import story"
+                                        : s.preview!.kind === "export"
+                                          ? "Choose folder and export exact snapshot"
+                                          : "Confirm staged import"}
+                            </button>
+                        </>
+                    )}
                 </div>
             )}
             {s.error && (
@@ -377,8 +482,11 @@ export function ArchivePanel({
             {player && !s.error && s.result?.status === "cancelled" && (
                 <p role="status">File selection cancelled.</p>
             )}
+            {player && !s.error && s.result?.status === "restored" && (
+                <p role="status">{s.notice}</p>
+            )}
             {player && !s.error && s.result?.status === "imported" && (
-                <p role="status">Story added to your library.</p>
+                <p role="status">{s.notice}</p>
             )}
             {s.result?.status === "exported" && s.result.location && (
                 <p className="storage-path">
@@ -397,26 +505,31 @@ export function ArchivePanel({
                     Partial export cleanup incomplete in the selected folder.
                 </p>
             )}
-            {s.result?.status === "imported" && s.result.root && (
-                <button
-                    type="button"
-                    className={player ? "shell-primary" : undefined}
-                    disabled={player && s.busy}
-                    onClick={() => {
-                        const root = s.result?.root;
-                        if (
-                            !root ||
-                            !currentPanel() ||
-                            a.get().result !== s.result
-                        )
-                            return;
-                        if (onOpenImportedStory) onOpenImportedStory(root);
-                        else void c.resume(root);
-                    }}
-                >
-                    Open imported story
-                </button>
-            )}
+            {(s.result?.status === "imported" ||
+                s.result?.status === "restored") &&
+                s.result.root &&
+                !a.needsReopen(s.result.root.story) && (
+                    <button
+                        type="button"
+                        className={player ? "shell-primary" : undefined}
+                        disabled={player && s.busy}
+                        onClick={() => {
+                            const root = s.result?.root;
+                            if (
+                                !root ||
+                                !currentPanel() ||
+                                a.get().result !== s.result
+                            )
+                                return;
+                            if (onOpenImportedStory) onOpenImportedStory(root);
+                            else void c.resume(root);
+                        }}
+                    >
+                        {s.result.status === "restored"
+                            ? "Open restored adventure"
+                            : "Open imported story"}
+                    </button>
+                )}
             {!player && (
                 <p>
                     Private export files remain where you save them. A process

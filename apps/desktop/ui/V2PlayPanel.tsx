@@ -4,6 +4,8 @@ import { sameScope } from "./model";
 import type { Action, FakeMode } from "./model";
 import type { V2BoundPage, V2PlayController } from "./v2-play-controller";
 import type { RowV2, SourceV2, ViewV2 } from "./v2-view-model";
+import { V2EventEvidence } from "./V2EventEvidence";
+import { listenerAttribution, ReceiptLoans, RecordedContext, V2ReceiptProvenance } from "./V2ReceiptProvenance";
 
 const views: ViewV2[] = [
     "profiles",
@@ -337,7 +339,7 @@ function NativeRow({
                         Participants: {row.event.participants.join(", ")} ·
                         witnesses: {row.event.witnesses.join(", ")}
                     </p>
-                    <pre>{JSON.stringify(row.event.consequence, null, 2)}</pre>
+                    <V2EventEvidence effect={row.event.consequence} />
                 </>
             ) : row.kind === "knowledge" ? (
                 <>
@@ -457,8 +459,20 @@ export function V2PlayPanel({
               : words(c.observer.kind);
     const inspection = state.inspection;
     const displayedReceipt = state.receipt;
+    const listener = displayedReceipt && listenerAttribution(displayedReceipt);
     const originalRequest = (state.pending ?? state.uncertain)?.request;
     const renderedSnapshot = state.snapshot;
+    const receiptSnapshot =
+        c.view === "play" &&
+        c.observer.kind === "player" &&
+        displayedReceipt &&
+        renderedSnapshot &&
+        renderedSnapshot.player.observer === c.player &&
+        renderedSnapshot.revision === c.revision &&
+        sameScope(renderedSnapshot.scope, c.scope) &&
+        sameScope(displayedReceipt.request.scope, c.scope)
+            ? renderedSnapshot
+            : null;
     const paging = state.inspectionPaging;
     const renderedNextCursor = inspection?.page.next_cursor ?? null;
     const sameInspectionOwner = () => {
@@ -580,7 +594,17 @@ export function V2PlayPanel({
                         from r{originalRequest.expected_revision}
                     </p>
                 )}
-                {state.error && <p role="alert">{state.error}</p>}
+                {state.error && (
+                    <p role="alert">
+                        {state.error === "ClarificationRequired"
+                            ? c.playMode === "local" && c.inputKind === "dialogue"
+                                ? "Nothing was said. Check that the person you named is here and that the name identifies one listener. Your draft is still here."
+                                : "No action taken. Which single action do you want to try? For a handoff, include the item and who should receive it. Choose Dialogue to discuss it first."
+                            : state.error === "Inventory"
+                              ? "The action didn’t change your inventory. Check what you hold and the full quantity. A borrowed item can only go back to its lender."
+                              : state.error}
+                    </p>
+                )}
                 {inspection && (
                     <p aria-label="Displayed inspection context">
                         Read-only {words(inspection.query.view)} · selected head
@@ -590,7 +614,7 @@ export function V2PlayPanel({
                     </p>
                 )}
             </header>
-            {state.notice && (
+            {state.notice && state.notice !== state.error && (
                 <p role="status">
                     {state.status && state.notice === state.status.phase
                         ? `Last Rust acknowledgement: ${state.notice}`
@@ -913,7 +937,29 @@ export function V2PlayPanel({
                         {displayedReceipt.request.expected_revision} → r
                         {displayedReceipt.events.at(-1)?.sequence}
                     </p>
+                    {listener?.received && (
+                        <p>Handed to {listener.speaker} · {listener.received.replace(/[-_]/g, " ")}</p>
+                    )}
+                    {listener && (
+                        <strong>
+                            {listener?.speaker}
+                            {listener?.quote ? " · Quoting you" : " · Reply"}
+                        </strong>
+                    )}
                     <p className="record-value">{displayedReceipt.narration}</p>
+                    {receiptSnapshot && !busy && !state.readBusy && (
+                        <ReceiptLoans receipt={displayedReceipt} snapshot={receiptSnapshot} />
+                    )}
+                    <V2ReceiptProvenance receipt={displayedReceipt} />
+                    {receiptSnapshot &&
+                        displayedReceipt.play?.context !== undefined && (
+                            <RecordedContext
+                                title="Memory coverage on this turn"
+                                receipt={displayedReceipt}
+                                domain={receiptSnapshot.domain_version}
+                                observer={c.player}
+                            />
+                        )}
                     <button
                         disabled={
                             c.observer.kind !== "player" ||
@@ -953,7 +999,11 @@ export function V2PlayPanel({
                     </details>
                 </section>
             )}
-            <section aria-label="Read-only V2 inspector">
+            <section
+                id="v2-turn-inspector"
+                tabIndex={-1}
+                aria-label="Read-only V2 inspector"
+            >
                 <h3>Inspect · {observer}</h3>
                 <form
                     onSubmit={(event) => {

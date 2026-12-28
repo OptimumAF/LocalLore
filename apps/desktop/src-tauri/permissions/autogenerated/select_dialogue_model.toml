@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-select-dialogue-model"
+description = "Enables the select_dialogue_model command without any pre-configured scope."
+commands.allow = ["select_dialogue_model"]
+
+[[permission]]
+identifier = "deny-select-dialogue-model"
+description = "Denies the select_dialogue_model command without any pre-configured scope."
+commands.deny = ["select_dialogue_model"]

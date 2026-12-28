@@ -30,7 +30,12 @@ export function readReaderBookmark(
     key: string,
     revision: number,
 ): ReaderBookmark | null {
-    const value = getPlayerPreferenceEdit(key).value;
+    // A quick return from Library can precede the next preference write.
+    // An explicit null means the reader has already jumped to the latest turn.
+    const queued = pending.get(key);
+    const value = queued?.revision === revision && queued.next !== undefined
+        ? queued.next
+        : getPlayerPreferenceEdit(key).value;
     if (!value) return null;
     try {
         const mark = JSON.parse(value);
@@ -87,7 +92,8 @@ export function revealNewReaderReply(area: HTMLDivElement) {
     }
 }
 
-const pending = new Map<string, { revision: number; next?: () => void }>();
+type BookmarkWrite = { revision: number; next?: string | null };
+const pending = new Map<string, BookmarkWrite>();
 const writeIntervalMs = 180;
 
 export function captureReadingPlace(
@@ -123,37 +129,33 @@ export function rememberReaderBookmark(
 ) {
     const top = Math.max(0, Math.round(area.scrollTop));
     if (!validOffset(top)) return;
-    const write = () => {
-        let value: string | null = null;
-        if (!nearLatest) {
-            const bookmark = captureReadingPlace(area, revision, top);
-            value = JSON.stringify(bookmark);
-        }
-        if (getPlayerPreferenceEdit(key).value !== value)
-            void writePlayerPreference(key, value).catch(() => {});
+    // Capture the visible turn before navigation detaches the pane or a
+    // resize reflows its lines. Only the preference write is deferred.
+    const value = nearLatest ? null : JSON.stringify(captureReadingPlace(area, revision, top));
+    const write = (current: string | null) => {
+        if (getPlayerPreferenceEdit(key).value !== current)
+            void writePlayerPreference(key, current).catch(() => {});
     };
     const scheduled = pending.get(key);
     if (scheduled) {
         if (scheduled.revision <= revision) {
             scheduled.revision = revision;
-            scheduled.next = write;
+            scheduled.next = value;
         }
         return;
     }
-    const scheduledWrite: NonNullable<ReturnType<typeof pending.get>> = {
-        revision,
-    };
+    const scheduledWrite: BookmarkWrite = { revision };
     pending.set(key, scheduledWrite);
     const flush = () => {
         const next = scheduledWrite.next;
-        if (!next) {
+        if (next === undefined) {
             pending.delete(key);
             return;
         }
         scheduledWrite.next = undefined;
-        next();
+        write(next);
         setTimeout(flush, writeIntervalMs);
     };
-    write();
+    write(value);
     setTimeout(flush, writeIntervalMs);
 }

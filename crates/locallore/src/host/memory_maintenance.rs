@@ -1,7 +1,23 @@
 // Copyright 2026 LocalLore contributors. SPDX-License-Identifier: Apache-2.0
 //! Explicit native-only maintenance. No serialized job capability or scheduler.
 use super::{Host, Scope};
+use crate::memory_coverage::ACTOR_OBSERVATION_SUMMARY_VERSION;
 use serde::Serialize;
+
+pub const MAX_ACTOR_MEMORY_CHOICES: usize = 24;
+
+/// Native Story Lab selection. Renderer requests cannot construct this target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ActorMemoryTarget {
+    pub observer: String,
+    pub summary_version: u16,
+}
+
+#[derive(Serialize)]
+pub struct ActorMemoryChoice {
+    pub observer: String,
+    pub label: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,6 +142,94 @@ impl Host {
         action: MaintenanceAction,
         cancel: &dyn Fn() -> bool,
     ) -> Result<MaintenanceReply, MaintenanceError> {
+        self.dispatch_memory_maintenance(session, scope, expected_head, action, None, cancel)
+    }
+
+    /// Derive the maintenance choices from the selected accepted Domain2
+    /// branch. The inspection lens is never an input to this authorization.
+    pub fn actor_memory_choices(
+        &self,
+        session: &str,
+        scope: &Scope,
+        expected_head: u64,
+    ) -> Result<Vec<ActorMemoryChoice>, MaintenanceError> {
+        if !self.story_lab_granted() {
+            return Err(MaintenanceError::Unsupported);
+        }
+        let mut state = self.state.lock().map_err(|_| MaintenanceError::Internal)?;
+        let selected = &state
+            .sessions
+            .get(session)
+            .ok_or(MaintenanceError::Closed)?
+            .engine;
+        if selected.scope() != scope {
+            return Err(MaintenanceError::Scope);
+        }
+        if selected.revision() != expected_head {
+            return Err(MaintenanceError::Stale);
+        }
+        if selected.domain_version() != 2 {
+            return Err(MaintenanceError::Unsupported);
+        }
+        let actors = &selected.state().actors;
+        if actors.len() > MAX_ACTOR_MEMORY_CHOICES {
+            return Err(MaintenanceError::TooLarge);
+        }
+        let choices = actors
+            .iter()
+            .map(|(observer, actor)| ActorMemoryChoice {
+                observer: observer.clone(),
+                label: actor
+                    .name
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(32)
+                    .collect(),
+            })
+            .collect();
+        let port = state
+            .persistence
+            .as_mut()
+            .ok_or(MaintenanceError::Unsupported)?;
+        port.validate_scope(scope)
+            .map_err(|error| MaintenanceError::from_port(&error))?;
+        Ok(choices)
+    }
+
+    /// For a trusted local Story Lab owner only. Play keeps its selected-player
+    /// maintenance contract and cannot supply an actor or packet version.
+    pub fn actor_memory_maintenance(
+        &self,
+        session: &str,
+        scope: &Scope,
+        expected_head: u64,
+        action: MaintenanceAction,
+        target: &ActorMemoryTarget,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<MaintenanceReply, MaintenanceError> {
+        if !self.story_lab_granted() || target.summary_version != ACTOR_OBSERVATION_SUMMARY_VERSION
+        {
+            return Err(MaintenanceError::Unsupported);
+        }
+        self.dispatch_memory_maintenance(
+            session,
+            scope,
+            expected_head,
+            action,
+            Some(target),
+            cancel,
+        )
+    }
+
+    fn dispatch_memory_maintenance(
+        &self,
+        session: &str,
+        scope: &Scope,
+        expected_head: u64,
+        action: MaintenanceAction,
+        target: Option<&ActorMemoryTarget>,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<MaintenanceReply, MaintenanceError> {
         let observed = std::cell::Cell::new(false);
         let safe_cancel = || {
             if !observed.get() {
@@ -160,7 +264,16 @@ impl Host {
             port.validate_scope(scope)
                 .map_err(|error| MaintenanceError::from_port(&error))?;
             check_cancel(&safe_cancel)?;
-            port.memory_maintenance(&selected, expected_head, action, &safe_cancel)
+            match target {
+                Some(target) => port.actor_memory_maintenance(
+                    &selected,
+                    expected_head,
+                    action,
+                    target,
+                    &safe_cancel,
+                ),
+                None => port.memory_maintenance(&selected, expected_head, action, &safe_cancel),
+            }
         }))
         .map_err(|_| MaintenanceError::Internal)??;
         if observed.get() {

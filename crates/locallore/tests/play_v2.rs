@@ -281,7 +281,65 @@ fn dialogue_preserves_player_words_and_cannot_turn_into_a_gift_or_rewrite_the_qu
         };
         let properties = &schema["properties"]["commands"]["items"]["oneOf"][0]["properties"];
         assert_eq!(properties["text"]["const"], "Hello Mira");
-        assert_eq!(properties["audience"]["items"]["enum"], json!(["mira"]));
+        assert_eq!(properties["audience"]["const"], json!(["mira"]));
+    }
+}
+
+#[test]
+fn named_speech_requires_one_present_listener_for_the_whole_address() {
+    let mut original = engine().seed().clone();
+    original.actors.get_mut("player").unwrap().location = "pier".into();
+    for (text, colocated, allowed) in [
+        ("Oren, do you still need this brass key?", false, true),
+        ("Who should I talk to about Mira, Oren?", false, true),
+        ("I ask Oren about the weather.", false, true),
+        ("Hey, Mira! Can you hear me?", false, false),
+        ("Would you listen, Mira?", false, false),
+        ("Oren, can you check this, Mira?", false, false),
+        ("Oren, can you check this, sable?", false, false),
+        ("Oren, can you check this?", true, false),
+    ] {
+        let mut seed = original.clone();
+        if colocated {
+            seed.actors.get_mut("sable").unwrap().location = "pier".into();
+        }
+        let mut e = Engine::new(seed).unwrap();
+        let request = e.request(
+            "named-speech",
+            Intent::FreeText {
+                kind: PlayInputKind::Dialogue,
+                text: text.into(),
+            },
+        );
+        let mut p = Script::new(vec![
+            json!({"commands":[{"op":"say","text":text,"audience":["oren"]}]}),
+            json!({"text":"You speak to Oren.","event_ids":[1],"speaker":"narrator"}),
+        ]);
+        let result = play::execute(
+            &mut e,
+            &request,
+            &mut p,
+            &Cancellation::default(),
+            &profile(),
+        );
+        if !allowed {
+            assert_eq!(result, Err(Error::ClarificationRequired), "{text}");
+            assert!(p.seen.is_empty(), "{text}");
+            assert_eq!(e.revision(), 0);
+            continue;
+        }
+        let receipt = result.unwrap_or_else(|err| panic!("{text}: {err:?}"));
+        let Effect::Said(claim) = receipt.events()[0].outcome() else {
+            panic!("expected speech");
+        };
+        assert_eq!(claim.text, text);
+        assert_eq!(claim.audience, BTreeSet::from(["oren".into()]));
+        assert_eq!(e.state().items["brass-key"].owner, "player");
+        let Input::Structured { schema, .. } = &p.seen[0].input else {
+            panic!("expected structured dialogue");
+        };
+        let fields = &schema["properties"]["commands"]["items"]["oneOf"][0]["properties"];
+        assert_eq!(fields["audience"]["const"], json!(["oren"]));
     }
 }
 
@@ -301,6 +359,11 @@ fn spoken_claim_contents_do_not_reach_narration_or_become_established_truth() {
         json!({"text":"You speak quietly to your listener.","event_ids":[1],"speaker":"narrator"}),
     ]);
     play::execute(&mut e, &r, &mut p, &Cancellation::default(), &profile()).unwrap();
+    let Input::Structured { schema, .. } = &p.seen[0].input else {
+        panic!("structured dialogue")
+    };
+    let properties = &schema["properties"]["commands"]["items"]["oneOf"][0]["properties"];
+    assert_eq!(properties["audience"]["items"]["enum"], json!(["mira"]));
     let Input::Structured { prompt, .. } = &p.seen[1].input else {
         panic!("narrator")
     };

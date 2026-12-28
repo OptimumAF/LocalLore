@@ -12,11 +12,11 @@ enum class TextProvider(val label: String) {
 }
 internal const val MAX_PLAY_INPUT_BYTES = 2048
 internal fun validPlayInput(input: PlayInput) = input.text.isNotBlank() &&
-    validUnicode(input.text) &&
+    validPlayUnicode(input.text) &&
     input.text.toByteArray(Charsets.UTF_8).size <= MAX_PLAY_INPUT_BYTES &&
     input.text.none { it.isISOControl() && it != '\n' && it != '\t' }
 
-private fun validUnicode(text: String): Boolean {
+internal fun validPlayUnicode(text: String): Boolean {
     var i = 0
     while (i < text.length) {
         val c = text[i++]

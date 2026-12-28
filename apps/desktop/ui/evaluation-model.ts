@@ -100,6 +100,9 @@ const integer = (v: unknown, max = Number.MAX_SAFE_INTEGER) =>
 const guid = (v: unknown) =>
     typeof v === "string" &&
     /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(v);
+export function pendingCuratedClient(value: string | null) {
+    return guid(value) ? value : null;
+}
 const status = (v: unknown) =>
     ["passed", "failed", "unsupported"].includes(String(v));
 export function decodeEvaluationStatus(v: unknown): EvaluationStatus {

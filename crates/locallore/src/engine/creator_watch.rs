@@ -144,7 +144,7 @@ fn requested_reader(
                 let active = rest
                     .iter()
                     .find(|t| {
-                        !matches!(
+                        !(matches!(
                             t.as_str(),
                             "will"
                                 | "could"
@@ -161,10 +161,23 @@ fn requested_reader(
                                 | "independent"
                                 | "please"
                                 | "and"
-                        ) && !(negotiated && matches!(t.as_str(),
-                            "be" | "become" | "becomes" | "serve" | "act" | "only" | "sole"
-                            | "designated" | "named" | "person" | "one" | "do" | "own" | "the"
-                        ))
+                        ) || negotiated
+                            && matches!(
+                                t.as_str(),
+                                "be" | "become"
+                                    | "becomes"
+                                    | "serve"
+                                    | "act"
+                                    | "only"
+                                    | "sole"
+                                    | "designated"
+                                    | "named"
+                                    | "person"
+                                    | "one"
+                                    | "do"
+                                    | "own"
+                                    | "the"
+                            ))
                     })
                     .is_some_and(|t| action(t));
                 let assigned = before
@@ -524,8 +537,13 @@ pub(super) fn resolve(
         // A question after a handoff need not undo the action just described.
         // Inspect the document and the transfer verb in the same asserted clause.
         let negotiated = recipe.negotiated_watch();
-        let delivery = negotiated.then(|| conversation::delivery(text, recipe, &actor.name, engine)).flatten();
-        let followup = delivery.as_ref().map(|d| d.question.as_slice()).unwrap_or_default();
+        let delivery = negotiated
+            .then(|| conversation::delivery(text, recipe, &actor.name, engine))
+            .flatten();
+        let followup = delivery
+            .as_ref()
+            .map(|d| d.question.as_slice())
+            .unwrap_or_default();
         let handoff_clause = if negotiated {
             delivery.as_ref().map(|d| d.document.clone())
         } else if recipe.witnessed_duties() {
@@ -538,7 +556,9 @@ pub(super) fn resolve(
                     && has_any(&w, "handoff report note account terms finding evidence signed countersign permission approval instruction order plan proposal initials initialled initialed check"))
                     .then_some(w)
             })
-        } else { None };
+        } else {
+            None
+        };
         let sharing = if recipe.witnessed_duties() {
             handoff_clause.is_some()
         } else if directed {
@@ -548,19 +568,29 @@ pub(super) fn resolve(
         } else {
             term("show bring hand give read pass unfold present relay share deliver carry") && term("handoff report note account terms finding evidence signed countersign permission approval instruction order plan")
         };
-        let document = |names: &str| handoff_clause.as_ref().map_or_else(|| term(names), |w| has_any(w, names));
+        let document = |names: &str| {
+            handoff_clause
+                .as_ref()
+                .map_or_else(|| term(names), |w| has_any(w, names))
+        };
         let attributed_to = |name: &str, type_words: &str| {
-            !negotiated || handoff_clause.as_ref().is_some_and(|doc| {
-                conversation::compatible_source(engine, doc, name, type_words)
-            })
+            !negotiated
+                || handoff_clause.as_ref().is_some_and(|doc| {
+                    conversation::compatible_source(engine, doc, name, type_words)
+                })
         };
         let shares_proposal = if recipe.declared_operations() {
-            handoff_clause.as_deref().is_some_and(conversation::proposal_copy)
+            handoff_clause
+                .as_deref()
+                .is_some_and(conversation::proposal_copy)
         } else {
             sharing
         };
-        let shows_check = sharing && document("initials initialled initialed check countersign")
-            && f.checked_by.as_ref().is_none_or(|name| attributed_to(name, "initials check countersign"));
+        let shows_check = sharing
+            && document("initials initialled initialed check countersign")
+            && f.checked_by
+                .as_ref()
+                .is_none_or(|name| attributed_to(name, "initials check countersign"));
         let shows_handoff = sharing
             && attributed_to(&old.keeper, "handoff report finding terms")
             && (!directed
@@ -571,9 +601,14 @@ pub(super) fn resolve(
                     && document("signed note account terms"));
         let shows_instruction = sharing
             && if negotiated {
-                document("instruction approval permission order authorization directive") &&
-                    attributed_to(authority_name, "instruction approval permission order authorization directive")
-            } else { !directed || document("instruction approval permission order signed countersign") };
+                document("instruction approval permission order authorization directive")
+                    && attributed_to(
+                        authority_name,
+                        "instruction approval permission order authorization directive",
+                    )
+            } else {
+                !directed || document("instruction approval permission order signed countersign")
+            };
         let asks_about_work = job || directed && permission_topic || term("status help advice evidence recommend decide decision ready happen happened waiting problem need needs now check volunteer suggest ideas news stand minute");
         let grounded = words(&rule.problem)
             .chain(words(&rule.evidence))
@@ -608,8 +643,18 @@ pub(super) fn resolve(
         let held = old.supervised_finding()?;
         let responsive = recipe.comparative_trials();
         let reader_id = if responsive {
-            f.required_reader.as_ref().and_then(|name| crew.iter().find(|id|
-                engine.state.actors.get(*id).is_some_and(|a| &a.name == name))).cloned()
+            f.required_reader
+                .as_ref()
+                .and_then(|name| {
+                    crew.iter().find(|id| {
+                        engine
+                            .state
+                            .actors
+                            .get(*id)
+                            .is_some_and(|a| &a.name == name)
+                    })
+                })
+                .cloned()
         } else if duties {
             f.terms
                 .as_deref()
@@ -645,47 +690,94 @@ pub(super) fn resolve(
             .collect::<Vec<_>>()
             .join(" or ");
         let known_handoff = f.shared_with.contains(speaker);
-        let replacement = responsive.then(|| conversation::replacement_reader(
-            &input, engine, &crew, &authority)).flatten();
-        let requesting_change = replacement.is_some() && (!ask || phrase("would you") || phrase("could you")
-            || phrase("can we") || phrase("what if") || phrase("how about"));
-        let named_in_turn = replacement.or_else(|| negotiated.then(||
-            requested_reader(text, engine, &crew, &authority, negotiated)).flatten());
+        let replacement = responsive
+            .then(|| conversation::replacement_reader(&input, engine, &crew, &authority))
+            .flatten();
+        let requesting_change = replacement.is_some()
+            && (!ask
+                || phrase("would you")
+                || phrase("could you")
+                || phrase("can we")
+                || phrase("what if")
+                || phrase("how about"));
+        let named_in_turn = replacement.or_else(|| {
+            negotiated
+                .then(|| requested_reader(text, engine, &crew, &authority, negotiated))
+                .flatten()
+        });
         let possible_absence = negotiated && conversation::availability(&input);
-        let previous_terms = responsive && ask && conversation::previous_reader_exchange(engine, speaker);
-        let substitution = responsive && ask && conversation::asks_about_substitution(&input, previous_terms);
-        let proposing_reader = named_in_turn.is_some() && !possible_absence
-            && !negated(&input, recipe) && !term("or")
-            && (requesting_change || counter || term("agree accept appoint amend willing designate")
-                || phrase("i want") || phrase("i d like") || phrase("i name")
-                || phrase("i need") || phrase("i request") || term("let") && !ask
+        let previous_terms =
+            responsive && ask && conversation::previous_reader_exchange(engine, speaker);
+        let substitution =
+            responsive && ask && conversation::asks_about_substitution(&input, previous_terms);
+        let proposing_reader = named_in_turn.is_some()
+            && !possible_absence
+            && !negated(&input, recipe)
+            && !term("or")
+            && (requesting_change
+                || counter
+                || term("agree accept appoint amend willing designate")
+                || phrase("i want")
+                || phrase("i d like")
+                || phrase("i name")
+                || phrase("i need")
+                || phrase("i request")
+                || term("let") && !ask
                 || !ask && term("should must shall"));
-        let terms_question = negotiated && !proposing_reader && !sharing
-            && (substitution || conversation::asks_reader(&input, ask)
+        let terms_question = negotiated
+            && !proposing_reader
+            && !sharing
+            && (substitution
+                || conversation::asks_reader(&input, ask)
                 || possible_absence && (term("if unless suppose") || ask));
-        let reading_source = |watch: &Watch| conversation::witnessed_handoff(
-            engine, speaker, watch.terms_source.unwrap_or(watch.offer_source));
+        let reading_source = |watch: &Watch| {
+            conversation::witnessed_handoff(
+                engine,
+                speaker,
+                watch.terms_source.unwrap_or(watch.offer_source),
+            )
+        };
         let old_source = f.source;
         let mut basis = None;
         let (kind, title, line) = if terms_question
-            && matches!(f.stage, Stage::Offered | Stage::Assigned | Stage::Proposed | Stage::Approved)
-        {
+            && matches!(
+                f.stage,
+                Stage::Offered | Stage::Assigned | Stage::Proposed | Stage::Approved
+            ) {
             if at_keeper || known_handoff {
-                basis = if at_keeper { f.terms_source.or(Some(f.offer_source)) } else { f.report_source };
+                basis = if at_keeper {
+                    f.terms_source.or(Some(f.offer_source))
+                } else {
+                    f.report_source
+                };
                 if responsive && !at_keeper {
                     basis = reading_source(&f);
                 }
-                let answer = substitution.then(|| conversation::reader_remit(
-                    reader_name, &actor.name, &f.keeper, authority_name)).flatten()
-                    .unwrap_or_else(|| conversation::reader_answer(reader_name, &crew_names,
-                        &f.keeper, authority_name, reader_unavailable, possible_absence));
+                let answer = substitution
+                    .then(|| {
+                        conversation::reader_remit(
+                            reader_name,
+                            &actor.name,
+                            &f.keeper,
+                            authority_name,
+                        )
+                    })
+                    .flatten()
+                    .unwrap_or_else(|| {
+                        conversation::reader_answer(
+                            reader_name,
+                            &crew_names,
+                            &f.keeper,
+                            authority_name,
+                            reader_unavailable,
+                            possible_absence,
+                        )
+                    });
                 (K::Lead, "Reader terms explained", answer)
             } else {
                 (K::Lead, "Reader terms not witnessed", format!("I wasn't party to the handoff. Show me {}'s signed terms so I can tell you whose reading counts.", f.keeper))
             }
-        } else if at_keeper
-            && matches!(f.stage, Stage::Offered | Stage::Declined)
-        {
+        } else if at_keeper && matches!(f.stage, Stage::Offered | Stage::Declined) {
             if refusal {
                 f.stage = Stage::Declined;
                 f.waiting = old.keeper.clone();
@@ -709,17 +801,21 @@ pub(super) fn resolve(
                 basis = Some(f.responsibility_source);
                 (K::Declined,"Keeper retains the watch",format!("I had to take the last call. You can carry my written finding, but I won't call it an independent watch. Would a second reader at {} work for you?",rule.place))
             } else if directed
-                && (proposing_reader || counter
-                    && (term("witness second jointly together partner clerk read written")
-                        || term("return report") && term("back after before")))
+                && (proposing_reader
+                    || counter
+                        && (term("witness second jointly together partner clerk read written")
+                            || term("return report") && term("back after before")))
             {
                 f.stage = Stage::Offered;
                 f.terms = Some(text.into());
                 f.terms_source = Some(source);
                 if duties {
-                    f.required_reader = if responsive { named_in_turn.clone() }
-                        else { requested_reader(text, engine, &crew, &authority, negotiated) }
-                        .and_then(|id| Some(engine.state.actors.get(&id)?.name.clone()));
+                    f.required_reader = if responsive {
+                        named_in_turn.clone()
+                    } else {
+                        requested_reader(text, engine, &crew, &authority, negotiated)
+                    }
+                    .and_then(|id| Some(engine.state.actors.get(&id)?.name.clone()));
                 }
                 f.next = format!(
                     "Accept the revised handoff with {}, suggest another, or decline.",
@@ -759,10 +855,14 @@ pub(super) fn resolve(
         } else if duties
             && at_keeper
             && matches!(f.stage, Stage::Assigned | Stage::Proposed)
-            && (proposing_reader || counter && term("read check witness inspect compare reader reading instead"))
+            && (proposing_reader
+                || counter && term("read check witness inspect compare reader reading instead"))
         {
-            let substitute = if responsive { named_in_turn.clone() }
-                else { requested_reader(text, engine, &crew, &authority, negotiated) };
+            let substitute = if responsive {
+                named_in_turn.clone()
+            } else {
+                requested_reader(text, engine, &crew, &authority, negotiated)
+            };
             if let Some((id, candidate)) = substitute
                 .as_ref()
                 .and_then(|id| Some((id, engine.state.actors.get(id)?)))
@@ -794,7 +894,7 @@ pub(super) fn resolve(
                 } else {
                     format!("I'll sign that change. {} can give the second reading. The previous reader's initials can't cover the revision. {}", candidate.name, f.next)
                 };
-                (K::Agreed,"Reader changed",line)
+                (K::Agreed, "Reader changed", line)
             } else {
                 (K::Lead,"Choose a replacement reader",format!("Name a replacement who can inspect the entry. You could ask {crew_names} to read it; {authority_name} still has to authorize the result."))
             }
@@ -839,20 +939,34 @@ pub(super) fn resolve(
             let heard = signature.is_some_and(|s| seen(engine, speaker, s));
             let aware = heard || f.worker_read_instruction.is_some();
             let deliberate = recipe.explicit_handoffs();
-            if deliberate && shows_instruction { f.worker_read_instruction=Some(source); }
+            if deliberate && shows_instruction {
+                f.worker_read_instruction = Some(source);
+            }
             if deliberate && conversation::hold_execution(text, recipe) {
-                basis=f.worker_read_instruction.filter(|s| *s!=source).or(signature.filter(|_|heard));
-                let response=if shows_instruction {"I've read the signed instruction. I'll wait. The entry hasn't changed."}
-                    else {"I'll wait. The entry hasn't changed."};
-                (K::Lead,"Entry held",response.to_owned())
+                basis = f
+                    .worker_read_instruction
+                    .filter(|s| *s != source)
+                    .or(signature.filter(|_| heard));
+                let response = if shows_instruction {
+                    "I've read the signed instruction. I'll wait. The entry hasn't changed."
+                } else {
+                    "I'll wait. The entry hasn't changed."
+                };
+                (K::Lead, "Entry held", response.to_owned())
             } else if !aware && !shows_instruction {
                 (K::Lead,"Signature requested",format!("I didn't hear {authority_name} give permission. Show me their signed instruction before I act."))
             } else if deliberate && !shows_instruction && !conversation::commit_cue(text) {
-                if !ask && !asks_about_work && !term("signed instruction approval") {return None;}
-                basis=f.worker_read_instruction.or(signature.filter(|_|heard));
+                if !ask && !asks_about_work && !term("signed instruction approval") {
+                    return None;
+                }
+                basis = f.worker_read_instruction.or(signature.filter(|_| heard));
                 (K::Lead,"Instruction awaiting action",format!("I've seen {authority_name}'s authority. The entry is still open; tell me to enter the arrangement when you're ready."))
             } else {
-                basis = if deliberate && !heard && !shows_instruction { f.worker_read_instruction } else {signature};
+                basis = if deliberate && !heard && !shows_instruction {
+                    f.worker_read_instruction
+                } else {
+                    signature
+                };
                 let method = f.proposed.as_ref()?;
                 let action = if held {
                     "attaches the independent check to the held entry and clears it against the signed instruction"
@@ -929,7 +1043,9 @@ pub(super) fn resolve(
                 } else {
                     format!("The signed condition names {name}, so my initials can't stand in. Let {name} inspect the proposal, or take a new reader back to {}.",f.keeper)
                 };
-                if responsive { basis = reading_source(&f); }
+                if responsive {
+                    basis = reading_source(&f);
+                }
                 (K::Lead, "Named reader needed", message)
             } else if !seen(engine, speaker, f.proposal_source?) && !shares_proposal {
                 (K::Lead,"Independent reader needs the terms","I can give a separate reading. Show me the proposed arrangement so I can check the right entry.".into())
@@ -1128,12 +1244,16 @@ pub(super) fn resolve(
             line
         };
         let mut line = line;
-        if !followup.is_empty() && matches!(kind, K::Fulfilled | K::Shared | K::Agreed | K::Performed) {
+        if !followup.is_empty()
+            && matches!(kind, K::Fulfilled | K::Shared | K::Agreed | K::Performed)
+        {
             // The question is answered from the delivered document and this recipient's
             // action. The reply is part of the same receipt as that action.
             let ask = |labels: &str| has_any(followup, labels);
-            let asks_substitution = responsive && conversation::asks_about_substitution(followup, shows_handoff || previous_terms);
-            let knows_terms = at_keeper || known_handoff || shows_handoff || (!responsive && shows_instruction);
+            let asks_substitution = responsive
+                && conversation::asks_about_substitution(followup, shows_handoff || previous_terms);
+            let knows_terms =
+                at_keeper || known_handoff || shows_handoff || (!responsive && shows_instruction);
             let answer = if asks_substitution && knows_terms && reader_name.is_some() {
                 conversation::reader_remit(reader_name, &actor.name, &f.keeper, authority_name)
             } else if conversation::asks_reader(followup, true) && knows_terms {
@@ -1149,7 +1269,10 @@ pub(super) fn resolve(
                 Some(f.next.clone())
             } else { None };
             if let Some(answer) = answer {
-                if !line.ends_with(&answer) { line.push(' '); line.push_str(&answer); }
+                if !line.ends_with(&answer) {
+                    line.push(' ');
+                    line.push_str(&answer);
+                }
             }
         }
         say(&mut turn, kind, title, line, source, speaker, basis);

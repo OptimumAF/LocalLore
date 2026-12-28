@@ -13,7 +13,10 @@ import {
     bindCreatorSessionFork,
     creatorSessionForkRunning,
 } from "./authored-sessions";
-import { MemoryMaintenanceController } from "./memory-maintenance-controller";
+import {
+    MemoryMaintenanceController,
+    memoryActorToken,
+} from "./memory-maintenance-controller";
 import { MemoryInspectionController } from "./memory-inspection-controller";
 import { memoryInspectionContext } from "./memory-inspection-context";
 import { memoryContext } from "./memory-context";
@@ -36,6 +39,7 @@ import { loadOnLaunch } from "./player-model-status";
 import { initializeCreatorLibrary } from "./creator-library";
 import {
     getPlayerPreference,
+    getPlayerPreferenceGeneration,
     initializePlayerPreferences,
     modelOnLaunchKey,
     readingSizeKey,
@@ -252,7 +256,9 @@ const invoke = (command: string, args: Record<string, unknown> = {}) => {
             scope: { story: string; branch: string };
             expected_head: number;
             action: string;
+            actor_selection?: unknown;
         };
+        if (request.action === "actors") return native();
         if (
             request.action !== "status" &&
             (controller.get().pending || v2.get().pending || v2.get().uncertain)
@@ -265,6 +271,11 @@ const invoke = (command: string, args: Record<string, unknown> = {}) => {
             branch: request.scope.branch,
             head: request.expected_head,
             action: request.action,
+            ...(request.actor_selection === undefined
+                ? {}
+                : {
+                      token: memoryActorToken(request.actor_selection),
+                  }),
         };
         const retained = brokerRetention.get();
         if (
@@ -422,6 +433,7 @@ const releaseNativeClose = await window.__TAURI__.event
 const base = new IpcGateway(invoke, errors),
     gateway = driver ? new driver.FaultGateway(base) : base;
 const selectedStoryPreference = {
+    generation: getPlayerPreferenceGeneration,
     async read(): Promise<Scope | null> {
         try {
             const scope = (await invoke("selected_story_preference", {
@@ -435,9 +447,13 @@ const selectedStoryPreference = {
             return null;
         }
     },
-    async write({ id, scope }: Session) {
+    async write({ id, scope }: Session, generation?: number | null) {
         await invoke("selected_story_preference", {
-            selection: { session: id, scope },
+            selection: {
+                session: id,
+                scope,
+                generation: generation ?? null,
+            },
         });
     },
 };
@@ -612,7 +628,13 @@ const syncEvaluationContext = () => {
     syncForkAdmission();
     syncTraceGameplayFence();
     author.contextChanged(authorContext());
-    maintenance.contextChanged(memoryContext(controller, memorySelectionEpoch));
+    maintenance.contextChanged(
+        memoryContext(
+            controller,
+            memorySelectionEpoch,
+            authorNativeContext?.granted ? authorNativeContext.root : undefined,
+        ),
+    );
     memoryInspection.contextChanged(
         memoryInspectionContext(
             controller,
@@ -771,7 +793,12 @@ const workspaceProps: WorkspaceProps = {
             memorySelectionEpoch,
             authorNativeContext?.granted === true,
         ),
-    maintenanceContext: () => memoryContext(controller, memorySelectionEpoch),
+    maintenanceContext: () =>
+        memoryContext(
+            controller,
+            memorySelectionEpoch,
+            authorNativeContext?.granted ? authorNativeContext.root : undefined,
+        ),
     brokerRetention,
     author,
     authorContext,

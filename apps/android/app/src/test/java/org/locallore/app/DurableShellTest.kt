@@ -2,6 +2,7 @@
 package org.locallore.app
 
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -57,6 +58,24 @@ class DurableShellTest {
         assertEquals(1L, model.state.value.revision)
         assertEquals("Saved narration", model.state.value.messages.last().text)
         assertEquals(2, model.state.value.stories.size)
+
+        val initial = object : Durable() {
+            var attempts = 0
+            override suspend fun initialize(): SavedSnapshot {
+                if (++attempts == 1) throw CancellationException("PRIVATE startup detail")
+                return current
+            }
+        }
+        val opening = model(initial); advanceUntilIdle()
+        val interrupted = opening.state.value
+        assertTrue(interrupted.recoveryRequired)
+        assertTrue(interrupted.awaitingDraftScope)
+        assertFalse(interrupted.notice.orEmpty().contains("PRIVATE"))
+        assertNull(interrupted.selectedStory)
+        opening.recover(interrupted); advanceUntilIdle()
+        assertEquals(2, initial.attempts)
+        assertFalse(opening.state.value.recoveryRequired)
+        assertEquals(old, opening.state.value.selectedStory)
     }
     @Test fun acceptedResultCannotInventTranscriptOutsideSavedReceipts() = runTest(dispatcher) {
         val model = model(Durable()); advanceUntilIdle()
@@ -79,6 +98,7 @@ class DurableShellTest {
             selected = selected,
         )
         assertMissingTurnSnapshot(DemoResult.Prepared(0, 1), 1, recovered)
+        assertMissingTurnSnapshot(DemoResult.Prepared(0, 1), 1, recovered, interrupt = true)
     }
 
     @Test fun rejectedTurnWithoutSnapshotRequiresRecoveryBeforeAnotherSend() = runTest(dispatcher) {
@@ -89,12 +109,16 @@ class DurableShellTest {
         prepared: DemoResult,
         expectedCommits: Int,
         recovered: SavedSnapshot,
+        interrupt: Boolean = false,
     ) {
         var responses = 0
         var commits = 0
         var recoveries = 0
         val gateway = object : Durable() {
-            override suspend fun snapshot(): SavedSnapshot? = null
+            override suspend fun snapshot(): SavedSnapshot? {
+                if (interrupt) throw CancellationException("PRIVATE read after commit")
+                return null
+            }
             override suspend fun respond(action: DemoAction, revision: Long, mode: DemoMode): DemoResult {
                 responses++
                 return prepared
@@ -117,7 +141,8 @@ class DurableShellTest {
         val after = model.state.value
         assertEquals(before, after.copy(notice = before.notice, recoveryRequired = before.recoveryRequired))
         assertTrue(after.recoveryRequired)
-        assertTrue(after.notice.orEmpty().contains("Retry recovery"))
+        assertTrue(after.notice.orEmpty().contains(if (interrupt) "Recover saved progress" else "Retry recovery"))
+        assertFalse(after.notice.orEmpty().contains("PRIVATE"))
         assertEquals(1, responses)
         assertEquals(expectedCommits, commits)
 
@@ -169,6 +194,40 @@ class DurableShellTest {
         model.recover(); advanceUntilIdle()
         assertFalse(model.state.value.recoveryRequired); assertEquals(1, recovered)
         assertEquals("Saved narration", model.state.value.messages.last().text)
+
+        val input = PlayInput(PlayInputKind.DIALOGUE, "Did you see the lamp?\nJust tell me what you saw.")
+        val interrupted = object : Durable() {
+            var sends = 0
+            var commits = 0
+            init { current = current.copy(textProvider = TextProvider.LOCAL) }
+            override suspend fun respondText(input: PlayInput, revision: Long): DemoResult {
+                sends++
+                return DemoResult.Prepared(0, 1)
+            }
+            override suspend fun commitAsync(result: DemoResult): DemoResult {
+                commits++
+                val selected = old.copy(revision = 2)
+                current = current.copy(revision = 2, selected = selected, stories = listOf(selected, fresh),
+                    messages = current.messages + listOf(SceneMessage(3, input.text, true), SceneMessage(4, "One light.", false)))
+                throw CancellationException("PRIVATE after commit")
+            }
+            override suspend fun recoverSaved() = current
+        }
+        val log = DiagnosticLog()
+        val editor = ShellViewModel(interrupted, log).also { store.put("editor", it) }
+        advanceUntilIdle(); editor.submitText(input); advanceUntilIdle()
+        val pending = editor.state.value
+        assertTrue(pending.recoveryRequired)
+        assertFalse(pending.busy || pending.preparingResponse)
+        assertFalse(pending.notice.orEmpty().contains("PRIVATE"))
+        assertTrue(log.snapshot().json.contains("\"phase\":\"COMMIT\",\"outcome\":\"UNKNOWN\""))
+        assertEquals(1L, pending.revision)
+        editor.submitText(input); advanceUntilIdle()
+        editor.recover(pending); advanceUntilIdle()
+        assertFalse(editor.state.value.recoveryRequired)
+        assertEquals(listOf(input.text, "One light."), editor.state.value.messages.takeLast(2).map { it.text })
+        assertEquals(1, interrupted.sends)
+        assertEquals(1, interrupted.commits)
     }
     @Test fun cancelReconcilesCommittedCanonRatherThanClaimingRollback() = runTest(dispatcher) {
         val prepared = CompletableDeferred<DemoResult>()

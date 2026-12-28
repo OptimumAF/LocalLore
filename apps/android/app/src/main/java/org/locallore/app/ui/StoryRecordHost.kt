@@ -16,6 +16,7 @@ internal fun StoryRecordHost(model: ShellViewModel) {
         onSection = { model.recordSection(it, rendered) },
         onSearch = { model.recordSearch(it, rendered) },
         onNext = { model.nextRecordPage(rendered) },
+        onPrevious = { model.previousRecordPage(rendered) },
         onFirst = { model.firstRecordPage(rendered) },
         onRetry = { model.retryStoryRecord(rendered) },
         onEvent = { model.openRecordEvent(it, rendered) },

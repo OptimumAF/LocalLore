@@ -16,7 +16,7 @@ import org.junit.Test
 class StoryDeletionControllerTest {
     @Test fun openingAutomaticallyPreviewsButOnlyExplicitRenderedConsentCanCommit(): Unit = runTest {
         val gateway = Gateway(); val closed = mutableListOf<StoryDeleted?>()
-        val controller = StoryDeletionController(this, gateway, closed::add)
+        val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
         val invented = prepared(Story, 22)
         controller.confirm(invented); controller.cancel(); controller.dismiss()
         assertTrue(gateway.commits.isEmpty())
@@ -46,7 +46,7 @@ class StoryDeletionControllerTest {
             committedTurns = 12, draftTurns = 3, noncommittedTurns = 5, derivedPackets = 7,
             privacyWarning = "Synthetic native warning", title = "<script>do not execute</script>")
         gateway.onPrepare = { StoryDeletionPrepared(22, authoritative) }
-        val controller = StoryDeletionController(this, gateway) {}
+        val controller = StoryDeletionController(this, gateway) { _, _ -> }
         controller.open(Story); advanceUntilIdle()
         val captured = controller.state.value.prepared!!.preview
         assertEquals(authoritative, captured)
@@ -65,7 +65,7 @@ class StoryDeletionControllerTest {
         gateway.onPrepare = { prepared(it, ++token) }
         gateway.onCommit = { throw StoryDeletionFailure("Stale") }
         val closed = mutableListOf<StoryDeleted?>()
-        val controller = StoryDeletionController(this, gateway, closed::add)
+        val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
         controller.open(Story); advanceUntilIdle()
         val stale = controller.state.value.prepared!!
         controller.confirm(stale); advanceUntilIdle(); controller.confirm(stale)
@@ -86,7 +86,7 @@ class StoryDeletionControllerTest {
     }
 
     @Test fun oldDialogCallbackCannotDeleteANewStoryEvenIfNativeTokenNumberIsReused(): Unit = runTest {
-        val gateway = Gateway(); val controller = StoryDeletionController(this, gateway) {}
+        val gateway = Gateway(); val controller = StoryDeletionController(this, gateway) { _, _ -> }
         controller.open(Story); advanceUntilIdle()
         val old = controller.state.value.prepared!!
         val retainedClick = { controller.confirm(old) }
@@ -107,7 +107,7 @@ class StoryDeletionControllerTest {
         val gateway = Gateway(); val release = CompletableDeferred<Unit>()
         gateway.onPrepare = { withContext(NonCancellable) { release.await(); prepared(it, 22) } }
         val closed = mutableListOf<StoryDeleted?>()
-        val controller = StoryDeletionController(this, gateway, closed::add)
+        val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
         controller.open(Story); runCurrent()
         controller.cancel(); controller.dismiss(); runCurrent()
         assertTrue(controller.state.value.visible && controller.state.value.closing && controller.state.value.busy)
@@ -124,7 +124,7 @@ class StoryDeletionControllerTest {
         val gateway = Gateway(); val release = CompletableDeferred<Unit>(); var actuallyDeleted = false
         gateway.onCommit = { withContext(NonCancellable) { release.await(); actuallyDeleted = true; Deleted } }
         val closed = mutableListOf<StoryDeleted?>()
-        val controller = StoryDeletionController(this, gateway, closed::add)
+        val controller = StoryDeletionController(this, gateway) { value, _ -> closed += value }
         controller.open(Story); advanceUntilIdle()
         val consent = controller.state.value.prepared!!
         controller.confirm(consent); runCurrent(); controller.dismiss(); runCurrent()
@@ -142,7 +142,7 @@ class StoryDeletionControllerTest {
     @Test fun disposalClosesGatewayOnceAndFencesLateCommitAndRetainedCallbacks(): Unit = runTest {
         val gateway = Gateway(); val release = CompletableDeferred<Unit>()
         gateway.onCommit = { withContext(NonCancellable) { release.await(); Deleted } }
-        val controller = StoryDeletionController(this, gateway) { fail("Disposed callback published") }
+        val controller = StoryDeletionController(this, gateway) { _, _ -> fail("Disposed callback published") }
         controller.open(Story); advanceUntilIdle()
         val consent = controller.state.value.prepared!!
         controller.confirm(consent); runCurrent(); controller.dismiss(); runCurrent()
@@ -158,7 +158,7 @@ class StoryDeletionControllerTest {
     @Test fun disposedNoncooperativePreviewCannotReviveConsent(): Unit = runTest {
         val gateway = Gateway(); val release = CompletableDeferred<Unit>()
         gateway.onPrepare = { withContext(NonCancellable) { release.await(); prepared(it, 22) } }
-        val controller = StoryDeletionController(this, gateway) { fail("Disposed preview released") }
+        val controller = StoryDeletionController(this, gateway) { _, _ -> fail("Disposed preview released") }
         controller.open(Story); runCurrent(); controller.dispose()
         release.complete(Unit); advanceUntilIdle()
         assertEquals(StoryDeletionUiState(), controller.state.value)
@@ -167,7 +167,7 @@ class StoryDeletionControllerTest {
     }
 
     @Test fun preparationAndCommitFailuresUseOnlyFixedSanitizedGuidance(): Unit = runTest {
-        val gateway = Gateway(); val controller = StoryDeletionController(this, gateway) {}
+        val gateway = Gateway(); val controller = StoryDeletionController(this, gateway) { _, _ -> }
         gateway.onPrepare = { throw IllegalStateException("SECRET SELECT C:/private/story.sqlite3") }
         controller.open(Story); advanceUntilIdle()
         assertTrue(controller.state.value.notice!!.contains("could not be prepared"))

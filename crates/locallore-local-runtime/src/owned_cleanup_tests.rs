@@ -43,7 +43,7 @@ fn fixed_owned_start(directory: &Path) -> Result<LocalRuntime, OwnedStartFailure
         executable.is_file(),
         "build the existing protocol-fixture first"
     );
-    LocalRuntime::start_owned_cancelled(&executable, &model, file, &|| false)
+    LocalRuntime::start_owned_cancelled(&executable, &model, file, None, &|| false)
 }
 
 fn require_before_child(result: Result<LocalRuntime, OwnedStartFailure>, expected: Error) {

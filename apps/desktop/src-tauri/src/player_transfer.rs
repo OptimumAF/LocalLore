@@ -65,8 +65,12 @@ pub(crate) async fn player_transfer(
     let operation = || args["operationId"].as_u64().ok_or("InvalidArchiveInput");
     match cmd {
         "portable_workshop_list" => {
-            let cursor = args["after"].as_str().unwrap_or("0").parse().map_err(|_|"InvalidWorkshopItem")?;
-            portable_title::cached_workshop_titles(Some(&exchange.join("workshop-cache")),cursor)
+            let cursor = args["after"]
+                .as_str()
+                .unwrap_or("0")
+                .parse()
+                .map_err(|_| "InvalidWorkshopItem")?;
+            portable_title::cached_workshop_titles(Some(&exchange.join("workshop-cache")), cursor)
         }
         "portable_title_select" => {
             let selected = if let Some(id) = args["workshopItemId"].as_str() {
@@ -109,6 +113,9 @@ pub(crate) async fn player_transfer(
             let rev = args["expectedRevision"]
                 .as_u64()
                 .ok_or("InvalidArchiveInput")?;
+            let target = args.get("editionStory").map(|value| {
+                value.as_str().filter(|s| s.len() <= 64).map(str::to_owned).ok_or("InvalidArchiveInput")
+            }).transpose()?;
             if session.len() > 128
                 || scope.story.len() > 64
                 || scope.branch.len() > 64
@@ -120,13 +127,25 @@ pub(crate) async fn player_transfer(
             let path = workspace.path.clone();
             broker.start(lease, epoch, move |work| {
                 archive_commands::authorize_export(&host, &session, &scope, rev)?;
-                archive::capture(work, &path, &scope.story, &scope.branch, rev)
+                archive::capture_edition(work, &path, &scope.story, &scope.branch, rev, target.as_deref())
             })
         }
         "archive_import_preview" => {
             let file = file_in(&exchange, args, "adventure.json")?;
-            broker.start(lease, epoch, move |work| {
-                archive::preview_input(work, Some(file))
+            let restore = match args.get("restoreRemoved") {
+                None => false,
+                Some(value) => value.as_bool().ok_or("InvalidArchiveInput")?,
+            };
+            let owned = if restore {
+                Some((workspace.path.clone(), workspace.get(epoch).await?))
+            } else {
+                None
+            };
+            broker.start(lease, epoch, move |work| match owned {
+                Some((destination, host)) => {
+                    archive::preview_restore_input(work, Some(file), &destination, &host)
+                }
+                None => archive::preview_input(work, Some(file)),
             })
         }
         "archive_export" | "archive_import" => {
@@ -144,8 +163,20 @@ pub(crate) async fn player_transfer(
                 })
             } else {
                 let path = workspace.path.clone();
-                broker.start(lease, epoch, move |work| {
-                    archive::import(work, &token, &path)
+                let hash = args
+                    .get("restoreFileSha256")
+                    .map(|value| value.as_str().ok_or("InvalidArchiveInput"))
+                    .transpose()?;
+                archive::validate_restore_sha256(hash)?;
+                let restore = if let Some(hash) = hash {
+                    Some((hash.to_owned(), workspace.get(epoch).await?))
+                } else {
+                    broker.prepare_import_catalog(workspace, epoch, &token).await?;
+                    None
+                };
+                broker.start(lease, epoch, move |work| match restore {
+                    Some((hash, host)) => archive::restore(work, &token, &hash, &path, &host),
+                    None => archive::import(work, &token, &path),
                 })
             }
         }

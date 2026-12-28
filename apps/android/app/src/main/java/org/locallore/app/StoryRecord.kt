@@ -36,6 +36,7 @@ enum class StoryRecordPromiseFilter(val label: String, val status: StoryRecordPr
     ALL("All", null),
     OPEN("Open", StoryRecordPromiseStatus.OPEN),
     OVERDUE("Overdue", StoryRecordPromiseStatus.OVERDUE),
+    FULFILLED("Fulfilled", StoryRecordPromiseStatus.FULFILLED),
 }
 
 /** Existing native player-visible record types; observations are not current world truth. */
@@ -71,7 +72,11 @@ data class StoryRecordEntry(
     val scopedEventSources: List<StoryRecordScopedEvent> = emptyList(),
     val promiseStatus: StoryRecordPromiseStatus? = null,
     val relationshipTarget: StoryRecordRelationshipTarget? = null,
+    val attendance: StoryRecordAttendance? = null,
 )
+
+/** Display labels from a single player-visible event, never a grant to inspect another actor. */
+data class StoryRecordAttendance(val participants: String, val witnesses: String)
 
 data class StoryRecordScope(val story: String, val branch: String)
 data class StoryRecordScopedEvent(val originalScope: StoryRecordScope, val sequence: Long)
@@ -94,6 +99,7 @@ data class StoryRecordPage(
     val entries: List<StoryRecordEntry>,
     val nextCursor: String?,
     val limitations: List<String> = emptyList(),
+    val lastTurnMemory: String? = null,
 )
 enum class StoryRecordProblem(val message: String) {
     STALE("The story changed. Close this view and recover saved progress before reopening it."),
@@ -124,6 +130,8 @@ data class StoryRecordState(
     val promiseFilter: StoryRecordPromiseFilter = StoryRecordPromiseFilter.ALL,
     val relationshipTarget: StoryRecordRelationshipTarget? = null,
     val knowledgeFilter: StoryRecordKnowledgeFilter = StoryRecordKnowledgeFilter.ALL,
+    val pageNumber: Int = 1,
+    val lastTurnMemory: String? = null,
 )
 
 internal const val STORY_RECORD_PAGE_ROWS = 8

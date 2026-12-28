@@ -148,6 +148,7 @@ export function authoredRecentBranch(key: string, title: CreatorTitle) {
 
 export type SessionPreview = {
     revision: number;
+    playerState?: string;
     place?: string;
     exchange?: string;
 };
@@ -185,6 +186,7 @@ export function readSessionPreviews(value: string | null) {
                 revision: preview.revision,
                 place: excerpt(preview.place, 80),
                 exchange: excerpt(preview.exchange, 112),
+                playerState: excerpt(preview.playerState, 160),
             });
         }
     } catch {
@@ -202,6 +204,7 @@ export function rememberSessionPreview(scope: Scope, preview: SessionPreview) {
         revision: preview.revision,
         place: excerpt(preview.place, 80),
         exchange: excerpt(preview.exchange, 112),
+        playerState: excerpt(preview.playerState, 160),
     };
     if (
         previous &&
@@ -209,7 +212,8 @@ export function rememberSessionPreview(scope: Scope, preview: SessionPreview) {
             (status !== "error" &&
                 previous.revision === next.revision &&
                 previous.place === next.place &&
-                previous.exchange === next.exchange))
+                previous.exchange === next.exchange &&
+                previous.playerState === next.playerState))
     )
         return;
     previews.delete(key);
@@ -362,12 +366,14 @@ export function librarySessions(
         names,
         recent,
         continuation,
+        importedEpisodes = new Map<string, string>(),
     }: {
         catalogs: ReadonlyMap<string, TimelineCatalog>;
         previews: ReadonlyMap<string, SessionPreview>;
         names: ReadonlyMap<string, string>;
         recent: readonly string[];
         continuation: SavedScope | null;
+        importedEpisodes?: ReadonlyMap<string, string>;
     },
 ) {
     const order = new Map(recent.map((key, index) => [key, index]));
@@ -391,6 +397,8 @@ export function librarySessions(
                 item.save.alternate ||
                 position(item) < recent.length,
         );
+    const preferred = new Map<string, string>();
+    const pendingHints = new Set(importedEpisodes.keys());
     for (const title of titles) {
         const remembered = recent.flatMap(
             (key) => authoredRecentBranch(key, title) ?? [],
@@ -406,6 +414,19 @@ export function librarySessions(
                       revision: 0,
                   }),
               );
+        // The imported marker is a fallback for this adventure only. The
+        // catalog must confirm a live branch, and later actual play wins.
+        const hint = importedEpisodes.get(title.scope.story);
+        if (catalog) {
+            pendingHints.delete(title.scope.story);
+            if (
+                hint &&
+                branches.some(({ scope }) => scope.branch === hint) &&
+                !branches.some(({ scope }) => remembered.includes(scope.branch))
+            ) {
+                preferred.set(title.scope.story, hint);
+            }
+        }
         for (const row of branches) {
             const { scope } = row;
             const key = scopeKey(scope);
@@ -424,6 +445,7 @@ export function librarySessions(
                 !revision &&
                 !name &&
                 !remembered.includes(scope.branch) &&
+                preferred.get(title.scope.story) !== scope.branch &&
                 !title.id.startsWith("cast-")
             )
                 continue;
@@ -443,7 +465,26 @@ export function librarySessions(
             Number(right.recentKey === continuationKey) -
                 Number(left.recentKey === continuationKey),
     );
-    return { items, latest: items[0] };
+    // Keep the story in its existing Library position and move only the
+    // validated imported episode ahead of its own siblings.
+    for (const [story, branch] of preferred) {
+        const first = items.findIndex(
+            (item) => item.title?.scope.story === story,
+        );
+        const selected = items.findIndex((item) =>
+            item.title && item.title.scope.story === story && item.branch === branch,
+        );
+        if (first >= 0 && selected > first) {
+            [items[first], items[selected]] = [items[selected], items[first]];
+        }
+    }
+    // Before catalog/title recovery, keep named episodes available but avoid
+    // offering an unverified original branch as the imported Continue target.
+    const latest = items.find((item) =>
+        position(item) < recent.length ||
+        !pendingHints.has(item.title ? item.title.scope.story : item.save.scope.story),
+    );
+    return { items, latest };
 }
 
 export function defaultTimelineName({
@@ -490,7 +531,7 @@ export function sessionIdentity({
 }
 
 export function nativeSessionIdentity(save: NativeSave) {
-    return sessionIdentity({
+    const identity = sessionIdentity({
         ...save,
         place:
             save.revision === 0 && isAdventureStory(save.scope)
@@ -498,4 +539,13 @@ export function nativeSessionIdentity(save: NativeSave) {
                 : undefined,
         fallback: defaultTimelineName(save),
     });
+    const state = save.preview?.revision === save.revision && save.preview.playerState;
+    if (!state) return identity;
+    const timeline = save.name || (save.alternate ? identity.fallback : undefined);
+    const location = save.preview?.place;
+    return {
+        ...identity,
+        heading: timeline && location ? `${timeline} · ${location}` : identity.heading,
+        context: state,
+    };
 }

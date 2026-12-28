@@ -661,15 +661,21 @@ impl Engine {
                 }
                 self.commit_play_history(&record.request, &record.proposal, play, true)
             } else {
-                let versions = record.events.iter().find_map(|event| {
-                    let outcome = &event["outcome"];
-                    (outcome["effect"] == "creator_dialogue").then(|| {
-                        super::CreatorRecipe::recorded_versions(
-                            outcome["input_kind"].is_string(),
-                            outcome["gameplay_version"].as_u64(),
-                        )
+                let versions = record
+                    .events
+                    .iter()
+                    .find_map(|event| {
+                        let outcome = &event["outcome"];
+                        (outcome["effect"] == "creator_dialogue").then(|| {
+                            super::CreatorRecipe::recorded_versions(
+                                outcome["input_kind"].is_string(),
+                                outcome["gameplay_version"].as_u64(),
+                            )
+                        })
                     })
-                }).unwrap_or_else(|| super::CreatorRecipe::unmarked_versions(&record.request.intent));
+                    .unwrap_or_else(|| {
+                        super::CreatorRecipe::unmarked_versions(&record.request.intent)
+                    });
                 self.restore_exact_receipt(&record.request, &record.proposal, value, versions)
             }
             .map_err(|_| Error::CorruptHistory)?;

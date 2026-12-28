@@ -4,6 +4,10 @@ use super::{check_json_budget, AcceptedHistoryBasis, Engine};
 use crate::contracts::*;
 use serde::Serialize;
 
+#[path = "listener_question.rs"]
+mod listener_question;
+pub use listener_question::ListenerQuestionV1;
+
 /// Consumed by commit; never serialized, cloned or constructed from wire data.
 pub struct StagedPlayV25 {
     pub(super) basis: AcceptedHistoryBasis,
@@ -11,6 +15,15 @@ pub struct StagedPlayV25 {
     pub(super) evidence: NarratorEvidenceV22,
 }
 impl StagedPlayV25 {
+    pub(crate) fn recipient_binding(&self, text: &str) -> Result<String, Error> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"locallore-staged-recipient-v1\0");
+        hash.update(self.basis.digest);
+        hash.update(serde_json::to_vec(&(&self.approved, text)).map_err(|_| Error::TooLarge)?);
+        Ok(format!("recipient-v1-{:x}", hash.finalize()))
+    }
+
     pub fn approved(&self) -> &Receipt {
         &self.approved
     }
@@ -52,6 +65,10 @@ impl NarratorEventV22 {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Retain the inline effect in the versioned narration contract."
+)]
 pub enum NarratorOutcomeV22 {
     Resolved { effect: Effect },
     StatementDelivered,
@@ -194,17 +211,11 @@ impl Engine {
             PlayConstruction::LiteralPresentationV1,
         )
     }
-    fn commit_staged_play_history_inner(
-        &mut self,
-        staged: StagedPlayV25,
-        record: &crate::play::PlayRecord,
+    fn revalidate_staged_play(
+        &self,
+        staged: &StagedPlayV25,
         cancel: &dyn Fn() -> bool,
-        recorded_history: bool,
-        construction: PlayConstruction,
-    ) -> Result<Receipt, Error> {
-        if let Some(receipt) = self.recorded(staged.approved.request())? {
-            return Ok(receipt);
-        }
+    ) -> Result<StagedPlayV25, Error> {
         check(cancel)?;
         if self.accepted_history_basis()? != staged.basis {
             return Err(Error::Stale);
@@ -220,6 +231,20 @@ impl Engine {
         {
             return Err(Error::Stale);
         }
+        Ok(regenerated)
+    }
+    fn commit_staged_play_history_inner(
+        &mut self,
+        staged: StagedPlayV25,
+        record: &crate::play::PlayRecord,
+        cancel: &dyn Fn() -> bool,
+        recorded_history: bool,
+        construction: PlayConstruction,
+    ) -> Result<Receipt, Error> {
+        if let Some(receipt) = self.recorded(staged.approved.request())? {
+            return Ok(receipt);
+        }
+        let regenerated = self.revalidate_staged_play(&staged, cancel)?;
         match construction {
             PlayConstruction::LiteralV1 => crate::play::validate_record_literal_v1(
                 self,

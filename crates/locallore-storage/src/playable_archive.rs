@@ -12,6 +12,10 @@ use locallore::{
     engine::{parse_unique_json, AcceptedHistoryBasis, Engine},
     play::PlayProfile,
 };
+pub use reader_archive::{
+    NativeTemplateRestorePlan, NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX,
+    NATIVE_TEMPLATE_RESTORED_PREFIX, NATIVE_TEMPLATE_WRITE_GENERATION,
+};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,7 +49,10 @@ fn supports_source_database_schema(version: u16, schema: u32) -> bool {
         (ARCHIVE_VERSION_V1, 1..=5)
             | (ARCHIVE_VERSION_V2, 3..=5)
             | (ARCHIVE_VERSION_V3, 5)
-            | (ARCHIVE_VERSION_V1 | ARCHIVE_VERSION_V2 | ARCHIVE_VERSION_V3, 6)
+            | (
+                ARCHIVE_VERSION_V1 | ARCHIVE_VERSION_V2 | ARCHIVE_VERSION_V3,
+                6
+            )
     )
 }
 
@@ -56,6 +63,7 @@ pub enum ArchiveError {
     Integrity,
     TooLarge,
     Conflict,
+    NativeTemplateRetirement,
     Cancelled,
     Busy,
     Full,
@@ -63,6 +71,13 @@ pub enum ArchiveError {
     NotFound,
 }
 type Result<T> = std::result::Result<T, ArchiveError>;
+
+enum ReaderProfile<'plan> {
+    Unattached,
+    CheckAdmission,
+    Restore,
+    Reactivate(&'plan reader_archive::Reactivation),
+}
 fn sha256(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -856,7 +871,7 @@ impl Store {
         )
         .map_err(|_| ArchiveError::Integrity)?;
         let source_database_schema_version =
-            crate::identity(&tx).map_err(|_| ArchiveError::Database)?.1;
+            crate::identity(tx).map_err(|_| ArchiveError::Database)?.1;
         let retired_branch_ids = if source_database_schema_version >= 3 {
             let mut query = tx.prepare(
                 "SELECT branch_id FROM branch_retention WHERE story_id=?1 ORDER BY branch_id LIMIT ?2",
@@ -896,7 +911,7 @@ impl Store {
                     story: story.into(),
                     branch: id.clone(),
                 };
-                let engine = turns::read_engine_retained(&tx, &scope)?.engine;
+                let engine = turns::read_engine_retained(tx, &scope)?.engine;
                 mixed |= engine.domain_version() == 2;
                 for record in engine
                     .canonical_records()
@@ -1027,14 +1042,14 @@ impl Store {
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
     ) -> Result<ImportOutcome> {
-        self.import_archive_inner(validated, cancel, false)
+        self.import_archive_inner(validated, cancel, ReaderProfile::Unattached)
     }
 
     fn import_archive_inner(
         &mut self,
         validated: ValidatedArchive,
         cancel: &dyn Fn() -> bool,
-        restore_wording: bool,
+        reader_profile: ReaderProfile<'_>,
     ) -> Result<ImportOutcome> {
         check(cancel)?;
         let tx = self
@@ -1050,6 +1065,17 @@ impl Store {
             .is_some()
         {
             return Err(ArchiveError::Conflict);
+        }
+        match &reader_profile {
+            ReaderProfile::Unattached => {}
+            ReaderProfile::CheckAdmission | ReaderProfile::Restore => {
+                check(cancel)?;
+                reader_archive::check_admission(&tx, &validated.story.id)?;
+            }
+            ReaderProfile::Reactivate(plan) => {
+                check(cancel)?;
+                reader_archive::check_reactivation(&tx, plan)?;
+            }
         }
         let count: i64 = tx.query_row("SELECT count(*) FROM stories", [], |r| r.get(0))?;
         if count >= 256 {
@@ -1182,8 +1208,13 @@ impl Store {
             }
         }
         check(cancel)?;
-        if restore_wording {
-            reader_archive::restore(&tx, &validated)?;
+        match reader_profile {
+            ReaderProfile::Restore => reader_archive::restore(&tx, &validated)?,
+            ReaderProfile::Reactivate(plan) => {
+                reader_archive::finalize_reactivation(&tx, plan)?;
+                reader_archive::restore(&tx, &validated)?;
+            }
+            ReaderProfile::CheckAdmission | ReaderProfile::Unattached => {}
         }
         check(cancel)?;
         tx.commit()?;

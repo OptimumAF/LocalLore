@@ -231,6 +231,11 @@ fn real_owner_summary_search_reopen_cancel_stale_and_invalidation_preserve_canon
         store.search_memory(&search, &|| false).unwrap()[0].packet,
         packet
     );
+    for metadata in ["visibility", "provenance", "source_revision"] {
+        let mut query = search.clone();
+        query.text = metadata.into();
+        assert!(store.search_memory(&query, &|| false).unwrap().is_empty());
+    }
     let mut hidden = search.clone();
     hidden.observer = "sable".into();
     assert!(store.search_memory(&hidden, &|| false).unwrap().is_empty());
@@ -268,4 +273,79 @@ fn real_owner_summary_search_reopen_cancel_stale_and_invalidation_preserve_canon
         Err(MemoryError::Stale)
     );
     assert_eq!(store.read_memory(&req, &|| false), Err(MemoryError::Stale));
+}
+
+#[test]
+fn combining_accent_keeps_a_witnessed_search_word_intact() {
+    let dir = Temp::new();
+    let path = dir.path("accent.sqlite");
+    let mut store = Store::open(&path, None).unwrap();
+    let mut source = seed();
+    source.actors.get_mut("sable").unwrap().location = source.actors["mira"].location.clone();
+    let scope = source.scope.clone();
+    store.create_story("Kitchen", source).unwrap();
+
+    let word = "cafe\u{301}ine";
+    // A split query would miss the original word and match the other
+    // listener's two separate code fragments instead.
+    for (id, listener, text) in [
+        ("kitchen", "mira", "The cafe\u{301}ine is in the tin."),
+        ("decoy", "sable", "The code is cafe ine."),
+    ] {
+        let engine = store.resume(&scope).unwrap().engine;
+        let turn = engine.request(
+            id,
+            Intent::Actions(vec![Command::Say {
+                text: text.into(),
+                audience: [listener.into()].into_iter().collect(),
+            }]),
+        );
+        let proposal = Engine::proposal(&turn).unwrap();
+        let receipt = engine.preview(&turn, &proposal).unwrap();
+        store.begin_turn(&turn).unwrap();
+        store
+            .commit_turn(&turn, &proposal, receipt.narration())
+            .unwrap();
+    }
+    let head = store.resume(&scope).unwrap().engine.revision();
+    for observer in ["mira", "sable"] {
+        let prepared = store
+            .prepare_memory(&request(&scope, observer, head), &|| false)
+            .unwrap();
+        store.publish_memory(prepared, &|| false).unwrap();
+    }
+    drop(store);
+    let mut store = Store::open(&path, None).unwrap();
+    let mut hits = |observer: &str, text: &str| {
+        let query = SearchRequest {
+            scope: scope.clone(),
+            expected_revision: head,
+            observer: observer.into(),
+            text: text.into(),
+            limit: 4,
+        };
+        store.search_memory(&query, &|| false)
+    };
+    let exact = hits("mira", "caf\u{e9}ine").unwrap();
+    assert_eq!(exact.len(), 1);
+    assert_eq!(hits("sable", "cafe ine").unwrap().len(), 1);
+    for term in ["cafeine", word] {
+        let witnessed = hits("mira", term).unwrap();
+        let unrelated = hits("sable", term).unwrap();
+        assert_eq!((witnessed.len(), unrelated.len()), (1, 0), "{term:?}");
+        assert_eq!(witnessed, exact);
+    }
+    assert!(hits("mira", "cafe ine").unwrap().is_empty());
+    assert!(hits("mira", "\u{301}").unwrap().is_empty());
+    assert!(hits("mira", "cafe\u{301}ine OR missing")
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        hits("mira", &vec![word; MAX_SEARCH_TERMS].join(" ")).unwrap(),
+        exact
+    );
+    assert_eq!(
+        hits("mira", &vec![word; MAX_SEARCH_TERMS + 1].join(" ")).unwrap_err(),
+        MemoryError::InvalidInput
+    );
 }

@@ -64,6 +64,9 @@ class EventSourceScreenTest {
         compose.onNodeWithText("Event story time \u00B7 ${event.storyTime}").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Turn \u00B7 ${event.turn}").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(entry.origin.label).performScrollTo().assertIsDisplayed()
+        val people = checkNotNull(entry.attendance)
+        recordTag("story-event-participants").assertTextEquals("Involved · ${people.participants}")
+        recordTag("story-event-witnesses").assertTextEquals("Witnessed by · ${people.witnesses}")
         compose.onNodeWithTag("story-event-back").assertIsEnabled()
         compose.onNodeWithTag("story-record-close").assertIsEnabled()
     }

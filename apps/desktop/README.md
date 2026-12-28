@@ -175,6 +175,44 @@ unresolved across selection changes: read status in the original selection or
 explicitly acknowledge the uncertainty. Acknowledgement neither cancels nor
 undoes saved work; native storage still enforces Busy.
 
+In a saved Domain 1 story, choose the **Player** lens in **Story Lab**.
+Under **Verified memory packets**, read a packet's entries and open
+**Actor recap for this page**. Each actor ID groups the actions, statements
+and beliefs the player could see on this page. **View** opens the original
+event, including its original timeline when it predates a fork. Changing
+pages updates this actor view.
+
+**Revision recap** groups evidence by accepted turn and original timeline
+across the entry pages you have opened for one packet. **Partial** means
+there are still entries to read. Choose **Next entry page** to continue.
+Opening the recap reads no extra data. **View** returns to the cited entry
+page and checks the original event in shared history. **Original scope and
+event** shows the cited story, timeline and event number. Expand **Other
+history search results** to inspect additional matches separately. The recap
+covers recorded observations within the packet's revision range.
+Refreshing, switching stories or timelines, and leaving the player lens
+clear the loaded pages.
+
+In V2 Play, expand **Memory coverage on this turn** under the accepted
+player receipt when a context record is present. It uses the receipt alone,
+even if debugger metadata was off. The compiler can accept a player memory
+proof and still use zero cached packets. Counts describe context preparation
+and cannot tell which details influenced the model's answer.
+
+After private V2 dialogue with a lender, **Open loans with this listener**
+shows the items still in your inventory that must go back to that listener.
+It appears only on a receipt matching the current timeline and revision.
+Asking about a return leaves the items with you. This inventory note does
+not represent an answer or agreement from the listener.
+
+On a corrected timeline with local replies, **Action** can return a loan.
+Name one carried item and the recipient in reach. Spaces work for an
+unambiguous compound item such as “brass key”. **Dialogue** is for talking
+about the handover. A recipient's question may offer a next move. Only
+the handover is recorded as an action. Check **Inspect accepted turn changes**
+for the item and witnesses. Keep a backup when switching versions. Older
+readers may not recognize the new `locallore-recipient-reply-v1` record.
+
 For the fixed synthetic native maintenance journey, set
 `LOCALLORE_M07_MEMORY_ARTIFACT_ROOT` and `LOCALLORE_M07_MEMORY_TARGET_DIR` to
 task-owned local directories, then run `node apps/desktop/memory-harness.mjs`.
@@ -275,8 +313,10 @@ It does not operate system dialogs or the desktop. The continued turn uses the
 synthetic provider, with no model execution. Inspect the generated images and
 restore the normal frontend/native build afterward. See the
 [Archive3 qualification and exact limits](../../docs/storage/M08_ARCHIVE3_COORDINATOR_QUALIFICATION_2026-10-23.md).
-Android's Archive3 decoder/labels are implemented. Corrected-timeline Android
-opening remains unavailable; bidirectional runtime parity is not demonstrated.
+The [physical Android round trip](https://github.com/OptimumAF/LocalLore/pull/654)
+opened a corrected timeline on Android 13 and matched the Windows archive
+after re-export. That result covers the recorded versions and their history.
+Check both readers before moving a campaign with newer reply records.
 
 See [ADR-0006](../../docs/adr/0006-desktop-host.md),
 [host-v1](../../docs/desktop/HOST_V1.md),
@@ -331,6 +371,36 @@ controller and renders four synthetic model states to local, ignored HTML/JSON.
 It checks resident-worker controls, explicit cleanup retry and pending unload.
 This is headless React markup, not native IPC, WebView pixels or a model run;
 `verify-frontend.mjs` includes this check in the normal frontend verification.
+
+In Story Lab’s omniscient lens, open **Synthetic evaluations → Open curated
+run library** and choose a retained run. The summary counts the checks in the
+saved checkpoints. One turn can fail multiple checks across several stages.
+Choose a stage’s first failure to focus the expected and actual values and
+select the associated turn when it exists. For a check with no saved turn,
+the previous inspection clears and the comparison remains visible.
+If an inspection fails, its message identifies the story and turn. Switching
+turns or stories clears that message. A run failure stays with the open run
+while you review its saved checkpoints.
+
+A complete checkpoint set can contain a story that stopped early. Select
+the story to see its recorded turn count. **Not run** lists only the turns
+explicitly skipped in a matching checkpoint. Historical or mismatched
+evidence leaves that list unverified. For a failed turn, inspect the
+evaluated profiles and check the recorded error before starting a new run.
+
+Choose **Keep this story for comparison** and open a different retained run
+or rerun the story. The table matches turns by ID and shows changes in
+outcomes, revisions, fallback use and state fingerprints. A missing turn has
+no recorded outcome. Different run bindings can reflect different inputs.
+Evidence inspection always follows the open run. **Clear comparison**,
+closing results or changing context releases the in-memory reference.
+
+If a start loses its reply, choose **Recover original run acknowledgement**
+before starting a new suite, checkpoint or rerun. This looks up the same
+request without launching another worker. Open the curated run library after
+a restart to restore the request ID when browser storage is available. If
+the lookup finds no retained run, you can start again. A temporary read
+error keeps the request available for another lookup.
 
 Story Lab also provides a dedicated [memory comparison reader](../../docs/desktop/D07_COMPARISON_READER.md)
 for actual protocol2/3 paired/rollout cohorts. The app's native picker explicitly
@@ -427,6 +497,31 @@ restart/observer/refusal/recovery checks using synthetic inference. That earlier
 reader-only cohort refused protocol3 source transfer without consuming its
 capability; this is historical evidence, not the current selected-case limit.
 
+In the **Turn debugger**, each retained attempt shows its final outcome
+alongside the first recorded rejection, failure, cancellation or stale stage,
+when present. A rejected stage can precede a successful commit. Select the
+attempt for the sequence of events and check any matching receipt before
+deciding what changed. A truncated trace may omit earlier problems.
+If retrieval stops before it reports a count, the debugger shows **Eligible
+count unavailable**. A completed search can report **0 eligible**.
+
+In an authorized Story Lab private capture, expand **Captured context
+selection and budget**. Under **Eligible records left out**, **Optional slots
+filled** means earlier selections took every optional slot. **Context budget
+reached** means the record would not fit. A partial list shows only
+recorded reasons from that attempt.
+
+For a saved creator story in **Story Lab**, choose **Inspection lens** to
+switch between the player, an individual cast member and the full record.
+The debugger follows the same selection. Characters get only witnessed
+events. Creator dialogue omits internal rule data and private notes.
+If the cast cannot load, retry from the selector.
+
+In V2 Play, **Inspect this recorded turn** opens an older committed turn’s
+changes when its narration is on the loaded player history page. You can also
+page through History in the inspector to find it. The link uses the exact
+recorded turn on this branch. It cannot recreate a missing receipt.
+
 The [live selected-attempt narration diagnostic](../../docs/desktop/D06_LIVE_NARRATION_DIAGNOSTIC_QUALIFICATION_2026-10-29.md)
 adds an explicit read in Story Lab's omniscient turn debugger, including supported
 thin-snapshot metadata views. It displays the exact retained validation decision,
@@ -505,6 +600,12 @@ Play/Lab presentation selection does not mutate that native construction grant.
 
 Run these developer checks from the repository root; the qualification record
 identifies the executed source, target directories and results:
+
+Both frontend verification modes omit `LOCALLORE_FEATURED_TITLE` and
+`LOCALLORE_SHELF_TITLES` from check processes, including mixed-case Windows
+spellings. Build an intended edition separately and verify its actual roster.
+The evidence check pins the reviewed bytes of `build.mjs`. Review changes
+against the prior pinned revision before replacing that digest.
 
 The opt-in `node verify-frontend.mjs --bounded` mode (desktop cwd) adds prospective
 evidence admission, per-step accounting and finite child/output limits to the

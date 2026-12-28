@@ -18,6 +18,7 @@ const cohort = randomUUID();
 const sourceNames = [
     "ui/v2-play-controller.ts",
     "ui/V2PlayPanel.tsx",
+    "ui/V2ReceiptProvenance.tsx",
     "ui/v2-view-model.ts",
     "ui/model.ts",
 ];
@@ -92,7 +93,7 @@ const compiled = await build({
                     }),
                 );
                 plugin.onLoad(
-                    { filter: /[\\/]V2PlayPanel\.tsx$/ },
+                    { filter: /[\\/](V2PlayPanel|V2ReceiptProvenance)\.tsx$/ },
                     async ({ path: filename }) => ({
                         contents:
                             'import {__receiptElement,__receiptFragment} from "receipt-review-elements";\n' +
@@ -318,11 +319,12 @@ function deferred() {
 async function settle() {
     for (let n = 0; n < 40; n++) await Promise.resolve();
 }
-async function fixture({ multiple = false } = {}) {
+async function fixture({ multiple = false, play = null, speech = null } = {}) {
     let current = context(),
         request = null,
         committed = null;
-    if (multiple) current = { ...current, playMode: "local" };
+    if (multiple || play) current = { ...current, playMode: "local" };
+    if (speech) current = { ...current, playMode: "local", inputKind: "dialogue" };
     const calls = [],
         f = {
             calls,
@@ -342,7 +344,8 @@ async function fixture({ multiple = false } = {}) {
     const gateway = {
         call: async (command) => {
             calls.push(clone(command));
-            if (command.op === "play_snapshot_v2") return snapshot(current);
+            if (command.op === "play_snapshot_v2")
+                return { ...snapshot(current), inventory: clone(speech?.inventory ?? {}) };
             if (command.op === "inspection_query") {
                 const q = command.query;
                 let reply = page(q);
@@ -363,6 +366,45 @@ async function fixture({ multiple = false } = {}) {
             if (command.op === "submit" || command.op === "free_text") {
                 request = clone(command.request);
                 committed = nativeLikeReceipt(request, multiple);
+                if (speech) {
+                    const { audience, text } = speech;
+                    const event = committed.events[0];
+                    committed.proposal.commands = [{ op: "say", audience, text }];
+                    committed.narration = "You speak to the listener.";
+                    event.participants = [...audience, "player"].sort();
+                    event.witnesses = speech.witnesses ?? [...event.participants];
+                    event.outcome = {
+                        effect: "said", speaker: "player", audience, text, source: event.sequence,
+                    };
+                }
+                if (play) {
+                    committed.play = {
+                        version: 1,
+                        policy: "synthetic-receipt-policy",
+                        prompt_version: "synthetic-prompt",
+                        profile: {
+                            id: "test-profile",
+                            model_sha256: "a".repeat(64),
+                            runtime_revision: "b".repeat(40),
+                            template_sha256: "c".repeat(64),
+                            worker_sha256: "d".repeat(64),
+                            profile_manifest_sha256: "e".repeat(64),
+                            context_tokens: 4096,
+                            director_tokens: 350,
+                            narrator_tokens: 350,
+                            deadline_ms: 60000,
+                            repair_limit: 1,
+                        },
+                        repairs: 0,
+                        narration: {
+                            text: committed.narration,
+                            event_ids: committed.events.map((event) => event.sequence),
+                            speaker: "narrator",
+                        },
+                        stages: [],
+                        ...play,
+                    };
+                }
                 return status("queued");
             }
             if (command.op === "prepare") return status("ready");
@@ -402,8 +444,10 @@ async function fixture({ multiple = false } = {}) {
     try {
         controller.selectedContextChanged(current);
         await controller.refresh(false);
-        if (multiple)
+        if (speech) controller.setDraft(speech.text);
+        else if (multiple)
             controller.setDraft("Give Mira the potion and wait one tick.");
+        else if (play) controller.setDraft("Give Mira the potion.");
         await controller.send();
         assert.equal(
             controller.get().status.phase,
@@ -488,6 +532,10 @@ test(
         assert.match(rendered.html, /Actual Rust receipt/);
         assert(rendered.html.includes(current.request.turn));
         assert(rendered.html.includes(current.narration));
+        assert.match(
+            rendered.html,
+            /Play provenance was not recorded for this receipt\./,
+        );
         assert.equal(
             f.calls.length,
             0,
@@ -496,6 +544,144 @@ test(
         f.controller.dispose();
     },
 );
+for (const [name, play, narration, selection] of [
+    [
+        "mechanical fallback",
+        { fallback: true, repairs: 1 },
+        "Mechanical fallback narration",
+        "No bounded selection recorded",
+    ],
+    [
+        "no mechanical fallback",
+        { fallback: false },
+        "No mechanical narration fallback recorded",
+        "No bounded selection recorded",
+    ],
+    [
+        "model selection",
+        { fallback: false, interpretation: "model_selected" },
+        "Authored wording",
+        "Model selected the accepted action or reply",
+    ],
+    [
+        "grounded action",
+        { fallback: false, interpretation: "grounded_fallback" },
+        "Authored wording",
+        "Grounded fallback selected the accepted action or reply",
+    ],
+    [
+        "grounded reply fallback",
+        { fallback: true, interpretation: "grounded_fallback" },
+        "Authored reply fallback",
+        "Grounded fallback selected the accepted action or reply",
+    ],
+]) {
+    test(`receipt provenance distinguishes ${name}`, "new-ui", async () => {
+        const f = await fixture({ play });
+        const { html } = f.render();
+        assert(html.includes(`<dt>Narration source</dt><dd>${narration}</dd>`));
+        assert(html.includes(`<dt>Bounded interpretation</dt><dd>${selection}</dd>`));
+        assert(html.includes(`<dt>Recorded repairs</dt><dd>${play.repairs ?? 0}</dd>`));
+        assert(html.includes("<dt>Recorded inference profile</dt><dd>test-profile</dd>"));
+        assert.equal(f.calls.length, 0);
+        f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
+        assert(!f.render().html.includes("Recorded inference profile"));
+        f.controller.dispose();
+    });
+}
+for (const [name, override, shown] of [
+    ["private listener", {}, true],
+    ["different listener", { audience: ["oren"] }, false],
+    ["group", { audience: ["mira","oren"] }, false],
+    ["missing witness", { witnesses: ["player"] }, false],
+]) {
+    test(`current loan on speech receipt · ${name}`, "new-ui", async () => {
+        const speech = {
+            text: "Is it time to bring it back?",
+            audience: ["mira"],
+            inventory: {
+                compass: { owner: "player", quantity: 1, return_to: "mira", healing: false },
+                ink: { owner: "player", quantity: 1, return_to: null, healing: false },
+            },
+            ...override,
+        };
+        const f = await fixture({ speech, play: { fallback: true } });
+        const read = () => f.render().html.includes("Open loans with this listener");
+        assert.equal(read(), shown);
+        assert.equal(f.calls.length, 0);
+        if (shown) {
+            assert.match(f.render().html, /compass · quantity 1 · return to mira/);
+            f.select({ revision: 4 });
+            await f.controller.refresh(false);
+            assert(f.controller.get().receipt, "prior receipt retained on the same branch");
+            assert(!read(), "later snapshot is not this receipt");
+        }
+        f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
+        assert(!read());
+        noWrites(f);
+        f.controller.dispose();
+    });
+}
+const recordedMemory = {
+    version: 3,
+    compiler_version: 2,
+    scope: selected,
+    head: 2,
+    observer: "player",
+    source_fallback_reason: null,
+    coverage: {
+        mode: "verified",
+        set_fallback_reason: null,
+        covered_through: 2,
+        raw_delta_after: 2,
+        packets_used: 0,
+        packets_fell_back: 1,
+        timespan_fallback_packets: 0,
+        mandatory_fallback_packets: 1,
+        cached_event_candidates: 0,
+        raw_event_candidates: 2,
+    },
+};
+const raw = {
+    mode: "raw", set_fallback_reason: "unsupported",
+    covered_through: 0, raw_delta_after: 0,
+    packets_fell_back: 0, mandatory_fallback_packets: 0,
+};
+for (const [name, basis, counts, wanted] of [
+    ["verified without use", {}, {}, "No cached packets were used."],
+    ["cached packet use", {}, {
+        packets_used: 1, cached_event_candidates: 1, raw_event_candidates: 1,
+    }, "Cached packets used by the compiler: 1."],
+    ["raw", { version: 2, source_fallback_reason: "unsupported" }, raw, "Raw history"],
+    ["wrong observer", { observer: "mira" }, {}, null],
+    ["wrong branch", { scope: ancestor }, {}, null],
+    ["wrong revision", { head: 1 }, {}, null],
+    ["invalid actor coverage", {}, raw, null],
+    ["raw with cached packets", { version: 2 }, {
+        ...raw, packets_used: 1, cached_event_candidates: 1,
+    }, null],
+    ["actor proof with no cached candidate", {}, { packets_used: 1 }, null],
+    ["actor proof with unassigned candidates", {}, { cached_event_candidates: 1 }, null],
+    ["inconsistent counts", {}, { packets_fell_back: 0 }, null],
+]) {
+    test(`receipt context coverage · ${name}`, "new-ui", async () => {
+        const f = await fixture({ play: {
+            fallback: false,
+            context_policy: "state_relevant_memory_v1",
+            context: {
+                ...recordedMemory, ...basis,
+                coverage: { ...recordedMemory.coverage, ...counts },
+            },
+        } });
+        const { html } = f.render();
+        assert.equal(html.includes("Memory coverage on this turn"), !!wanted);
+        assert(html.includes(wanted ?? "Recorded context coverage is unavailable"));
+        assert.equal(f.calls.length, 0);
+        f.select({ view: "lab", observer: { kind: "character", id: "mira" } });
+        assert(!f.render().html.includes("Memory coverage on this turn"));
+        f.controller.dispose();
+    });
+}
 test(
     "existing actual query decodes historical removed-field rows before new API exists",
     "existing-api",

@@ -607,7 +607,10 @@ fn profiles_packet_bounds_and_untrusted_output_fail_closed_without_changing_cano
     let workspace = Workspace::new();
     for (field, value) in [
         ("id", json!("invalid profile")),
-        ("context_tokens", json!(4097)),
+        (
+            "context_tokens",
+            json!(locallore::play::MAX_PLAY_CONTEXT_TOKENS + 1),
+        ),
         ("unexpected", json!(true)),
     ] {
         let mut modified: Value = serde_json::from_slice(&profile()).unwrap();

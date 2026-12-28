@@ -1,9 +1,10 @@
 //! Local, process-owned player transport. It never starts Tauri or a WebView.
 //! Commands use the native reader services and keep their normal lease checks.
 use super::*;
+use crate::profile_ownership::{is_link, ProfileOwnership};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{BufRead, Read, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
@@ -60,13 +61,7 @@ fn valid_name(name: &str) -> bool {
 
 fn has_link(path: &Path) -> Result<bool, String> {
     let m = fs::symlink_metadata(path).map_err(|_| "ProfileUnavailable".to_owned())?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        Ok(m.file_attributes() & 0x400 != 0)
-    }
-    #[cfg(not(windows))]
-    Ok(m.file_type().is_symlink())
+    Ok(is_link(&m))
 }
 
 fn shared_save(path: &Path) -> Result<bool, String> {
@@ -95,7 +90,7 @@ fn shared_save(path: &Path) -> Result<bool, String> {
     }
 }
 
-fn open_profile(dir: &Path) -> Result<File, String> {
+fn open_profile(dir: &Path) -> Result<ProfileOwnership, String> {
     if !dir.is_absolute()
         || dir.components().any(|c| matches!(c, Component::ParentDir))
         || dir.parent().and_then(Path::file_name) != Some("agent-profiles".as_ref())
@@ -111,20 +106,11 @@ fn open_profile(dir: &Path) -> Result<File, String> {
             return Err("Agent profile paths cannot follow links".into());
         }
     }
-    fs::create_dir_all(dir).map_err(|_| "ProfileUnavailable")?;
-    let lock_path = dir.join(".player-host.lock");
-    if lock_path.exists() && has_link(&lock_path)? {
-        return Err("Invalid profile lock".into());
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path)
-        .map_err(|_| "ProfileUnavailable")?;
-    file.try_lock()
-        .map_err(|_| "Agent profile is already in use".to_owned())?;
+    let owner = ProfileOwnership::acquire(dir).map_err(|error| match error.kind() {
+        std::io::ErrorKind::WouldBlock => "Agent profile is already in use",
+        std::io::ErrorKind::InvalidData => "Invalid profile lock",
+        _ => "ProfileUnavailable",
+    })?;
     for entry in fs::read_dir(dir).map_err(|_| "ProfileUnavailable")? {
         let path = entry.map_err(|_| "ProfileUnavailable")?.path();
         if has_link(&path)? {
@@ -143,17 +129,19 @@ fn open_profile(dir: &Path) -> Result<File, String> {
             return Err("Copy the save databases instead of hard-linking them".into());
         }
     }
-    Ok(file)
+    Ok(owner)
 }
 
 struct Session {
-    _profile_lock: File,
     workspace: WorkspaceState,
+    evaluations: Arc<evaluation::EvaluationManager>,
     model: Arc<models::ModelManager>,
     permits: Arc<Semaphore>,
     archive: Arc<archive::ArchiveBroker>,
+    captures: capture_exports::CaptureBroker,
     label: String,
     epoch: u64,
+    _profile_lock: ProfileOwnership,
 }
 
 impl Session {
@@ -169,13 +157,19 @@ impl Session {
             .map_err(|_| "Closed")?
             .opened(epoch)?;
         Ok(Self {
-            _profile_lock: lock,
             workspace,
-            model: Arc::new(models::ModelManager::new(dir.join("models"), runtime)),
+            evaluations: Arc::new(evaluation::EvaluationManager::new(dir.join("evaluation-runs-v1"))),
+            model: Arc::new(models::ModelManager::desktop(
+                dir.join("models"),
+                runtime,
+                dir.join(selected_story_preference::FILE_NAME),
+            )),
             permits: Arc::new(Semaphore::new(4)),
             archive: Arc::default(),
+            captures: Default::default(),
             label: format!("main-{epoch}"),
             epoch,
+            _profile_lock: lock,
         })
     }
 
@@ -191,6 +185,39 @@ impl Session {
         }
         match cmd {
             "player_assets" => player_assets(),
+            // The renderer clears stale previews on an observer change,
+            // including when no private capture has been requested.
+            "capture_revoke" => {
+                capture_exports::revoke_for_session(l, w, &self.captures, arg!("token"))
+            }
+            "evaluation_catalog" | "evaluation_curated" => {
+                let epoch = w.lease.capture(l).map_err(str::to_owned)?;
+                let lease = w.lease.clone();
+                let manager = self.evaluations.clone();
+                let models = m.clone();
+                let request: Option<(String, Value)> = if cmd == "evaluation_curated" {
+                    Some((arg!("action"), arg!("query")))
+                } else {
+                    None
+                };
+                tauri::async_runtime::spawn_blocking(move || match request {
+                    Some((action, query)) => evaluation_commands::curated(
+                        manager, lease, epoch, models, action, query,
+                    ),
+                    None => manager.catalog(&lease, epoch),
+                })
+                .await
+                .map_err(|_| "EvaluationInternal".to_owned())?
+            }
+            "memory_maintenance_start" => {
+                crate::memory_maintenance_commands::start_for_session(
+                    l,
+                    w,
+                    &self.archive,
+                    arg!("request"),
+                )
+                .await
+            }
             "author_context" => w.author_context_value(self.epoch).await,
             "author_prepare_start" => response(
                 author_ipc::author_prepare_start_for_player(l, w, &self.archive, arg!("request"))
@@ -209,11 +236,42 @@ impl Session {
                     .await?,
             ),
             "host_call" => host_call_for_player(l, w, p, arg!("input")).await,
-            "model_status" => model_commands::model_status_for_player(l, w, m).await,
+            "model_status" => model_commands::model_status_for_player(l, w, m, false).await,
             "model_load" => model_commands::model_load_for_player(l, w, m).await,
             "model_unload" => model_commands::model_unload_for_player(l, w, m).await,
             "model_cancel" => {
                 model_commands::model_cancel_for_player(l, w, m, arg!("operationId")).await
+            }
+            "dialogue_model_catalog" => {
+                model_commands::dialogue_model_catalog_for_player(l, w, m, false).await
+            }
+            "select_dialogue_model" => {
+                model_commands::select_dialogue_model_for_player(l, w, m, arg!("modelId")).await
+            }
+            "set_context_window" => {
+                model_commands::apply_dialogue_setup(
+                    l,
+                    w,
+                    m,
+                    models::SetupRequest::Context(arg!("mode"), arg!("tokens")),
+                    None,
+                )
+                .await
+            }
+            "set_hardware_acceleration" => {
+                model_commands::change_model(
+                    l,
+                    w,
+                    m,
+                    models::ModelLoad::SetAcceleration(arg!("mode")),
+                )
+                .await
+            }
+            "retry_hardware_acceleration" => {
+                model_commands::change_model(l, w, m, models::ModelLoad::RetryAcceleration).await
+            }
+            "use_bundled_model" => {
+                model_commands::change_model(l, w, m, models::ModelLoad::Bundled).await
             }
             "player_preferences" => response(
                 player_preferences::player_preferences_for_player(
@@ -221,6 +279,8 @@ impl Session {
                     w,
                     arg!("changes"),
                     arg!("seed"),
+                    arg!("generation"),
+                    arg!("versioned"),
                 )
                 .await?,
             ),
@@ -235,6 +295,12 @@ impl Session {
             "episode_recaps" => {
                 response(episode_recaps::episode_recaps_for_player(l, w, arg!("heads")).await?)
             }
+            "episode_ending" => {
+                response(episode_recaps::episode_ending_for_player(l, w, arg!("head")).await?)
+            }
+            "portable_title_edition_key" => response(crate::portable_title::checked_edition_key(
+                arg!("definition"),
+            )?),
             "recover_creator_titles" => response(
                 creator_recovery::recover_creator_titles_for_player(l, w, arg!("storyIds")).await?,
             ),
@@ -314,7 +380,8 @@ impl Session {
                 )
                 .await
             }
-            "portable_workshop_list" | "portable_title_select"
+            "portable_workshop_list"
+            | "portable_title_select"
             | "portable_title_export"
             | "archive_catalog"
             | "archive_export_preview"
@@ -349,6 +416,9 @@ impl Session {
 
     fn close(&self) {
         self.workspace.lease.invalidate(&self.label);
+        self.captures.invalidate(self.epoch);
+        self.evaluations.retire(self.epoch);
+        self.evaluations.drain(self.epoch);
         let retired = self.model.retire();
         self.archive.retire(self.epoch);
         self.archive.drain(self.epoch);
@@ -424,4 +494,132 @@ pub(crate) fn run(dir: PathBuf) -> Result<(), String> {
         reply(&output, &id, Ok(json!(true)));
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+mod profile_ownership_oracle {
+    use super::*;
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+
+    const OWNED_CHILD: &str = "player_stdio::profile_ownership_oracle::owned_child";
+    const PROFILE_ROOT: &str = "LOCALLORE_PROFILE_OWNERSHIP_ORACLE";
+    const ACTION: &str = "LOCALLORE_PROFILE_OWNERSHIP_ACTION";
+
+    fn child(dir: &Path, action: &str) {
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", OWNED_CHILD])
+            .env(PROFILE_ROOT, dir)
+            .env(ACTION, action)
+            .stdin(Stdio::null())
+            .creation_flags(0x08000000)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+
+    fn call(session: &Session, command: Value) -> Value {
+        let args = json!({"input":json!({"version":1,"command":command}).to_string()});
+        let reply = tauri::async_runtime::block_on(session.call("host_call", &args)).unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        reply
+    }
+
+    #[test]
+    #[ignore = "used only by the isolated native ownership process control"]
+    fn owned_child() {
+        let dir = PathBuf::from(std::env::var_os(PROFILE_ROOT).unwrap());
+        let physical = fs::canonicalize(&dir).unwrap();
+        let root = physical.parent().unwrap();
+        assert_eq!(root.file_name().unwrap(), "agent-profiles");
+        let group = root.parent().unwrap();
+        assert_eq!(
+            group.parent().unwrap(),
+            fs::canonicalize(std::env::temp_dir()).unwrap()
+        );
+        assert!(group
+            .file_name()
+            .and_then(|v| v.to_str())
+            .unwrap()
+            .starts_with("locallore-profile-ownership-"));
+        match std::env::var(ACTION).as_deref() {
+            Ok("owned_stdio_refuses") => {
+                assert_eq!(
+                    Session::open(&physical).err().as_deref(),
+                    Some("Agent profile is already in use")
+                );
+                assert!(!physical.join("stories-v1.sqlite").exists());
+                assert!(!physical.join(selected_story_preference::FILE_NAME).exists());
+            }
+            Ok("desktop_gate_refuses") => {
+                assert_eq!(
+                    ProfileOwnership::acquire(&physical).err().unwrap().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+            }
+            Ok("interrupted_owner") => {
+                let _owner = Session::open(&physical).unwrap();
+                std::process::exit(0);
+            }
+            _ => panic!("invalid isolated ownership action"),
+        }
+    }
+
+    #[test]
+    fn desktop_and_stdio_exclude_second_owner_before_open_and_recover_after_exit() {
+        let group = std::env::temp_dir().join(format!(
+            "locallore-profile-ownership-{}",
+            crate::exports::identifier().unwrap()
+        ));
+        let profiles = group.join("agent-profiles");
+        let selected = profiles.join("selected");
+        let separate = profiles.join("separate");
+
+        let desktop_owner = ProfileOwnership::acquire(&selected).unwrap();
+        child(&selected, "owned_stdio_refuses");
+        assert!(!selected.join("stories-v1.sqlite").exists());
+        assert!(!selected.join(selected_story_preference::FILE_NAME).exists());
+
+        let other = Session::open(&separate).unwrap();
+        let scope = call(
+            &other,
+            json!({"op":"create","seed":locallore::lantern_adventure::SEED_ID}),
+        )["data"]["scope"]
+            .clone();
+        other.close();
+        drop(other);
+        let other = Session::open(&separate).unwrap();
+        assert_eq!(
+            call(&other, json!({"op":"resume","scope":scope}))["data"]["scope"],
+            scope
+        );
+        other.close();
+        drop(other);
+
+        drop(desktop_owner);
+        let native_owner = Session::open(&selected).unwrap();
+        let scope = call(
+            &native_owner,
+            json!({"op":"create","seed":locallore::lantern_adventure::SEED_ID}),
+        )["data"]["scope"]
+            .clone();
+        child(&selected, "desktop_gate_refuses");
+        native_owner.close();
+        drop(native_owner);
+        child(&selected, "interrupted_owner");
+
+        let recovered = Session::open(&selected).unwrap();
+        assert_eq!(
+            call(&recovered, json!({"op":"resume","scope":scope}))["data"]["scope"],
+            scope
+        );
+        recovered.close();
+    }
 }

@@ -738,10 +738,16 @@ fn collect(engine: &Engine, lens: &Lens, view: View) -> Result<Vec<Row>, QueryEr
                 }
                 let status = visible_promise.status(engine.state().story_time);
                 if status == "overdue" {
-                    let crossing = clock_events.partition_point(|&(_, to, _)| to <= promise.deadline);
-                    if let Some((_, _, sequence)) = clock_events.get(crossing).copied().filter(
-                        |&(from, _, sequence)| from <= promise.deadline && lens.sees(sequence),
-                    ) {
+                    let crossing =
+                        clock_events.partition_point(|&(_, to, _)| to <= promise.deadline);
+                    if let Some((_, _, sequence)) =
+                        clock_events
+                            .get(crossing)
+                            .copied()
+                            .filter(|&(from, _, sequence)| {
+                                from <= promise.deadline && lens.sees(sequence)
+                            })
+                    {
                         sources.push(lens.source(&Evidence::Event(sequence)));
                     }
                 }

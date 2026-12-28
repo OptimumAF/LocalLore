@@ -87,6 +87,27 @@ fn action_tokens(sentence: &str) -> Option<Vec<String>> {
     Some(tokens)
 }
 
+// A witness can describe the path of a hand without establishing contact,
+// ownership or a finding about the surface. Keep the landmark bounded to
+// geometry. The director must propose this observation on the wire.
+fn traced_path(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else { return None; };
+    let pivot = rest.iter().position(|word| matches!(
+        word.as_str(), "along" | "across" | "around" | "over" | "between" | "past"
+    ))?;
+    let limb = owned_surface(&rest[..pivot])?;
+    let [_, quantifier, shape] = &rest[pivot..] else { return None; };
+    if excluded_pose_verb(verb)
+        || !verb.chars().all(char::is_alphabetic)
+        || !matches!(quantifier.as_str(), "the" | "both" | "each" | "one" | "two")
+        || !matches!(shape.trim_end_matches('s'), "edge" | "side" | "corner" | "line" | "rim" | "seam" | "end")
+    {
+        return None;
+    }
+    Some(format!("you moved your {limb} {}", rest[pivot..].join(" ")))
+}
+
 fn movement(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = &tokens[..] else {
@@ -197,6 +218,23 @@ fn unquoted_action(text: &str, extract: fn(&str) -> Option<String>) -> Option<St
 // before classifying each physical clause, preserving punctuation and offsets
 // in the remaining text. A quoted example never becomes a witnessed gesture.
 fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<String> {
+    physical_with_speech(text, extract, &[])
+}
+
+fn physical_with_speech(
+    text: &str,
+    extract: fn(&str) -> Option<String>,
+    extra: &[&str],
+) -> Option<String> {
+    scan_motion(text, extract, extra, false)
+}
+
+fn scan_motion(
+    text: &str,
+    extract: fn(&str) -> Option<String>,
+    extra: &[&str],
+    distinguish_apostrophes: bool,
+) -> Option<String> {
     let mut quote = None;
     let mut previous = None;
     let mut clean = String::with_capacity(text.len());
@@ -205,7 +243,9 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
         let apostrophe = matches!(c, '\'' | '’')
             && previous.is_some_and(char::is_alphanumeric)
             && chars.peek().is_some_and(|c| c.is_alphanumeric());
-        if !apostrophe && quote == Some(c) {
+        if distinguish_apostrophes && apostrophe && quote.is_none() {
+            clean.push(c);
+        } else if !apostrophe && quote == Some(c) {
             quote = None;
             clean.push(' ');
         } else if quote.is_none() {
@@ -232,6 +272,7 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
             ", asking",
         ]
         .iter()
+        .chain(extra)
         .filter_map(|m| lower.find(m))
         .min()
         .unwrap_or(lower.len());
@@ -257,6 +298,170 @@ fn physical_clauses(text: &str, extract: fn(&str) -> Option<String>) -> Option<S
         }
     }
     None
+}
+
+// The player shows a shape with a bare hand. Do not infer a physical mark.
+fn air_path(sentence: &str) -> Option<String> {
+    outlined_motion(sentence, false)
+}
+
+fn outlined_motion(sentence: &str, allow_description: bool) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, article, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    let past = match verb.as_str() {
+        "trace" => "traced",
+        "draw" => "drew",
+        "sketch" => "sketched",
+        "outline" => "outlined",
+        _ => return None,
+    };
+    if !matches!(article.as_str(), "a" | "an" | "the") {
+        return None;
+    }
+    let split = rest.iter().position(|s| s == "with")?;
+    let (shape, tool) = rest.split_at(split);
+    let shape = shape
+        .strip_suffix(&["in".into(), "the".into(), "air".into()])
+        .unwrap_or(shape);
+    let tool = tool
+        .strip_suffix(&["in".into(), "the".into(), "air".into()])
+        .unwrap_or(tool);
+    let [_, own, hand @ ..] = tool else {
+        return None;
+    };
+    if own != "my"
+        || !matches!(
+            hand.join(" ").as_str(),
+            "finger"
+                | "index finger"
+                | "fingertip"
+                | "forefinger"
+                | "hand"
+                | "thumb"
+                | "palm"
+                | "two fingers"
+        )
+    {
+        return None;
+    }
+    if allow_description {
+        // Preserve the player's own description, but only for an
+        // already recognizable geometric outline made by hand.
+        let (_, modifiers) = shape.split_last()?;
+        if modifiers.len() > 2 || !modifiers.iter().all(|m| m.chars().all(char::is_alphabetic)) {
+            return None;
+        }
+        recognizable_shape(&shape[modifiers.len()..])?;
+    } else {
+        recognizable_shape(shape)?;
+    }
+    Some(format!(
+        "you {past} {article} {} with your {}",
+        shape.join(" "),
+        hand.join(" ")
+    ))
+}
+
+fn recognizable_shape(shape: &[String]) -> Option<()> {
+    let (outline, modifiers) = shape.split_last()?;
+    if modifiers.len() > 2
+        || !modifiers.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "slow"
+                    | "quick"
+                    | "small"
+                    | "wide"
+                    | "broad"
+                    | "narrow"
+                    | "long"
+                    | "short"
+                    | "large"
+                    | "tiny"
+                    | "gentle"
+                    | "sharp"
+                    | "little"
+                    | "smooth"
+                    | "upward"
+                    | "downward"
+            )
+        })
+        || !matches!(
+            outline.as_str(),
+            "arc"
+                | "curve"
+                | "line"
+                | "circle"
+                | "loop"
+                | "spiral"
+                | "zigzag"
+                | "wave"
+                | "square"
+                | "triangle"
+                | "cross"
+                | "oval"
+                | "path"
+                | "shape"
+        )
+    {
+        return None;
+    }
+    Some(())
+}
+
+/// Only an explicitly proposed pose can use this reading.
+fn situated_gesture(clause: &str) -> Option<String> {
+    let (site, action) = clause.trim().split_once(',')?;
+    let terms: Vec<_> = words(site).collect();
+    let [preposition, article, place] = terms.as_slice() else {
+        return None;
+    };
+    if !matches!(preposition.as_str(), "at" | "by" | "beside" | "near")
+        || article != "the"
+        || matches!(
+            place.as_str(),
+            "end" | "start" | "time" | "moment" | "beginning" | "signal" | "cue"
+        )
+    {
+        return None;
+    }
+    counted_gesture(action.trim())
+}
+
+// A small, complete count can stand in for the possessive in a gesture.
+// Do not extend this to props, another person's hand or a trailing condition.
+fn counted_gesture(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    let (direction, rest) = match rest {
+        [up, tail @ ..] if up == "up" => ("up ", tail),
+        _ => ("", rest),
+    };
+    let [count, part] = rest else { return None };
+    if !matches!(
+        verb.as_str(),
+        "hold" | "lift" | "raise" | "lower" | "extend" | "spread"
+    ) {
+        return None;
+    }
+    if !counted_part(count, part) {
+        return None;
+    }
+    let motion = movement(&format!("I {verb} {direction}my {part}"))?;
+    Some(motion.replace(" your ", &format!(" {count} ")))
+}
+
+fn counted_part(count: &str, part: &str) -> bool {
+    matches!(
+        (count, part),
+        ("one" | "a", "finger" | "thumb" | "hand" | "arm")
+            | ("two" | "both", "fingers" | "thumbs" | "hands" | "arms")
+            | ("three" | "four" | "five", "fingers")
+    )
 }
 
 fn visible_motion(text: &str) -> Option<String> {
@@ -320,6 +525,52 @@ fn pose(sentence: &str) -> Option<String> {
     }
     let relation = if relation == "into" { "in" } else { relation };
     Some(format!("you had your {first} {relation} your {second}"))
+}
+
+// A model-proposed gesture may use a personal surface as the landmark
+// instead of the subject. Only attest the path of the movement. The
+// model still has to identify a performed action, and this wire grants
+// no custody, use of equipment, contact or success.
+fn personal_landmark(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, article, object, prep, landmark @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if excluded_pose_verb(verb)
+        || !verb.chars().all(char::is_alphabetic)
+        || !matches!(article.as_str(), "a" | "an" | "the" | "my")
+        || !object.chars().all(char::is_alphabetic)
+        || !matches!(prep.as_str(), "over" | "above" | "under" | "around" | "across" | "beside")
+    {
+        return None;
+    }
+    let surface = owned_surface(landmark)?;
+    Some(format!("you moved something {prep} your {surface}"))
+}
+
+// With a partitive subject, retain the visible feature and the player's
+// reference point, without claiming a prop was available or transferred.
+// Only an explicit director proposal can opt into this interpretation.
+fn part_at_landmark(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, count, part, of, article, object, prep, landmark @ ..] = tokens.as_slice() else {
+        return None;
+    };
+    if !matches!(count.as_str(), "a" | "an" | "one" | "the")
+        || !surface_part(part) && !matches!(part.as_str(), "corner" | "end")
+        || of != "of"
+        || !matches!(article.as_str(), "a" | "an" | "the" | "my")
+        || !object.chars().all(char::is_alphabetic)
+        || !matches!(prep.as_str(), "over" | "above" | "under" | "around" | "across" | "beside")
+    {
+        return None;
+    }
+    let surface = owned_surface(landmark)?;
+    let motion = match verb.as_str() {
+        "lift" => "lifted",
+        _ => hand_placement(verb)?,
+    };
+    Some(format!("you {motion} the {part} of something {prep} your {surface}"))
 }
 
 fn excluded_pose_verb(verb: &str) -> bool {
@@ -410,12 +661,49 @@ fn owned_surface(tokens: &[String]) -> Option<String> {
     }
 }
 
-fn positioned_motion(sentence: &str) -> Option<String> {
+// Keep an unfamiliar verb verbatim. This proposal conveys only a movement
+// of one's own body, never an implied outcome, tool use or a listener's consent.
+fn proposed_body_motion(sentence: &str) -> Option<String> {
     let tokens = action_tokens(sentence)?;
     let [_, verb, rest @ ..] = &tokens[..] else {
         return None;
     };
-    let past = match verb.as_str() {
+    if excluded_pose_verb(verb) || !verb.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let part = owned_surface(rest)?;
+    Some(format!("you {verb} your {part}"))
+}
+
+fn positioned_motion(sentence: &str) -> Option<String> {
+    positioned_parts(&action_tokens(sentence)?)
+}
+
+/// Reuse the same checked verb and personal surfaces as an owned pose.
+/// No other person's body, clothing or equipment can fill the second slot.
+fn counted_contact(sentence: &str) -> Option<String> {
+    let mut tokens = action_tokens(sentence)?;
+    let [_, _, count, part, ..] = tokens.as_slice() else {
+        return None;
+    };
+    if !counted_part(count, part) {
+        return None;
+    }
+    let count = std::mem::replace(&mut tokens[2], "my".to_owned());
+    let line = positioned_parts(&tokens)?;
+    Some(line.replacen(" your ", &format!(" {count} "), 1))
+}
+
+fn positioned_parts(tokens: &[String]) -> Option<String> {
+    let [_, verb, rest @ ..] = &tokens[..] else {
+        return None;
+    };
+    let past = contact_verb(verb)?;
+    Some(format!("you {past} {}", surface_relation(rest)?))
+}
+
+fn contact_verb(verb: &str) -> Option<&'static str> {
+    Some(match verb {
         "cup" | "cupped" => "cupped",
         "drape" | "draped" => "draped",
         "place" | "placed" => "placed",
@@ -426,8 +714,186 @@ fn positioned_motion(sentence: &str) -> Option<String> {
         "lay" | "laid" => "laid",
         "lean" | "leaned" => "leaned",
         _ => return None,
+    })
+}
+
+// A bystander can see a movement repeated without knowing its acoustic
+// result, or an outline in the air without witnessing a mark on the prop.
+// Keep the landmark out of the fact. Only the player's own motion qualifies.
+// A player may place their own hands relative to a suggested object
+// in a later clause. Only their pose is evidence. No contact, existence
+// of the reference object, or perception by another actor is implied.
+fn relative_pose(sentence: &str) -> Option<String> {
+    let sentence = sentence.trim();
+    let first = action_tokens(sentence)?;
+    if first.iter().any(|w| matches!(w.as_str(), "to" | "will" | "can" | "might" | "should" | "may" | "could" | "would" | "want" | "plan" | "imagine" | "suppose" | "thinking" | "remember")) {
+        return None;
+    }
+    let lower = sentence.to_lowercase();
+    let candidate = lower.rsplit_once(" and ").map_or_else(
+        || sentence.to_owned(),
+        |(_, second)| format!("i {}", second.strip_prefix("i ").unwrap_or(second)),
+    );
+    let parts = action_tokens(&candidate)?;
+    let [_, verb, rest @ ..] = parts.as_slice() else { return None };
+    let past = contact_verb(verb)?;
+    let at = rest.iter().position(|w| matches!(w.as_str(),
+        "under" | "beneath" | "above" | "beside" | "near" | "over"))?;
+    let surface = owned_surface(&rest[..at])?;
+    let [_, article, noun] = &rest[at..] else { return None };
+    if article != "the" || !noun.chars().all(char::is_alphabetic) { return None; }
+    Some(format!("you {past} your {surface}"))
+}
+
+// A prop can explain a movement without proving where the prop came
+// from or whether it stayed in place. Propose only the coordinated
+// first-person beat. Never inherit a subject through speech or a condition.
+fn body_follow_through(sentence: &str) -> Option<String> {
+    // action_tokens intentionally stops before the first conjunction.
+    // Check the entire clause for conditions, then validate both sides.
+    let setup_words = action_tokens(sentence)?;
+    let [_, setup, article, rest @ ..] = setup_words.as_slice() else { return None; };
+    if excluded_pose_verb(setup) || !matches!(article.as_str(), "a" | "an" | "the") {
+        return None;
+    }
+    let [item @ .., prep, owner, site] = rest else { return None; };
+    if !(1..=3).contains(&item.len()) || owner != "my" || !personal_surface(site)
+        || !matches!(prep.as_str(), "in" | "into" | "on" | "over" | "across" | "against" | "around")
+        || item.iter().any(|w| !w.chars().all(char::is_alphabetic)) {
+        return None;
+    }
+    let words: Vec<_> = words(sentence).collect();
+    let (link, tail) = words.strip_prefix(setup_words.as_slice())?.split_first()?;
+    if link != "and" { return None; }
+    let tail = if tail.first()?.as_str() == "i" { &tail[1..] } else { tail };
+    owned_surface(tail.get(1..)?)?;
+    movement(&format!("I {}", tail.join(" ")))
+}
+
+// A shape can be the direct object of a gesture instead of its
+// complement. Only propose a recognizable outline made with the player's
+// body. This never creates an object or changes the thing being discussed.
+fn demonstrated_outline(sentence: &str) -> Option<String> {
+    let parts = action_tokens(sentence)?;
+    let [_, verb, article, rest @ ..] = parts.as_slice() else { return None; };
+    if !matches!(article.as_str(), "a" | "an")
+        || !matches!(verb.as_str(), "make" | "form" | "shape") {
+        return None;
+    }
+    let at = rest.iter().position(|w| w == "with")?;
+    recognizable_shape(&rest[..at])?;
+    let surface = owned_surface(&rest[at + 1..])?;
+    Some(format!("you shaped your {surface} like {article} {}", rest[..at].join(" ")))
+}
+
+// A silhouette is evidence of the visitor's own pose. Keep a comparison
+// ("like a ...") distinct from reaching into a container. Do not certify
+// a nearby prop, contact with it, or an effect on another person.
+fn shaped_pose(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
+    // A comparison alone cannot turn an arbitrary verb into a pose.
+    if !matches!(verb.as_str(), "cup" | "form" | "curve" | "bend" | "curl" | "shape" | "fold") {
+        return None;
+    }
+    let at = rest.iter().position(|w| w == "like" || w == "into")?;
+    let surface = owned_surface(&rest[..at])?;
+    let [_, article, shape @ ..] = &rest[at..] else { return None };
+    if !matches!(article.as_str(), "a" | "an") { return None; }
+    let shape = match shape {
+        [outline @ .., spatial, the, place]
+            if matches!(spatial.as_str(), "beside" | "near" | "above" | "over" | "under")
+                && the == "the" && place.chars().all(char::is_alphabetic) => outline,
+        other => other,
     };
-    Some(format!("you {past} {}", surface_relation(rest)?))
+    if !(1..=3).contains(&shape.len()) || shape.iter().any(|w|
+        !w.chars().all(char::is_alphabetic) || matches!(w.as_str(),
+            "to" | "on" | "in" | "with" | "from" | "for" | "of" | "by" | "before" | "after" | "behind"
+                | "the" | "my" | "his" | "her" | "your" | "their" | "our"))
+    {
+        return None;
+    }
+    // The Director decides whether the unquoted action was performed.
+    // Keep the player's shape, even if it has no authored name.
+    Some(format!("you shaped your {surface} like {article} {}", shape.join(" ")))
+}
+
+// Only certify a motion, even when the player offers a new personal
+// reference. Seeing a tap says nothing about ownership, contact, sound,
+// or who might have heard it. This path requires an explicit model
+// proposal. Never infer a new observation when replaying old speech.
+fn personal_beat(tokens: &[String], allow_count: bool) -> Option<String> {
+    let [subject, verb, target @ ..] = tokens else { return None };
+    if subject != "i" { return None; }
+    if !matches!(verb.as_str(), "tap" | "knock") { return None; }
+    let target = match target {
+        [prep, rest @ ..] if matches!(prep.as_str(), "against" | "on") => rest,
+        _ => target,
+    };
+    let (target, count) = match target {
+        [rest @ .., count] if allow_count && matches!(count.as_str(), "once" | "twice") => (rest, Some(count)),
+        _ => (target, None),
+    };
+    let noun = match target {
+        [my, noun] if my == "my" => noun,
+        [the, part, of, my, noun]
+            if the == "the" && surface_part(part) && of == "of" && my == "my" => noun,
+        _ => return None,
+    };
+    if !noun.chars().all(char::is_alphabetic) || personal_surface(noun) {
+        return None;
+    }
+    Some(match count {
+        Some(count) => format!("you {verb} {count}"),
+        None => format!("you {verb}"),
+    })
+}
+
+fn surface_part(word: &str) -> bool {
+    matches!(word, "edge" | "underside" | "side" | "top" | "rim" | "back")
+}
+
+fn bounded_motion(sentence: &str) -> Option<String> {
+    let tokens = action_tokens(sentence)?;
+    if let Some(motion) = personal_beat(&tokens, false) { return Some(motion); }
+    let [_, verb, rest @ ..] = tokens.as_slice() else { return None };
+    if let Some(past) = contact_verb(verb) {
+        let at = rest.iter().position(|s| matches!(s.as_str(), "once" | "twice"))?;
+        let surface = owned_surface(&rest[..at])?;
+        let count = &rest[at];
+        match &rest[at + 1..] {
+            [] => (),
+            [prep, article, noun] if matches!(prep.as_str(), "against" | "along" | "across" | "over")
+                && matches!(article.as_str(), "a" | "an" | "the")
+                && noun.chars().all(char::is_alphabetic) => (),
+            _ => return None,
+        }
+        return Some(format!("you {past} your {surface} {count}"));
+    }
+    let [article, span @ ..] = rest else { return None };
+    if !matches!(article.as_str(), "a" | "an" | "the") { return None; }
+    let at = span.windows(3).position(|w| w == ["in", "the", "air"])?;
+    let (shape, place) = span.split_at(at);
+    recognizable_shape(shape)?;
+    let past = match verb.as_str() {
+        "trace" => "traced",
+        "draw" => "drew",
+        "sketch" => "sketched",
+        "outline" => "outlined",
+        _ => return None,
+    };
+    if place.len() > 3 && !matches!(place[3].as_str(), "just" | "above" | "over" | "near" | "beside") {
+        return None;
+    }
+    let mut gesture = format!("you {past} {article} {} in the air", shape.join(" "));
+    if let Some((_, tail)) = sentence.split_once(',') {
+        let lower = tail.trim().to_lowercase();
+        let next = lower.strip_prefix("then ").or_else(|| lower.strip_prefix("and "))?;
+        let other = positioned_motion(&format!("I {}", next.strip_prefix("i ").unwrap_or(next)))?;
+        gesture.push_str(" and ");
+        gesture.push_str(other.strip_prefix("you ")?);
+    }
+    Some(gesture)
 }
 
 /// Only the geometry is proposed for an unrecognized verb. The Director still
@@ -482,6 +948,40 @@ fn proposed_pair(sentence: &str) -> Option<String> {
 
 fn literal_posture(sentence: &str) -> Option<String> {
     paired_relation(sentence, false, true, false)
+}
+
+// Retain visible modifiers without inferring the signal's meaning. Only
+// accept the same bounded body movements as a literal paired posture.
+fn qualified_posture(sentence: &str) -> Option<String> {
+    let parts = action_tokens(sentence)?;
+    let (_, rest) = parts.split_first()?;
+    let (speed, rest) = match rest {
+        [adverb, rest @ ..]
+            if matches!(
+                adverb.as_str(),
+                "slowly" | "quickly" | "gently" | "deliberately"
+            ) =>
+        {
+            (format!("{adverb} "), rest)
+        }
+        _ => (String::new(), rest),
+    };
+    let (hand, rest) = match rest {
+        [base @ .., on, which, hand]
+            if on == "on"
+                && which == "one"
+                && hand == "hand"
+                && base.iter().any(|s| s == "fingers") =>
+        {
+            (" on one hand", base)
+        }
+        _ => ("", rest),
+    };
+    if hand.is_empty() && speed.is_empty() {
+        return None;
+    }
+    let plain = current_posture(&format!("I {}", rest.join(" ")))?;
+    Some(format!("you {speed}{}{hand}", plain.strip_prefix("you ")?))
 }
 
 fn current_posture(sentence: &str) -> Option<String> {
@@ -706,50 +1206,101 @@ fn contact_clause(clause: &str) -> Option<String> {
     let clause = clause.trim();
     let lower = clause.to_ascii_lowercase();
     let tail = lower.strip_prefix("i ")?;
-    let (direct, support) = tail.split_once(" and ")
-        .filter(|(first, _)| matches!(first.split_whitespace().next(), Some("hook" | "rest" | "lean")))
+    let (direct, support) = tail
+        .split_once(" and ")
+        .filter(|(first, _)| {
+            matches!(
+                first.split_whitespace().next(),
+                Some("hook" | "rest" | "lean")
+            )
+        })
         .map_or((tail, None), |(first, next)| {
-            let support = first.split_whitespace().last().filter(|word| contact_surface(word));
+            let support = first
+                .split_whitespace()
+                .last()
+                .filter(|word| contact_surface(word));
             (next, support)
         });
-    let direct = [" and ask ", " and say ", " and tell ", ", saying ", ", asking "]
-        .iter()
-        .filter_map(|marker| direct.find(marker))
-        .min()
-        .map_or(direct, |at| direct[..at].trim_end());
+    let direct = [
+        " and ask ",
+        " and say ",
+        " and tell ",
+        ", saying ",
+        ", asking ",
+    ]
+    .iter()
+    .filter_map(|marker| direct.find(marker))
+    .min()
+    .map_or(direct, |at| direct[..at].trim_end());
     let (verb, rest) = direct.split_once(' ')?;
     let past = match verb {
         "tap" | "tapped" => "tapped",
         "knock" | "knocked" => "knocked",
         _ => return None,
     };
-    let (cadence, rest) = ["once", "twice"].into_iter()
-        .find_map(|count| rest.strip_prefix(count).and_then(|tail| tail.strip_prefix(' '))
-            .map(|tail| (Some(count), tail)))
+    let (cadence, rest) = ["once", "twice"]
+        .into_iter()
+        .find_map(|count| {
+            rest.strip_prefix(count)
+                .and_then(|tail| tail.strip_prefix(' '))
+                .map(|tail| (Some(count), tail))
+        })
         .unwrap_or((None, rest));
     let object = rest
         .trim_start_matches("on ")
         .trim_start_matches("against ")
         .strip_prefix("the ")?;
     let (target, suffix) = object.split_once(' ').unwrap_or((object, ""));
-    let is_part = matches!(target, "edge" | "underside" | "side" | "top" | "rim" | "back");
-    let explicit_surface = suffix.strip_prefix("of the ").and_then(|s| s.split_whitespace().next());
-    let implicit_surface = if is_part && explicit_surface.is_none() { support } else { None };
-    let surface = if is_part { explicit_surface.or(implicit_surface)? } else { target };
+    let is_part = surface_part(target);
+    let explicit_surface = suffix
+        .strip_prefix("of the ")
+        .and_then(|s| s.split_whitespace().next());
+    let implicit_surface = if is_part && explicit_surface.is_none() {
+        support
+    } else {
+        None
+    };
+    let surface = if is_part {
+        explicit_surface.or(implicit_surface)?
+    } else {
+        target
+    };
     // Preserve the actual modifiers from the player's clause. Decline words
     // that turn this into a distinct deed, an unreal action or a test result.
-    if !contact_surface(surface) ||
-        !suffix.split_whitespace().all(|w| w == surface || matches!(w.trim_end_matches('s'),
-            "of" | "the" | "once" | "twice" | "two" | "three" | "time" | "with" | "a" |
-            "my" | "knuckle" | "finger" | "fingertip" |
-            "palm" | "hand" | "lightly" | "gently" | "softly" | "again"))
+    if !contact_surface(surface)
+        || !suffix.split_whitespace().all(|w| {
+            w == surface
+                || matches!(
+                    w.trim_end_matches('s'),
+                    "of" | "the"
+                        | "once"
+                        | "twice"
+                        | "two"
+                        | "three"
+                        | "time"
+                        | "with"
+                        | "a"
+                        | "my"
+                        | "knuckle"
+                        | "finger"
+                        | "fingertip"
+                        | "palm"
+                        | "hand"
+                        | "lightly"
+                        | "gently"
+                        | "softly"
+                        | "again"
+                )
+        })
     {
         return None;
     }
     let action = match implicit_surface {
         Some(fixture) => {
             let (head, end) = rest.split_at(rest.len() - suffix.len());
-            format!("{} of the {fixture} {end}", head.trim_end()).trim_end().to_owned()
+            format!("{} of the {fixture} {end}", head.trim_end())
+                .trim_end()
+                .to_owned()
         }
         None => rest.to_owned(),
     };
@@ -758,26 +1309,28 @@ fn contact_clause(clause: &str) -> Option<String> {
 }
 
 fn contact_surface(word: &str) -> bool {
-    matches!(word, "bench" | "workbench" | "desk" | "table" | "counter" | "wall" |
-        "panel" | "rail" | "door" | "sill" | "floor" | "beam" | "post" | "frame" | "board")
+    matches!(
+        word,
+        "bench"
+            | "workbench"
+            | "desk"
+            | "table"
+            | "counter"
+            | "wall"
+            | "panel"
+            | "rail"
+            | "door"
+            | "sill"
+            | "floor"
+            | "beam"
+            | "post"
+            | "frame"
+            | "board"
+    )
 }
 
-fn anchored_hand_pose(clause: &str) -> Option<String> {
-    // Split the trailing consequence or spoken words, but keep a
-    // conjunction between personally owned body parts.
-    let physical = clause.split_once(',').map_or(clause, |(body, _)| body);
-    if words(clause).any(|word| matches!(word.as_str(),
-        "through" | "locked" | "behind" | "yesterday" | "pretend" | "imagine"
-            | "could" | "might" | "would" | "instead"))
-    {
-        return None;
-    }
-    let tokens = words(physical).collect::<Vec<_>>();
-    let [subject, verb, rest @ ..] = tokens.as_slice() else { return None };
-    if subject != "i" {
-        return None;
-    }
-    let past = match verb.as_str() {
+fn hand_placement(verb: &str) -> Option<&'static str> {
+    Some(match verb {
         "hold" | "held" => "held",
         "raise" | "raised" => "raised",
         "lower" | "lowered" => "lowered",
@@ -785,17 +1338,56 @@ fn anchored_hand_pose(clause: &str) -> Option<String> {
         "bring" | "brought" => "brought",
         "pinch" | "pinched" => "pinched",
         _ => return None,
+    })
+}
+
+fn anchored_hand_pose(clause: &str) -> Option<String> {
+    // Split the trailing consequence or spoken words, but keep a
+    // conjunction between personally owned body parts.
+    let physical = clause.split_once(',').map_or(clause, |(body, _)| body);
+    if words(clause).any(|word| {
+        matches!(
+            word.as_str(),
+            "through"
+                | "locked"
+                | "behind"
+                | "yesterday"
+                | "pretend"
+                | "imagine"
+                | "could"
+                | "might"
+                | "would"
+                | "instead"
+        )
+    }) {
+        return None;
+    }
+    let tokens = words(physical).collect::<Vec<_>>();
+    let [subject, verb, rest @ ..] = tokens.as_slice() else {
+        return None;
     };
-    let at = rest.iter().position(|word| matches!(word.as_str(), "above" | "over" | "beside" | "near"))?;
+    if subject != "i" {
+        return None;
+    }
+    let past = hand_placement(verb)?;
+    let at = rest
+        .iter()
+        .position(|word| matches!(word.as_str(), "above" | "over" | "beside" | "near"))?;
     let (body, place) = rest.split_at(at);
-    let [_, article, fixture @ ..] = place else { return None };
-    if article != "the" || !(1..=3).contains(&fixture.len())
+    let [_, article, fixture @ ..] = place else {
+        return None;
+    };
+    if article != "the"
+        || !(1..=3).contains(&fixture.len())
         || !fixture.last().is_some_and(|name| contact_surface(name))
     {
         return None;
     }
-    let (parts, relation) = if body.last().is_some_and(|word| matches!(word.as_str(), "apart" | "together")) {
-        (&body[..body.len()-1], Some(body.last()?.as_str()))
+    let (parts, relation) = if body
+        .last()
+        .is_some_and(|word| matches!(word.as_str(), "apart" | "together"))
+    {
+        (&body[..body.len() - 1], Some(body.last()?.as_str()))
     } else {
         (body, None)
     };
@@ -811,7 +1403,10 @@ fn anchored_hand_pose(clause: &str) -> Option<String> {
         format!("your {}", owned_surface(parts)?)
     };
     let relation = relation.map_or(String::new(), |position| format!(" {position}"));
-    Some(format!("you {past} {combined}{relation} {}", place.join(" ")))
+    Some(format!(
+        "you {past} {combined}{relation} {}",
+        place.join(" ")
+    ))
 }
 
 fn surface_from_contact(action: &str) -> Option<&str> {
@@ -826,18 +1421,45 @@ impl Engine {
     /// A witness can count an explicit, visible sequence. Hearing the same
     /// count without looking or from a different position is a separate test.
     pub fn creator_contact_count(draft: &str, action: &str) -> Option<u8> {
-        let question = draft.split(['.', '!', ';', '\n'])
-            .find(|part| part.trim_end().ends_with('?'))?.to_ascii_lowercase();
+        let question = draft
+            .split(['.', '!', ';', '\n'])
+            .find(|part| part.trim_end().ends_with('?'))?
+            .to_ascii_lowercase();
         let asks_count = ["how many", "tell the", "distinguish", "count", "tell apart"]
-            .iter().any(|phrase| question.contains(phrase));
-        let asks_about_contact = words(&question).any(|word| matches!(word.as_str(),
-            "tap" | "taps" | "knock" | "knocks" | "beat" | "beats" | "pulse" | "pulses" |
-            "sound" | "sounds" | "contact" | "contacts" | "strike" | "strikes"));
+            .iter()
+            .any(|phrase| question.contains(phrase));
+        let asks_about_contact = words(&question).any(|word| {
+            matches!(
+                word.as_str(),
+                "tap"
+                    | "taps"
+                    | "knock"
+                    | "knocks"
+                    | "beat"
+                    | "beats"
+                    | "pulse"
+                    | "pulses"
+                    | "sound"
+                    | "sounds"
+                    | "contact"
+                    | "contacts"
+                    | "strike"
+                    | "strikes"
+            )
+        });
         if !asks_count || !asks_about_contact {
             return None;
         }
-        if ["if ", "would happen", "elsewhere", "from outside", "behind the screen", "past the"]
-            .iter().any(|condition| question.contains(condition))
+        if [
+            "if ",
+            "would happen",
+            "elsewhere",
+            "from outside",
+            "behind the screen",
+            "past the",
+        ]
+        .iter()
+        .any(|condition| question.contains(condition))
         {
             return None;
         }
@@ -845,14 +1467,18 @@ impl Engine {
     }
 
     fn counted_contacts(action: &str) -> Option<u8> {
-        let mut counts = action.split_whitespace().filter_map(|word| match word {
-            "once" => Some(1),
-            "twice" => Some(2),
-            _ => None,
-        }).chain(
-            [(" two times", 2), (" three times", 3)].into_iter()
-                .filter_map(|(words, count)| action.contains(words).then_some(count)),
-        );
+        let mut counts = action
+            .split_whitespace()
+            .filter_map(|word| match word {
+                "once" => Some(1),
+                "twice" => Some(2),
+                _ => None,
+            })
+            .chain(
+                [(" two times", 2), (" three times", 3)]
+                    .into_iter()
+                    .filter_map(|(words, count)| action.contains(words).then_some(count)),
+            );
         let count = counts.next()?;
         counts.next().is_none().then_some(count)
     }
@@ -864,16 +1490,27 @@ impl Engine {
         let is_query = draft.split_inclusive('?').any(|part| {
             let speech = part.to_ascii_lowercase();
             speech.ends_with('?')
-                && ["tell ", "vouch", "count", "how many", "remember", "describe"]
-                    .iter().any(|phrase| speech.contains(phrase))
-                && words(&speech).any(|word| matches!(word.as_str(),
-                    "taps" | "tap" | "knock" | "knocks" | "beat" | "beats" | "pulses"))
-                && !["what if ", "if i ", "if we "].iter().any(|phrase| speech.contains(phrase))
+                && [
+                    "tell ", "vouch", "count", "how many", "remember", "describe",
+                ]
+                .iter()
+                .any(|phrase| speech.contains(phrase))
+                && words(&speech).any(|word| {
+                    matches!(
+                        word.as_str(),
+                        "taps" | "tap" | "knock" | "knocks" | "beat" | "beats" | "pulses"
+                    )
+                })
+                && !["what if ", "if i ", "if we "]
+                    .iter()
+                    .any(|phrase| speech.contains(phrase))
         });
         if !is_query || physical_clauses(draft, contact_clause).is_some() {
             return None;
         }
-        let named_surfaces = words(draft).filter(|word| contact_surface(word)).collect::<Vec<_>>();
+        let named_surfaces = words(draft)
+            .filter(|word| contact_surface(word))
+            .collect::<Vec<_>>();
         // Stop on the latest matching performed contact. If no count was
         // taken for it, do not substitute a result from another attempt.
         for receipt in self.receipts().iter().rev() {
@@ -881,16 +1518,31 @@ impl Engine {
                 if !event.witnesses().contains(speaker) {
                     continue;
                 }
-                let Effect::CreatorDialogue(effects) = event.outcome() else { continue };
-                let Some(action) = effects.gameplay.iter()
+                let Effect::CreatorDialogue(effects) = event.outcome() else {
+                    continue;
+                };
+                let Some(action) = effects
+                    .gameplay
+                    .iter()
                     .filter_map(|effect| effect.demonstration.as_deref())
-                    .find(|action| action.starts_with("you tapped ") || action.starts_with("you knocked "))
-                else { continue };
-                let Some(surface) = surface_from_contact(action) else { continue };
-                if !named_surfaces.is_empty() && !named_surfaces.iter().any(|named| named == surface) {
+                    .find(|action| {
+                        action.starts_with("you tapped ") || action.starts_with("you knocked ")
+                    })
+                else {
+                    continue;
+                };
+                let Some(surface) = surface_from_contact(action) else {
+                    continue;
+                };
+                if !named_surfaces.is_empty()
+                    && !named_surfaces.iter().any(|named| named == surface)
+                {
                     continue;
                 }
-                return effects.gameplay.iter().any(|effect| effect.title == "Visual cue count")
+                return effects
+                    .gameplay
+                    .iter()
+                    .any(|effect| effect.title == "Visual cue count")
                     .then(|| Self::counted_contacts(action))
                     .flatten()
                     .map(|count| (event.sequence(), count));
@@ -902,14 +1554,20 @@ impl Engine {
     /// Resolve a simple pose used in an observation task. The motion can
     /// establish where the player's hands are, but never what it changed
     /// elsewhere in the scene.
-    pub(in crate::engine) fn observation_motion(&self, speaker: &str, draft: &str) -> Option<String> {
+    pub(in crate::engine) fn observation_motion(
+        &self,
+        speaker: &str,
+        draft: &str,
+    ) -> Option<String> {
         if let Some(motion) = physical_clauses(draft, anchored_hand_pose) {
             // The last phrase of an anchored pose is the named fixture.
             let (_, fixture) = motion.rsplit_once(" the ")?;
             let fixture = words(fixture).collect::<Vec<_>>();
-            return self.fixture_in_current_scene(speaker, &fixture).then_some(motion);
+            return self
+                .fixture_in_current_scene(speaker, &fixture)
+                .then_some(motion);
         }
-        Self::visible_player_action(draft)
+        Self::literal_player_action(draft)
     }
 
     /// Confirm that literal contact names a fixture already visible in the
@@ -918,34 +1576,66 @@ impl Engine {
     pub fn creator_surface_contact(&self, speaker: &str, text: &str) -> Option<String> {
         let action = physical_clauses(text, contact_clause)?;
         let surface = surface_from_contact(&action)?;
-        self.fixture_in_current_scene(speaker, &[surface.to_owned()]).then_some(action)
+        self.fixture_in_current_scene(speaker, &[surface.to_owned()])
+            .then_some(action)
     }
 
-    pub(in crate::engine) fn proposed_fixed_reference(&self, speaker: &str, query: &str) -> Option<String> {
-        let mut candidates = words(query).filter(|word| contact_surface(word)
-            && self.fixture_in_current_scene(speaker, std::slice::from_ref(word)));
-        candidates.next().filter(|first| candidates.all(|word| &word == first))
+    pub(in crate::engine) fn proposed_fixed_reference(
+        &self,
+        speaker: &str,
+        query: &str,
+    ) -> Option<String> {
+        let mut candidates = words(query).filter(|word| {
+            contact_surface(word)
+                && self.fixture_in_current_scene(speaker, std::slice::from_ref(word))
+        });
+        candidates
+            .next()
+            .filter(|first| candidates.all(|word| &word == first))
     }
 
-    pub(in crate::engine) fn fixture_in_current_scene(&self, speaker: &str, label: &[String]) -> bool {
+    pub(in crate::engine) fn fixture_in_current_scene(
+        &self,
+        speaker: &str,
+        label: &[String],
+    ) -> bool {
         self.current_fixture_scene(speaker).is_some_and(|scene| {
             // A fixture must occur in present scene prose, not a quoted
             // description of somewhere else or something unavailable.
             let normalized = scene.replace(['“', '”'], "\"");
-            normalized.split('"').step_by(2)
+            normalized
+                .split('"')
+                .step_by(2)
                 .flat_map(|prose| prose.split(['.', '!', '?', ';']))
                 .any(|clause| {
                     let tokens = words(clause).collect::<Vec<_>>();
-                    !tokens.iter().any(|word| matches!(word.as_str(),
-                        "no" | "not" | "never" | "without" | "other" | "another" |
-                        "missing" | "broken" | "removed" | "outside" | "beyond" |
-                        "locked" | "used" | "could" | "might" | "if" | "would"))
-                        && !label.is_empty() && tokens.windows(label.len()).any(|span| span == label)
+                    !tokens.iter().any(|word| {
+                        matches!(
+                            word.as_str(),
+                            "no" | "not"
+                                | "never"
+                                | "without"
+                                | "other"
+                                | "another"
+                                | "missing"
+                                | "broken"
+                                | "removed"
+                                | "outside"
+                                | "beyond"
+                                | "locked"
+                                | "used"
+                                | "could"
+                                | "might"
+                                | "if"
+                                | "would"
+                        )
+                    }) && !label.is_empty()
+                        && tokens.windows(label.len()).any(|span| span == label)
                 })
         })
     }
 
-    fn current_fixture_scene(&self, speaker: &str) -> Option<&str> {
+    pub(in crate::engine) fn current_fixture_scene(&self, speaker: &str) -> Option<&str> {
         let player = self.state.actors.get(&self.seed.player)?;
         let other = self.state.actors.get(speaker)?;
         if player.location != other.location || !player.alive || !other.alive {
@@ -955,12 +1645,21 @@ impl Engine {
         let slot: usize = player.location.rsplit('-').next()?.parse().ok()?;
         let room = origin.accepted.locations.get(slot)?;
         let scene = if slot == usize::from(origin.accepted.player_location) {
-            ["session-o-", "reply-o-", "continue-o-"].into_iter()
+            ["session-o-", "reply-o-", "continue-o-"]
+                .into_iter()
                 .find_map(|prefix| self.scope.branch.strip_prefix(prefix))
                 .and_then(|branch| branch.rsplit_once('-'))
-                .and_then(|(id, _)| origin.creator_rules.as_ref()?.alternate_openings
-                    .iter().find(|opening| opening.id == id))
-                .map_or(room.description.as_str(), |opening| opening.opening.as_str())
+                .and_then(|(id, _)| {
+                    origin
+                        .creator_rules
+                        .as_ref()?
+                        .alternate_openings
+                        .iter()
+                        .find(|opening| opening.id == id)
+                })
+                .map_or(room.description.as_str(), |opening| {
+                    opening.opening.as_str()
+                })
         } else {
             room.description.as_str()
         };
@@ -971,7 +1670,7 @@ impl Engine {
     /// this does not advance the turn or authorize a change to another entity.
     pub(in crate::engine) fn recorded_pose(text: &str, recipe: CreatorRecipe) -> Option<String> {
         if recipe.positioned_motion() {
-            Self::proposed_player_pose(text)
+            Self::positioned_pose(text)
         } else if recipe.paired_motion() {
             physical_clauses(text, pose).or_else(|| physical_clauses(text, proposed_pair))
         } else if recipe.witnessed_motion() {
@@ -981,22 +1680,148 @@ impl Engine {
         }
     }
 
-    pub fn proposed_player_pose(text: &str) -> Option<String> {
+    fn positioned_pose(text: &str) -> Option<String> {
         physical_clauses(text, pose)
             .or_else(|| physical_clauses(text, proposed_pair))
             .or_else(|| physical_clauses(text, proposed_position))
+            .or_else(|| physical_clauses(text, situated_gesture))
     }
-    pub fn visible_player_action(text: &str) -> Option<String> {
+
+    pub fn proposed_player_pose(text: &str) -> Option<String> {
+        Self::positioned_pose(text).or_else(|| {
+            // Preserve the established literal reading first. Only the
+            // director can propose a new, performed personal motion.
+            if Self::visible_player_action(text).is_some() {
+                return None;
+            }
+            Self::proposed_body_gesture(text).or_else(|| Self::proposed_bounded_motion(text))
+        })
+    }
+
+    pub fn proposed_personal_beat(text: &str) -> Option<String> {
+        let motion = scan_motion(text, demonstrated_outline, &[], true)
+            .or_else(|| scan_motion(text, body_follow_through, &[], true))?;
+        // Don't demote a different gesture. Invitations get a separate decision.
+        (Self::proposed_player_pose(text).as_ref() == Some(&motion)
+            && Self::coordinated_gesture(text).is_none()).then_some(motion)
+    }
+
+    pub fn proposed_bounded_motion(text: &str) -> Option<String> {
+        Self::bounded_motion_for(text, true)
+    }
+
+    pub(in crate::engine) fn bounded_motion_for(text: &str, allow_count: bool) -> Option<String> {
+        // A contraction cannot start a quotation. Restrict this reading
+        // to a proposed pose: replay of ordinary untagged speech must not
+        // create a demonstration that the original player never saw.
+        let scan = |extract| scan_motion(text, extract, &[], allow_count);
+        scan(bounded_motion).or_else(|| scan(relative_pose))
+            .or_else(|| allow_count.then(|| scan(|s| personal_beat(&action_tokens(s)?, true))).flatten())
+            .or_else(|| allow_count.then(|| scan(shaped_pose)).flatten())
+            .or_else(|| allow_count.then(|| scan(personal_landmark)).flatten())
+            .or_else(|| allow_count.then(|| scan(demonstrated_outline)).flatten())
+            .or_else(|| allow_count.then(|| scan(body_follow_through)).flatten())
+    }
+
+    /// A player can demonstrate with their own body while handing a task
+    /// back. Only the local movement is evidence, never a change to the
+    /// target. This is opt-in on a new interpretation, not a replay rule.
+    pub fn motion_at_landmark(text: &str) -> Option<String> {
+        let (first, _) = text.trim().split_once(['.', '!', ';', '\n'])?;
+        if !first.chars().all(|c| c.is_alphabetic() || c == ' ') {
+            return None;
+        }
+        let tokens = action_tokens(first)?;
+        if tokens.len() != first.split_whitespace().count() {
+            return None;
+        }
+        let [_, verb, article, noun, prep, part @ ..] = &tokens[..] else {
+            return None;
+        };
+        if excluded_pose_verb(verb) || article != "the" || prep != "with" {
+            return None;
+        }
+        let surface = owned_surface(part)?;
+        Some(format!("you moved your {surface} near the {noun}"))
+    }
+
+    pub fn proposed_body_gesture(text: &str) -> Option<String> {
+        physical_clauses(text, proposed_body_motion)
+    }
+    fn literal_player_action(text: &str) -> Option<String> {
         physical_clauses(text, movement)
             .or_else(|| physical_clauses(text, current_posture))
             .or_else(|| physical_clauses(text, positioned_motion))
+    }
+    pub fn counted_player_signal(text: &str) -> Option<String> {
+        physical_clauses(text, counted_gesture)
+    }
+    /// Explicit wire proposal only. Validate each verb under the same
+    /// subject. Don't infer that saying, imagining or planning the act
+    /// amounts to a demonstration, or reinterpret a saved single gesture.
+    pub fn coordinated_gesture(text: &str) -> Option<String> {
+        fn pair(clause: &str, allow_path: bool) -> Option<String> {
+            let lower = clause.trim().to_lowercase();
+            let (first, second) = lower.split_once(" and ")?;
+            if !first.starts_with("i ") || first.contains(',') {
+                return None;
+            }
+            let second = second.strip_prefix("then ").unwrap_or(second);
+            let second = second.strip_prefix("i ").unwrap_or(second);
+            let second = format!("i {second}");
+            let beat = |part: &str| {
+                Engine::visible_player_action(part)
+                    .or_else(|| if allow_path { traced_path(part) } else { None })
+            };
+            let a = beat(first)?;
+            let b = beat(&second)?;
+            let b = b.strip_prefix("you ")?;
+            Some(format!("{a} and {b}"))
+        }
+        // Preserve the first accepted pair in old multi-sentence turns.
+        physical_clauses(text, |c| pair(c, false))
+            .or_else(|| physical_clauses(text, |c| pair(c, true)))
+    }
+
+    pub fn proposed_path(text: &str) -> Option<String> {
+        physical_clauses(text, traced_path)
+            .or_else(|| physical_clauses(text, |part| outlined_motion(part, true)))
+            .or_else(|| physical_clauses(text, part_at_landmark))
+    }
+
+    pub fn visible_player_action(text: &str) -> Option<String> {
+        Self::visible_unqualified(text).or_else(|| physical_clauses(text, qualified_posture))
+    }
+    fn visible_unqualified(text: &str) -> Option<String> {
+        Self::contact_motion(text).or_else(|| {
+            physical_with_speech(
+                text,
+                air_path,
+                &[" and whisper", ", whispering", " and call", " and murmur"],
+            )
+        })
+    }
+    fn contact_motion(text: &str) -> Option<String> {
+        Self::literal_player_action(text)
+            .or_else(|| Self::counted_player_signal(text))
+            .or_else(|| physical_clauses(text, counted_contact))
     }
     pub(in crate::engine) fn recorded_player_motion(
         text: &str,
         recipe: CreatorRecipe,
     ) -> Option<String> {
         if recipe.situated_advice() {
-            return Self::visible_player_action(text);
+            return if recipe.qualified_gestures() {
+                Self::visible_player_action(text)
+            } else if recipe.air_path() {
+                Self::visible_unqualified(text)
+            } else if recipe.counted_contact() {
+                Self::contact_motion(text)
+            } else if recipe.counted_references() {
+                Self::literal_player_action(text).or_else(|| Self::counted_player_signal(text))
+            } else {
+                Self::literal_player_action(text)
+            };
         }
         if recipe.positioned_motion() {
             return physical_clauses(text, movement)
@@ -1052,7 +1877,10 @@ pub(in crate::engine) fn record(
         visible_motion(original)
     };
     let contact = open_episode::surface_contact(text, original);
-    let Some(action) = contact.clone().or(motion).or(proposed) else {
+    let coordinated = proposed.as_ref()
+        .filter(|p| Engine::coordinated_gesture(original).as_ref() == Some(*p))
+        .cloned();
+    let Some(action) = contact.clone().or(coordinated).or(motion).or(proposed) else {
         return;
     };
     for event in events {
@@ -1063,6 +1891,7 @@ pub(in crate::engine) fn record(
         fx.gameplay.insert(
             0,
             CreatorGameplayEffect {
+                custody_source: None,
                 position: None,
                 division: None,
                 demonstration: Some(action.clone()),
@@ -1075,9 +1904,13 @@ pub(in crate::engine) fn record(
                 kind: CreatorGameplayKind::Performed,
                 title: "Visible demonstration".into(),
                 detail: if contact.is_some() {
-                    format!("Those present saw that {action}. What reached each witness is still open.")
+                    format!(
+                        "Those present saw that {action}. What reached each witness is still open."
+                    )
                 } else {
-                    format!("Those present saw that {action}. Its meaning is still yours to explain.")
+                    format!(
+                        "Those present saw that {action}. Its meaning is still yours to explain."
+                    )
                 },
                 source: event.sequence,
                 agreement: None,
@@ -1085,6 +1918,10 @@ pub(in crate::engine) fn record(
         );
         break;
     }
+}
+
+fn asks_about_hand(word: &str, recipe: CreatorRecipe) -> bool {
+    word == "hand" || recipe.plural_hand_recall() && word == "hands"
 }
 
 fn topic(w: &str) -> &str {
@@ -1153,7 +1990,7 @@ pub(super) fn relevant_account(query: &str, evidence: &str, recipe: CreatorRecip
     Some(asked.any(|w| {
         words(evidence).any(|part| {
             w.trim_end_matches('s') == part.trim_end_matches('s')
-                || w == "hand" && topic(&part) == "hand"
+                || asks_about_hand(w, recipe) && topic(&part) == "hand"
         })
     }))
 }
@@ -1320,38 +2157,7 @@ pub(super) fn located_question(
                     .and_then(|w| subject.strip_prefix(std::slice::from_ref(w)))
             })
             .unwrap_or(&subject);
-        let plain = q
-            .iter()
-            .filter(|w| {
-                !matches!(
-                    w.as_str(),
-                    "personally"
-                        | "actually"
-                        | "really"
-                        | "exactly"
-                        | "firsthand"
-                        | "yourself"
-                        | "back"
-                        | "just"
-                        | "there"
-                )
-            })
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let broad = matches!(
-            plain.as_str(),
-            "what did you see me do"
-                | "what did you see"
-                | "what did you observe"
-                | "what did you observe me do"
-                | "what did you notice"
-                | "what did i do"
-                | "what did you see me doing"
-                | "do you remember what i did"
-                | "tell me what you saw me do"
-                | "what do you remember seeing me do"
-        );
+        let broad = broad_motion_question(q);
         return Some(LocatedQuestion {
             place: place.clone(),
             broad,
@@ -1359,6 +2165,62 @@ pub(super) fn located_question(
         });
     }
     None
+}
+
+fn broad_motion_question(q: &[String]) -> bool {
+    let plain = q
+        .iter()
+        .filter(|w| {
+            !matches!(
+                w.as_str(),
+                "personally"
+                    | "actually"
+                    | "really"
+                    | "exactly"
+                    | "firsthand"
+                    | "yourself"
+                    | "back"
+                    | "just"
+                    | "there"
+            )
+        })
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" ");
+    matches!(
+        plain.as_str(),
+        "what did you see me do"
+            | "what did you see"
+            | "what did you observe"
+            | "what did you observe me do"
+            | "what did you notice"
+            | "what did i do"
+            | "what did you see me doing"
+            | "do you remember what i did"
+            | "tell me what you saw me do"
+            | "what do you remember seeing me do"
+    )
+}
+
+/// Only a bare retrospective reference can stand in for a witnessed act.
+/// An explicit object, place or other person needs its own evidence.
+pub(super) fn asks_what_was_shown(text: &str) -> bool {
+    let Some((first, _)) = text.split_once('?') else {
+        return false;
+    };
+    let clause = first.trim().to_lowercase();
+    let stem = [
+        "what did i show you",
+        "what did i just show you",
+        "do you remember what i showed you",
+        "what did you see me show you",
+    ]
+    .into_iter()
+    .find_map(|stem| clause.strip_prefix(stem));
+    matches!(
+        stem,
+        Some("" | " earlier" | " before" | " just now" | " a moment ago")
+    )
 }
 
 pub(super) fn find(
@@ -1415,6 +2277,14 @@ pub(super) fn find(
         },
         |q| q.broad,
     );
+    // The same first-person question can be asked without naming a place.
+    // Require a whole question about the player's own action, never an
+    // object, another person's gesture, or an unqualified "what did you see?".
+    let generic = generic || recipe.qualified_motion_recall() && located.is_none() && query.split_once('?').is_some_and(|(q, _)| {
+        let tokens = words(q).collect::<Vec<_>>();
+        tokens.iter().any(|w| w == "me" || w == "i") && broad_motion_question(&tokens)
+    });
+    let generic = generic || (recipe.indirect_motion_recall() && asks_what_was_shown(query));
     let identified = terms
         .iter()
         .filter(|w| identifies_motion(w, recipe))
@@ -1532,7 +2402,7 @@ pub(super) fn find(
         let shares_body_part = identified.iter().any(|w| {
             significant.iter().any(|word| {
                 w.trim_end_matches('s') == word.trim_end_matches('s')
-                    || w.as_str() == "hand" && topic(word) == "hand"
+                    || asks_about_hand(w, recipe) && topic(word) == "hand"
             })
         });
         if !identified.is_empty() && !shares_body_part || overlap == 0 && !generic {

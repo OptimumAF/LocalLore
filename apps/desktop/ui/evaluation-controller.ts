@@ -2,6 +2,7 @@ import {
     decodeCuratedCatalog,
     decodeCuratedStatus,
     decodeCuratedEvidence,
+    pendingCuratedClient,
 } from "./evaluation-model";
 import type {
     CuratedCatalog,
@@ -17,17 +18,43 @@ import {
 } from "./evaluation-model";
 import type {
     EvaluationCatalog,
+    EvaluationCase,
     EvaluationReport,
     EvaluationStatus,
 } from "./evaluation-model";
+// Retain bounded outcome data only, never raw prompts, narration, receipts
+// or run capabilities. The current run owns all inspection requests.
+export function caseOutcomes(run: CuratedStatus, row: EvaluationCase) {
+    return {
+        id: row.id,
+        run: run.run_id,
+        lane: run.lane,
+        binding: run.source_binding,
+        status: row.status,
+        checks: row.checks.map(({ id, stage, turn, status }) => ({
+            id, stage, turn, status,
+        })),
+        failed: row.checks.filter((item) => item.status === "failed").length,
+        turns: row.turns.map((t) => ({
+            id: t.id,
+            revision: t.revision,
+            hash: t.canonical_sha256,
+            phase: typeof t.phase === "string" && ["committed", "failed", "cancelled"].includes(t.phase)
+                ? t.phase : "unknown",
+            fallback: typeof t.fallback === "boolean" ? t.fallback : null,
+        })),
+    };
+}
 export type EvaluationInvoke = (
     name: string,
     args?: Record<string, unknown>,
 ) => Promise<unknown>;
 export interface EvaluationState {
+    curatedReference: ReturnType<typeof caseOutcomes> | null;
     curatedCatalog: CuratedCatalog | null;
     curatedStatus: CuratedStatus | null;
     curatedEvidence: CuratedEvidence | null;
+    curatedEvidenceError: string | null;
     curatedBusy: boolean;
     curatedError: string | null;
     curatedCase: string | null;
@@ -52,9 +79,11 @@ function sameCuratedRun(a: CuratedStatus, b: CuratedStatus) {
 }
 export class EvaluationController {
     private state: EvaluationState = {
+        curatedReference: null,
         curatedCatalog: null,
         curatedStatus: null,
         curatedEvidence: null,
+        curatedEvidenceError: null,
         curatedBusy: false,
         curatedError: null,
         curatedCase: null,
@@ -97,8 +126,10 @@ export class EvaluationController {
         this.epoch++;
         this.evidenceEpoch++;
         this.patch({
+            curatedReference: null,
             curatedStatus: null,
             curatedEvidence: null,
+            curatedEvidenceError: null,
             curatedBusy: false,
             curatedError: null,
             curatedCase: null,
@@ -354,22 +385,17 @@ export class EvaluationController {
         const epoch = this.epoch;
         try {
             const catalog = decodeCuratedCatalog(await this.curated("catalog"));
-            if (epoch === this.epoch) {
-                this.patch({ curatedCatalog: catalog, curatedError: null });
-                if (
-                    epoch === this.epoch &&
-                    !this.state.pendingClient &&
-                    typeof localStorage !== "undefined"
-                ) {
-                    try {
-                        const id = localStorage.getItem(
-                            "locallore.curated.pending.v1",
-                        );
-                        if (id && /^[a-f0-9-]{36}$/.test(id))
-                            this.patch({ pendingClient: id });
-                    } catch {}
-                }
+            if (epoch !== this.epoch) return;
+            let pendingClient = this.state.pendingClient;
+            try {
+                pendingClient ??= pendingCuratedClient(
+                    localStorage.getItem("locallore.curated.pending.v1"),
+                );
+            } catch {
+                // The current session can still recover without browser storage.
             }
+            // Do not briefly offer a new start before restoring the pending ID.
+            this.patch({ curatedCatalog: catalog, curatedError: null, pendingClient });
         } catch (error) {
             if (epoch === this.epoch) this.curatedFailure(error);
         }
@@ -381,12 +407,15 @@ export class EvaluationController {
     ) {
         if (!this.canReadCurated() || this.state.busy || this.state.curatedBusy)
             return;
+        // Starting, including a rerun, would replace the only recovery ID.
+        if (action === "start" && this.state.pendingClient) return;
         const epoch = ++this.epoch;
         this.evidenceEpoch++;
         this.patch({
             curatedBusy: true,
             curatedError: null,
             curatedEvidence: null,
+            curatedEvidenceError: null,
             curatedCase: null,
             curatedTurn: null,
             curatedStatus: null,
@@ -421,11 +450,13 @@ export class EvaluationController {
                         status.operation_id !== first.operation_id)
                 )
                     throw Error("EvaluationInvalidReply");
+                const cases = status.snapshot?.report.cases;
                 this.patch({
                     curatedStatus: status,
                     curatedCase:
                         this.state.curatedCase ??
-                        status.snapshot?.report.cases[0]?.id ??
+                        cases?.find((row) => row.id === this.state.curatedReference?.id)?.id ??
+                        cases?.[0]?.id ??
                         null,
                 });
                 if (epoch !== this.epoch) return;
@@ -446,7 +477,22 @@ export class EvaluationController {
                 );
             }
         } catch (error) {
-            if (epoch === this.epoch) this.curatedFailure(error);
+            if (epoch !== this.epoch) return;
+            // Only a negative lookup of this request in the retained library
+            // can retire an unacknowledged start. A failed poll is inconclusive.
+            if (
+                action === "lookup" &&
+                this.state.pendingClient === query.clientId &&
+                !this.state.curatedStatus &&
+                this.errorCode(error) === "UnknownEvaluationRun"
+            ) {
+                this.persistRecovery(null);
+                this.patch({
+                    pendingClient: null,
+                    curatedBusy: false,
+                    curatedError: "UnknownEvaluationRun",
+                });
+            } else this.curatedFailure(error);
         }
     }
     curatedStart(
@@ -508,6 +554,16 @@ export class EvaluationController {
                 this.patch({ curatedError: this.errorCode(error) });
         }
     }
+    keepCuratedReference() {
+        const { shown, busy, curatedBusy, curatedStatus: run } = this.state;
+        const row = this.curatedSelected();
+        if (!this.canReadCurated() || !shown || busy || curatedBusy || !run || run.running || !row)
+            return;
+        this.patch({ curatedReference: caseOutcomes(run, row) });
+    }
+    clearCuratedReference() {
+        this.patch({ curatedReference: null });
+    }
     curatedSelectCase(id: string) {
         if (
             this.state.curatedStatus?.snapshot?.report.cases.some(
@@ -519,13 +575,14 @@ export class EvaluationController {
                 curatedCase: id,
                 curatedTurn: null,
                 curatedEvidence: null,
+                curatedEvidenceError: null,
             });
         }
     }
     curatedSelectTurn(id: string) {
-        if (this.curatedSelected()?.turns.some((t) => t.id === id)) {
+        if (id === "" || this.curatedSelected()?.turns.some((t) => t.id === id)) {
             this.evidenceEpoch++;
-            this.patch({ curatedTurn: id, curatedEvidence: null });
+            this.patch({ curatedTurn: id || null, curatedEvidence: null, curatedEvidenceError: null });
         }
     }
     curatedSelected() {
@@ -558,7 +615,7 @@ export class EvaluationController {
                 : view;
         const epoch = this.epoch,
             sequence = ++this.evidenceEpoch;
-        this.patch({ curatedEvidence: null, curatedError: null });
+        this.patch({ curatedEvidence: null, curatedEvidenceError: null });
         if (epoch !== this.epoch || sequence !== this.evidenceEpoch) return;
         try {
             const evidence = decodeCuratedEvidence(
@@ -581,7 +638,7 @@ export class EvaluationController {
                 this.patch({ curatedEvidence: evidence });
         } catch (error) {
             if (epoch === this.epoch && sequence === this.evidenceEpoch)
-                this.curatedFailure(error);
+                this.patch({ curatedEvidenceError: this.errorCode(error) });
         }
     }
 }

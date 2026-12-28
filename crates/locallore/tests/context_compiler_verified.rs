@@ -117,6 +117,7 @@ fn proof(e: &Engine, observer: &str, ps: &[TypedPacket]) -> VerifiedCoverage {
     .unwrap()
     {
         CoverageRead::Verified(v) => v,
+        CoverageRead::VerifiedActor(_) => panic!("unexpected verified actor coverage"),
         CoverageRead::RawFallback(r) => panic!("unexpected proof rejection {r:?}"),
     }
 }

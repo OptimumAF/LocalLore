@@ -10,7 +10,7 @@ import {
 } from "react";
 import { featuredStory } from "./featured-story";
 import { CreatorEndingCollection } from "./CreatorEndingCollection";
-import { CreatorPlay, CreatorStudio } from "./CreatorStudio";
+import { CreatorPlay, CreatorStudio, studioEditHeadingId, type StudioRehearsalReturn } from "./CreatorStudio";
 import { closeCreator, resumeCreator } from "./creator-play";
 import { ArchivePanel } from "./ArchivePanel";
 import { archiveContextKey } from "./archive-model";
@@ -19,7 +19,9 @@ import { PlayerModelSettings } from "./PlayerModelSettings";
 import {
     PortableTitleExport,
     PortableTitleImport,
+    editionCopyDifferences,
 } from "./PortableTitleTransfer";
+import { editionLabel, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { PlayerTimelines } from "./PlayerTimelines";
 import {
     AuthoredDetails,
@@ -30,6 +32,8 @@ import {
     PersonalLibrary,
     ProfileDetails,
     type CatalogFilter,
+    type DiscoverOptions,
+    type LibraryOptions,
 } from "./ShellCatalog";
 import { saveEpisodePersona, type Persona } from "./AuthoredPersona";
 import { readEpisodeRecaps, useEpisodeRecaps } from "./episode-recaps";
@@ -55,6 +59,7 @@ import {
     getPlayerPreferenceEdit,
     getPlayerPreference,
     importedEpisodePrefix,
+    playerPreferenceEntries,
     readingSizeKey,
     recentStorageKey,
     sessionPreviewsKey,
@@ -62,6 +67,7 @@ import {
     writePlayerPreference,
 } from "./desktop-preferences";
 import type { ForkController } from "./fork-controller";
+import { projectGoalWorld } from "./goal-world";
 import {
     LANTERN_ADVENTURE_SEED,
     projectLanternAdventure,
@@ -98,13 +104,15 @@ import type { TimelineCatalog } from "./timeline-model";
 type Destination = "discover" | "library" | "create";
 type BrowseRoute =
     | { page: "assignment-studio"; id: string }
-    | { page: Destination }
+    | { page: Exclude<Destination, "create">; focusId?: string }
+    | { page: "create"; rehearsalReturn?: StudioRehearsalReturn }
     | { page: "lantern"; back: BrowseRoute }
     | { page: "cast"; member: CastMember; back: BrowseRoute }
     | {
           page: "title";
           id: string;
           back: "discover" | "library";
+          returnFocusId?: string;
           setup?: boolean;
       };
 type Route =
@@ -164,10 +172,12 @@ function readRecent(value: string | null): string[] {
 function ShellDialog({
     title,
     onClose,
+    closeDisabled = false,
     children,
 }: {
     title: string;
     onClose: () => void;
+    closeDisabled?: boolean;
     children: ReactNode;
 }) {
     const dialog = useRef<HTMLDialogElement>(null);
@@ -193,6 +203,7 @@ function ShellDialog({
                     type="button"
                     className="shell-secondary"
                     onClick={onClose}
+                    disabled={closeDisabled}
                     autoFocus
                 >
                     Close
@@ -363,6 +374,23 @@ function TimelineNameForm({
     );
 }
 
+function SaveArchiveDialog({
+    archive,
+    onClose,
+    children,
+}: {
+    archive: ArchiveController;
+    onClose: () => void;
+    children: ReactNode;
+}) {
+    const awaitingImport = useSyncExternalStore(archive.subscribe, archive.awaitingImport);
+    return (
+        <ShellDialog title="Save archives" onClose={onClose} closeDisabled={awaitingImport}>
+            {children}
+        </ShellDialog>
+    );
+}
+
 function SaveArchiveExport({
     archive,
     hasSave,
@@ -448,6 +476,22 @@ function AuthoredArchiveExport({
     const inFlight = useRef(false);
     const [preparing, setPreparing] = useState(false);
     const [error, setError] = useState("");
+    const [editionStory, setEditionStory] = useState("");
+    const [capturedEditionLabel, setCapturedEditionLabel] = useState<string>();
+    const archiveState = useSyncExternalStore(archive.subscribe, archive.get, archive.get);
+    const { titles } = useSyncExternalStore(creatorLibrary.subscribe, creatorLibrary.get, creatorLibrary.get);
+    const editions = title.publication ? titles.filter(candidate =>
+        !candidate.rehearsalFor && !candidate.id.startsWith("cast-") &&
+        candidate.scope.story !== title.scope.story &&
+        candidate.publication &&
+        candidate.publication.titleId === title.publication!.titleId &&
+        candidate.publication.edition > title.publication!.edition,
+    ).map(candidate => ({ candidate, differences: editionCopyDifferences(candidate, title) })) : [];
+    const edition = editions.find(({ candidate }) => candidate.scope.story === editionStory);
+    const editionCopyLabel = edition && titleWithCopy(edition.candidate, titles);
+    const optionName = (item: CreatorTitle) =>
+        [editionLabel(item.publication!.edition), titleCopyLabel(item, titles)].filter(Boolean).join(" · ");
+    const editionLocked = preparing || archiveState.busy || !!archiveState.preview;
     useEffect(() => {
         live.current = true;
         archive.show();
@@ -460,13 +504,19 @@ function AuthoredArchiveExport({
     async function capture() {
         if (
             inFlight.current ||
+            archive.get().busy ||
             controller.get().view !== "lab" ||
             !archive.matchesContext(context)
         )
             return;
+        if (editionStory && (!edition || edition.differences.length)) {
+            setError("Choose an available edition with matching story fields and creator identity.");
+            return;
+        }
         inFlight.current = true;
         setPreparing(true);
         setError("");
+        setCapturedEditionLabel(editionCopyLabel);
         try {
             const session = await resumeCreator(title, branch);
             try {
@@ -479,6 +529,7 @@ function AuthoredArchiveExport({
                         session.session,
                         session.scope,
                         session.revision,
+                        editionStory || undefined,
                     );
             } finally {
                 // Resume can return an already attached session owned by the workspace.
@@ -503,12 +554,46 @@ function AuthoredArchiveExport({
         <section className="shell-page">
             <h1>Export saved adventure</h1>
             {error && <p role="alert">{error}</p>}
+            {(editions.length > 0 || editionStory) && (
+                <section aria-label="Adventure edition">
+                    <label>
+                        Edition for the private archive
+                        <select
+                            value={editionStory}
+                            disabled={editionLocked}
+                            onChange={event => {
+                                setEditionStory(event.target.value);
+                                setError("");
+                            }}
+                        >
+                            <option value="">{optionName(title)} · Current</option>
+                            {editionStory && !edition && <option value={editionStory} disabled>Selected edition is unavailable</option>}
+                            {editions.map(({ candidate, differences }) => (
+                                <option key={candidate.id} value={candidate.scope.story} disabled={differences.length > 0}>
+                                    {optionName(candidate)}{differences.length ? " · Incompatible" : " · Updated copy"}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    {!archiveState.preview && <>
+                        <p>Choose a version for another Library. Your game here stays on {editionLabel(title.publication!.edition)}.</p>
+                        {editions.map(({ candidate, differences }) => differences.length > 0 && (
+                            <p key={candidate.id}>{optionName(candidate)} needs a new game because these fields changed: {differences.join(", ")}.</p>
+                        ))}
+                    </>}
+                    {!preparing && !archiveState.busy && archiveState.preview && (
+                        <button type="button" className="shell-secondary" onClick={() => archive.discardPreview()}>
+                            Discard preview to change edition
+                        </button>
+                    )}
+                </section>
+            )}
             <ArchivePanel
                 archive={archive}
                 controller={controller}
                 context={context}
                 allowed={controller.get().view === "lab"}
-                exportStory={{ title: title.title, capture, preparing }}
+                exportStory={{ title: title.title, editionCopyLabel: editionLocked ? capturedEditionLabel : editionCopyLabel, capture, preparing }}
             />
         </section>
     );
@@ -546,6 +631,12 @@ export function ProductionShell({
     >("all");
     const [query, setQuery] = useState("");
     const [libraryQuery, setLibraryQuery] = useState("");
+    const [discoverOptions, setDiscoverOptions] = useState<DiscoverOptions>({
+        playStyle: "", genre: "", language: "", source: "all", alphabetical: false,
+    });
+    const [libraryOptions, setLibraryOptions] = useState<LibraryOptions>({
+        genre: "", language: "", titleOrder: "library",
+    });
     const { value: recentPreference } = useSyncExternalStore(
         subscribePlayerPreferences,
         () => getPlayerPreferenceEdit(recentStorageKey),
@@ -561,6 +652,20 @@ export function ProductionShell({
     const previews = useMemo(
         () => readSessionPreviews(previewPreference),
         [previewPreference],
+    );
+    const importedEpisodePreference = useSyncExternalStore(
+        subscribePlayerPreferences,
+        () => JSON.stringify(
+            [...playerPreferenceEntries()].flatMap(([key, branch]) =>
+                key.startsWith(importedEpisodePrefix) && branch
+                    ? [[key.slice(importedEpisodePrefix.length), branch]]
+                    : [],
+            ),
+        ),
+    );
+    const importedEpisodes = useMemo(
+        () => new Map<string, string>(JSON.parse(importedEpisodePreference)),
+        [importedEpisodePreference],
     );
     const [timelineNames, setTimelineNames] = useState(readTimelineNames);
     const [catalogs, setCatalogs] = useState<
@@ -598,13 +703,16 @@ export function ProductionShell({
         names: timelineNames,
         recent,
         continuation,
+        importedEpisodes,
     });
     const items = useEpisodeRecaps(
         library.items,
         catalogs,
         ["discover", "library", "title", "cast"].includes(route.page),
     );
-    const latest = items[0];
+    const latest = items.find(({ recentKey }) =>
+        recentKey === library.latest?.recentKey,
+    );
     const lanternItems = items.filter(
         (item) => item.save && isAdventureStory(item.save.scope),
     );
@@ -683,14 +791,13 @@ export function ProductionShell({
                 case "cast":
                     return castTitle?.scope.story === scope.story;
                 case "discover":
-                    return recent.some(
-                        (key) => recentScope(key)?.story === scope.story,
-                    );
+                    return importedEpisodes.has(scope.story) ||
+                        recent.some((key) => recentScope(key)?.story === scope.story);
                 default:
                     return false;
             }
         });
-    }, [s.workspace, creators.titles, route, currentTitle, castTitle, recent]);
+    }, [s.workspace, creators.titles, route, currentTitle, castTitle, recent, importedEpisodes]);
     const browseRootKey = JSON.stringify(browseRoots);
     useEffect(() => {
         let active = true;
@@ -711,6 +818,32 @@ export function ProductionShell({
             active = false;
         };
     }, [route, browseRootKey]);
+
+    // Corrected timelines have no legacy receipt array. Remember only
+    // current player resources, never an inspector row, draft or Lab view.
+    useEffect(() => {
+        const play = s.playV2;
+        if (!play || s.play || !s.workspace || s.view !== "play" ||
+            s.observer !== "player" || play.player.observer !== "player" ||
+            !selected || selected.revision !== play.revision ||
+            !sameScope(selected.scope, play.scope) || play.domain_version !== 2) return;
+        const label = (value: string) => value.replace(/[-_]+/g, " ");
+        const name = (id: string) => label(id).replace(/^./u, first => first.toUpperCase());
+        const { location, goals } = play.player.self_state;
+        const loans = Object.entries(play.inventory).filter(([, item]) =>
+            item.owner === play.player.observer && item.quantity > 0 && item.return_to);
+        const first = loans[0];
+        const task = first && first[1].return_to
+            ? `Return ${label(first[0])} to ${name(first[1].return_to)}` +
+                (loans.length > 1 ? ` (+${loans.length - 1} more)` : "")
+            : undefined;
+        const goal = goals[0] ? `Goal · ${label(goals[0])}` : undefined;
+        rememberSessionPreview(play.scope, {
+            revision: play.revision,
+            place: name(location),
+            playerState: [goal, task].filter(Boolean).join(" · "),
+        });
+    }, [s.workspace, s.view, s.observer, s.play, s.playV2, selected]);
 
     useEffect(() => {
         if (
@@ -735,6 +868,14 @@ export function ProductionShell({
             revision: play.revision,
             place,
             exchange,
+            // Keep the player's direction on the card even after an aside.
+            // Read the lead from the same player-scoped projection as Tools.
+            playerState: project && play.goal?.status === "active"
+                ? [
+                      `Goal · ${play.goal.text}`,
+                      projectGoalWorld(play, project)?.lead?.split(/(?<=[.!?])\s+/u, 1)[0],
+                  ].filter(Boolean).join(" · ")
+                : undefined,
         });
     }, [s.workspace, s.view, s.play, selected]);
 
@@ -767,14 +908,31 @@ export function ProductionShell({
     useEffect(() => {
         if (oldRoute.current === route) return;
         oldRoute.current = route;
+        const focusId = route.page === "create" && route.rehearsalReturn
+            ? studioEditHeadingId
+            : "focusId" in route ? route.focusId : undefined;
+        if (focusId) {
+            const target = document.getElementById(focusId);
+            if (target && content.current?.contains(target)) {
+                target.focus();
+                if (document.activeElement === target) return;
+            }
+        }
         content.current?.scrollTo(0, 0);
         content.current?.focus({ preventScroll: true });
     }, [route]);
 
+    const titleRecovery = useRef<Promise<void> | undefined>(undefined);
     useEffect(() => {
         if (!s.workspace) return;
-        void recoverCreatorTitles().catch(() => {});
-        void recoverMissingCreatorTitles(s.workspace.stories).catch(() => {});
+        const pending = Promise.all([
+            recoverCreatorTitles(),
+            recoverMissingCreatorTitles(s.workspace.stories),
+        ]).then(() => {}, () => {});
+        titleRecovery.current = pending;
+        return () => {
+            titleRecovery.current = undefined;
+        };
     }, [s.workspace?.stories]);
 
     useEffect(() => {
@@ -832,7 +990,14 @@ export function ProductionShell({
         setOpening(false);
     }
 
+    function needsReopen(story: string) {
+        if (!archive?.needsReopen(story)) return false;
+        setFailure("This adventure is saved. Restart LocalLore to load its saved dialogue before continuing.");
+        return true;
+    }
+
     async function playNative(back: BrowseRoute, scope?: Scope) {
+        if (scope && needsReopen(scope.story)) return;
         if (!startOpen()) return;
         try {
             if (
@@ -881,7 +1046,7 @@ export function ProductionShell({
         back: BrowseRoute,
         branch = title.scope.branch,
     ) {
-        if (busy.current || creatorSending) return;
+        if (busy.current || creatorSending || needsReopen(title.scope.story)) return;
         void remember(authoredSessionRecentKey(title, branch), title, branch);
         navigate({ page: "creator-reader", id: title.id, branch, back });
     }
@@ -932,7 +1097,7 @@ export function ProductionShell({
         back: BrowseRoute,
         persona: Persona,
     ) {
-        if (creatorSending || !startOpen()) return;
+        if (creatorSending || needsReopen(title.scope.story) || !startOpen()) return;
         try {
             await saveEpisodePersona(title.scope, persona);
             await remember(
@@ -962,7 +1127,7 @@ export function ProductionShell({
         draft?: string,
         persona?: Persona,
     ) {
-        if (creatorSending || !startOpen()) return;
+        if (creatorSending || needsReopen(title.scope.story) || !startOpen()) return;
         try {
             const branch = await forkCreatorSession(title, point);
             if (persona) {
@@ -1002,12 +1167,12 @@ export function ProductionShell({
         }
     }
 
-    async function openFeaturedStory(draft: CreatorDraft = featuredStory) {
+    async function openFeaturedStory(draft: CreatorDraft = featuredStory, returnFocusId?: string) {
         if (!startOpen()) return;
         try {
             const review = await previewCreatorDraft(draft);
             const title = await publishCreatorTitle(draft, review);
-            setRoute({ page: "title", id: title.id, back: "discover" });
+            setRoute({ page: "title", id: title.id, back: "discover", returnFocusId });
         } catch {
             setFailure(
                 "Could not open this story. Try opening it again from Discover.",
@@ -1067,7 +1232,7 @@ export function ProductionShell({
 
     function closeOverlay() {
         if (overlay === "timelines") timeline?.hide();
-        if (overlay === "save-archives") archive?.hide();
+        if (overlay === "save-archives" && archive?.hide() === false) return;
         setOverlay(null);
     }
 
@@ -1087,9 +1252,46 @@ export function ProductionShell({
         }
     }
 
+    // Library can render the workspace before the authored catalog finishes
+    // recovering. Resolve the story from the root, but resume the selected
+    // branch and revision. Opening a native session here lands in Story Lab.
+    async function resolveLibraryItem(
+        item: LibraryItem,
+        open: (resolved: LibraryItem) => void,
+    ) {
+        if (needsReopen((item.save ?? item.title).scope.story)) return;
+        if (!item.save || !/^original-[0-9a-f]{32}$/.test(item.save.scope.story)) {
+            open(item);
+            return;
+        }
+        if (creatorSending || !startOpen()) return;
+        const { scope, revision } = item.save;
+        let title: CreatorTitle | undefined;
+        try {
+            await titleRecovery.current;
+            await recoverMissingCreatorTitles([
+                { scope: { story: scope.story, branch: "main" } },
+            ]);
+            title = creatorLibrary.get().titles.find(
+                (entry) => entry.scope.story === scope.story,
+            );
+        } catch {
+            title = undefined;
+        } finally {
+            finishOpen();
+        }
+        if (!title) {
+            setFailure("Couldn’t load this campaign’s title. Try Continue again or restore the original adventure file.");
+            return;
+        }
+        open({ title, branch: scope.branch, revision, recentKey: item.recentKey });
+    }
+
     function resume(item: LibraryItem, back: BrowseRoute) {
-        if (item.save) void playNative(back, item.save.scope);
-        else void resumeTitle(item.title, back, item.branch, item.revision);
+        void resolveLibraryItem(item, (resolved) => {
+            if (resolved.save) void playNative(back, resolved.save.scope);
+            else void resumeTitle(resolved.title, back, resolved.branch, resolved.revision);
+        });
     }
 
     const shortcutTarget = useRef((window as Window & { __LOCALLORE_CONTINUE__?: string }).__LOCALLORE_CONTINUE__);
@@ -1115,6 +1317,10 @@ export function ProductionShell({
             case "discover":
                 return (
                     <Discover
+                        options={discoverOptions}
+                        onOptionsChange={(change) =>
+                            setDiscoverOptions((current) => ({ ...current, ...change }))
+                        }
                         filter={filter}
                         onFilter={setFilter}
                         query={query}
@@ -1125,8 +1331,8 @@ export function ProductionShell({
                             ? s.model.imported ? "Load your local model" : "Set up local dialogue"
                             : undefined}
                         onModelSettings={openSettings}
-                        onFeaturedStory={(draft) =>
-                            void openFeaturedStory(draft)
+                        onFeaturedStory={(draft, returnFocusId) =>
+                            void openFeaturedStory(draft, returnFocusId)
                         }
                         onLantern={() =>
                             navigate({ page: "lantern", back: route })
@@ -1135,11 +1341,12 @@ export function ProductionShell({
                         onCast={(member) =>
                             navigate({ page: "cast", member, back: route })
                         }
-                        onTitle={(title) =>
+                        onTitle={(title, returnFocusId) =>
                             navigate({
                                 page: "title",
                                 id: title.id,
                                 back: "discover",
+                                returnFocusId,
                             })
                         }
                         opening={opening}
@@ -1148,6 +1355,10 @@ export function ProductionShell({
             case "library":
                 return (
                     <PersonalLibrary
+                        options={libraryOptions}
+                        onOptionsChange={(change) =>
+                            setLibraryOptions((current) => ({ ...current, ...change }))
+                        }
                         query={libraryQuery}
                         onSearch={setLibraryQuery}
                         filter={libraryFilter}
@@ -1156,30 +1367,34 @@ export function ProductionShell({
                         latest={latest}
                         titles={publishedTitles}
                         onResume={(item) => resume(item, route)}
-                        onDetails={(item) => {
-                            if (item.save) {
-                                navigate({ page: "lantern", back: route });
-                                return;
-                            }
-                            const member = cast.find(
-                                ({ id }) => item.title.id === `cast-${id}`,
-                            );
-                            navigate(
-                                member
-                                    ? { page: "cast", member, back: route }
-                                    : {
-                                          page: "title",
-                                          id: item.title.id,
-                                          back: "library",
-                                      },
-                            );
+                        onDetails={(selectedItem, returnFocusId) => {
+                            void resolveLibraryItem(selectedItem, (item) => {
+                                const back = { ...route, focusId: returnFocusId };
+                                if (item.save) {
+                                    navigate({ page: "lantern", back });
+                                    return;
+                                }
+                                const member = cast.find(
+                                    ({ id }) => item.title.id === `cast-${id}`,
+                                );
+                                navigate(
+                                    member
+                                        ? { page: "cast", member, back }
+                                        : {
+                                              page: "title",
+                                              id: item.title.id,
+                                              back: "library",
+                                              returnFocusId,
+                                          },
+                                );
+                            });
                         }}
-                        onTitle={(title, setup) =>
+                        onTitle={(title, options) =>
                             navigate({
                                 page: "title",
                                 id: title.id,
                                 back: "library",
-                                setup,
+                                ...options,
                             })
                         }
                         onDiscover={() => navigate({ page: "discover" })}
@@ -1190,6 +1405,7 @@ export function ProductionShell({
                                 onImported={() => {
                                     setLibraryFilter("all");
                                     setLibraryQuery("");
+                                    setLibraryOptions((current) => ({ ...current, genre: "", language: "" }));
                                 }}
                                 onOpenTitle={(title) =>
                                     navigate({
@@ -1210,8 +1426,17 @@ export function ProductionShell({
                 return (
                     <div className="shell-page shell-creator-page">
                         <CreatorStudio
-                            onPlay={(title) => playTitle(title, route)}
-                            onRehearse={(title) => void newTitleSession(title, route)}
+                            rehearsalReturn={route.rehearsalReturn}
+                            onPlay={(title) => playTitle(title, { page: "create" })}
+                            onRehearse={(title, rehearsalReturn, openingId) =>
+                                newTitleSession(
+                                    title,
+                                    { page: "create", rehearsalReturn },
+                                    openingId
+                                        ? { boundary: 0, kind: "session", opening: openingId }
+                                        : undefined,
+                                )
+                            }
                             onViewTitle={(title) =>
                                 navigate({
                                     page: "title",
@@ -1300,11 +1525,12 @@ export function ProductionShell({
                             <CreatorEndingCollection title={currentTitle} />
                         }
                         title={currentTitle}
+                        catalog={publishedTitles}
                         setup={route.setup}
                         items={items.filter(
                             (item) => item.title?.id === currentTitle.id,
                         )}
-                        onBack={() => navigate({ page: route.back })}
+                        onBack={() => navigate({ page: route.back, focusId: route.returnFocusId })}
                         onResume={(item) => resume(item, route)}
                         onFirst={(persona) =>
                             void firstEpisode(currentTitle, route, persona)
@@ -1481,6 +1707,7 @@ export function ProductionShell({
 
     async function openImportedSave(scope: Scope) {
         closeOverlay();
+        if (needsReopen(scope.story)) return;
         if (!scope.story.startsWith("original-")) {
             await playNative({ page: "library" }, scope);
             return;
@@ -1674,6 +1901,7 @@ export function ProductionShell({
                         )}
                     {lab && exportTitle && archive ? (
                         <AuthoredArchiveExport
+                            key={JSON.stringify([exportTitle.title.id, exportTitle.branch])}
                             title={exportTitle.title}
                             branch={exportTitle.branch}
                             archive={archive}
@@ -1723,7 +1951,7 @@ export function ProductionShell({
                 </ShellDialog>
             )}
             {overlay === "save-archives" && archive && !lab && (
-                <ShellDialog title="Save archives" onClose={closeOverlay}>
+                <SaveArchiveDialog archive={archive} onClose={closeOverlay}>
                     <ArchivePanel
                         archive={archive}
                         controller={c}
@@ -1732,6 +1960,17 @@ export function ProductionShell({
                         onOpenImportedStory={(scope) =>
                             void openImportedSave(scope)
                         }
+                        onOpenExistingStory={(story) => {
+                            if (busy.current || creatorSending) return;
+                            // Use local Continue ordering. The snapshot may
+                            // designate a different branch or an older revision.
+                            const item = library.items.find(({ title, save }) =>
+                                (title ?? save).scope.story === story,
+                            );
+                            closeOverlay();
+                            if (item) resume(item, { page: "library" });
+                            else navigate({ page: "library" });
+                        }}
                     />
                     <SaveArchiveExport
                         archive={archive}
@@ -1739,7 +1978,7 @@ export function ProductionShell({
                         disabled={!canUseLab || !!s.pending}
                         onExport={() => requestLab(currentTitle ?? true)}
                     />
-                </ShellDialog>
+                </SaveArchiveDialog>
             )}
             {overlay === "timelines" && (
                 <ShellDialog title="Timelines" onClose={closeOverlay}>

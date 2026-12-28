@@ -2,11 +2,25 @@
 
 **Windows candidate status (M13.12, #556).** Title details can prepare a private report. Library’s downloaded Workshop list can prepare one from an item ID even when its files cannot be opened. Open community publishing, staffed intake, removal decisions and appeals remain under owner review.
 
+## Reporting a reply
+
+In the Windows reader, find the reply and open **Response options → Report a response**. In **What went wrong?**, describe the behavior using a fictional example. You can leave out both sides of the actual exchange.
+
+Read **Response report preview**. It includes the recorded voice source and the description you typed. The preview stays on this device. Nobody receives it just because you filled it in.
+
+For a bug you can describe publicly, [open the issue tracker](https://github.com/OptimumAF/LocalLore/issues) and sign in to submit. Include the Windows build, what you tried, what you expected and what happened. Keep private messages, campaign files and screenshots of your conversation out of public issues. If the problem needs confidential attention, use the verified private contact in your invitation when available. Preparing a preview does not open a confidential case.
+
 ## Reporting a listing
 
-Open **Prepare a title report** on a title’s detail page. For a download, open **Library → Downloaded Workshop titles → Check downloads** and expand the report on its row. The preview includes the public edition when supplied, the local title reference, the Workshop item number when applicable, the category, your description and any displayed import error. Review the text and decide where to share it. A local preview creates no support ticket.
+Open **Prepare a title report** on a title’s detail page. For a download, open **Library → Downloaded Workshop titles → Check downloads** and expand the report on its row. The full preview shows the title or import error, its available identifiers, your reason and your notes.
 
-For a broken listing you can describe publicly, open the broken-listing form. Give the public title and edition or a fictional reproduction, the screen where it happened, and what you saw. GitHub makes the report public when you submit it. Keep your local report preview private if it contains anything you would not put in a public issue. [Report a broken listing](https://github.com/OptimumAF/LocalLore/issues/new?template=broken_listing.yml)
+Select **Use limited preview** to include only the reason and any available package title ID, public edition or Workshop item number. The title name, local reference, import message and notes stay out of the preview. Clear the checkbox to see the full draft again. Review the preview before sharing it.
+
+**Limited preview hides the notes field for this report.** Your notes stay in the draft while you switch views. Share only the text in **Report preview**. A screenshot can still reveal other details on the page, including nearby reports.
+
+If a local title file fails to open, choose **Prepare an import report** next to the error. It includes a summary of the failure and any description you choose to enter. For a field error, check the more detailed message in Library before adding your own description. You can check Workshop downloads while keeping your import report open. A failed Workshop preview keeps the report open too. Opening a replacement preview or choosing another local title file clears the previous report. A local preview creates no support ticket. Share the preview privately with the creator or the contact in your invitation, if available. The report panel also gives directions for the public broken story listing form and the Steam reporting route. Keep the full local preview out of public issues; use public title details or a fictional example in the form.
+
+When package metadata is available, the title report preview also includes the stable package title ID. The package title ID identifies the title across copies and editions, while the local title reference identifies your particular copy. For a broken listing you can describe publicly, open the broken-listing form. Give the public title and edition, the package title ID if it is already public, or a fictional reproduction, the screen where it happened, and what you saw. GitHub makes the report public when you submit it. Keep your local report preview private if it contains anything you would not put in a public issue. [Report a broken listing](https://github.com/OptimumAF/LocalLore/issues/new?template=broken_listing.yml)
 
 For another broken feature, post a fictional reproduction to the project’s issue tracker. To flag a published Workshop item, use the report control on its Steam item page. A copyright holder can use Valve’s dedicated infringement form. Avoid putting a private campaign or someone’s personal information in a public report. [Project bugs](https://github.com/OptimumAF/LocalLore/issues) · [Steam community reporting](https://help.steampowered.com/en/faqs/view/4DE7-17AA-0E8B-C1AD) · [Valve copyright notices](https://steamcommunity.com/dmca/create/)
 

@@ -3,12 +3,15 @@ package org.locallore.app
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.*
 import org.junit.Rule
@@ -41,12 +44,15 @@ class TranscriptFollowScreenTest {
             messages = messages)
     }
 
-    private fun show(state: MutableState<ShellState>, calls: Calls) {
+    private fun show(state: MutableState<ShellState>, calls: Calls, largeType: Boolean = false) {
         compose.setContent {
-            Box(Modifier.requiredSize(360.dp, 560.dp)) {
-                LocalLoreScreen(state.value, { calls.actions++ }, { calls.modes++ },
-                    { calls.cancels++ }, { calls.resets++ }, onDiagnostics = { calls.diagnostics++ },
-                    onText = { input, story -> calls.sent += input to story }, exposeTestTags = true)
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides if (largeType) Density(density.density, 2f) else density) {
+                Box(Modifier.requiredSize(360.dp, 560.dp)) {
+                    LocalLoreScreen(state.value, { calls.actions++ }, { calls.modes++ },
+                        { calls.cancels++ }, { calls.resets++ }, onDiagnostics = { calls.diagnostics++ },
+                        onText = { input, story -> calls.sent += input to story }, exposeTestTags = true)
+                }
             }
         }
         compose.waitForIdle()
@@ -94,7 +100,7 @@ class TranscriptFollowScreenTest {
         val original = initial(history(24))
         val state = mutableStateOf(original)
         val calls = Calls()
-        show(state, calls)
+        show(state, calls, largeType = true)
         scrollTo("message-body-1").assertIsDisplayed()
         compose.waitForIdle()
 
@@ -107,6 +113,15 @@ class TranscriptFollowScreenTest {
         compose.onNodeWithTag("message-body-1").assertIsDisplayed()
         compose.onNodeWithTag("message-body-101").assertIsNotDisplayed()
 
+        val start = compose.onNodeWithTag("transcript-reply-start").assertIsDisplayed()
+        start.assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithTag("transcript-latest").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+        assertEquals("Read the latest reply from the start",
+            start.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
+        start.performClick()
+        awaitVisible("message-role-101")
+        compose.onNodeWithTag("message-body-101").assertIsDisplayed()
+        compose.waitForIdle()
         compose.onNodeWithTag("transcript-latest").assertIsDisplayed().performClick()
         awaitVisible("message-body-101")
         compose.waitForIdle()

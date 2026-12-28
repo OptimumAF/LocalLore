@@ -777,7 +777,10 @@ impl Store {
             return Err(TurnError::Stale);
         }
         let receipt = if let Some(prepared) = prepared {
-            if prepared.play().is_some_and(|play| play.narration.text != narration) {
+            if prepared
+                .play()
+                .is_some_and(|play| play.narration.text != narration)
+            {
                 return Err(TurnError::Integrity);
             }
             resumed.engine.commit_prepared(prepared)

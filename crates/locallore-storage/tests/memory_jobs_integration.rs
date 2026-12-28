@@ -604,6 +604,72 @@ fn explicit_terminal_prune_releases_identity_without_reusing_job_id() {
 }
 
 #[test]
+fn late_cancel_of_a_historical_publication_never_reports_the_new_head_complete() {
+    let temp = Temp::new();
+    let mut store = temp.open();
+    let seed = seed("late-publication");
+    let mut engine = Engine::new(seed.clone()).unwrap();
+    store
+        .create_story("Synthetic derived replay", seed)
+        .unwrap();
+    apply(
+        &mut store,
+        &mut engine,
+        "first",
+        vec![say("Observed at the quay.", "agent")],
+    );
+    // Both characters have the same display name. One heard the exchange
+    // and the remote actor has a complete but empty eligible event window.
+    let mut completed = Vec::new();
+    for observer in ["agent", "silent"] {
+        let job = store
+            .ensure_memory_job(&request(&engine, observer), &|| false)
+            .unwrap();
+        let sealed = drain(&mut store, &job.handle);
+        assert_eq!(sealed.status, MemoryJobStatus::Complete);
+        assert_eq!(
+            identity(&store.cancel_memory_job(&job.handle, &|| false).unwrap()),
+            identity(&sealed)
+        );
+        completed.push((observer, sealed));
+    }
+    apply(
+        &mut store,
+        &mut engine,
+        "second",
+        vec![say("A new accepted statement.", "agent")],
+    );
+    for (observer, old) in completed {
+        let stale = store.memory_job_status(&old.handle, &|| false).unwrap();
+        assert_eq!(stale.status, MemoryJobStatus::Stale);
+        let cancelled = store.cancel_memory_job(&old.handle, &|| false).unwrap();
+        assert_eq!(
+            identity(&cancelled),
+            identity(&stale),
+            "late cancellation for {observer}"
+        );
+        assert_eq!(
+            identity(&store.memory_job_status(&old.handle, &|| false).unwrap()),
+            identity(&stale)
+        );
+        let refreshed = store
+            .ensure_memory_job(&request(&engine, observer), &|| false)
+            .unwrap();
+        assert_eq!(old.handle.id(), refreshed.handle.id());
+        assert!(refreshed.generation > old.generation);
+        let current = drain(&mut store, &refreshed.handle);
+        assert_eq!(current.basis_revision, engine.revision());
+        assert_eq!(current.status, MemoryJobStatus::Complete);
+        let bound = request(&engine, observer);
+        assert_eq!(
+            verified(&mut store, &engine, &bound).packets(),
+            packets(&engine, observer)
+        );
+    }
+    assert_canon(&mut store, &engine);
+}
+
+#[test]
 fn head_advance_invalidates_prepared_work_and_retargets_same_job() {
     let (_temp, mut store, mut engine) = fixture();
     let old_req = request(&engine, "agent");

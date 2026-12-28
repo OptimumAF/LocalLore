@@ -15,13 +15,50 @@ export type Action = "give" | "ability" | "wait" | "dialogue";
 export type PlayInterpretation = "model_selected" | "grounded_fallback";
 export type Json =
     null | boolean | number | string | Json[] | { [key: string]: Json };
+export type HardwareAcceleration = "auto" | "cpu_only";
+export type ContextWindowSetting =
+    | { mode: "auto" }
+    | { mode: "manual"; tokens: number };
+export interface ContextWindowStatus {
+    mode: ContextWindowSetting["mode"];
+    requested_tokens: number;
+    effective_tokens: number | null;
+    max_tokens: number;
+    supported_tokens?: number;
+}
+export interface DialogueModel {
+    id: string;
+    name: string;
+    bytes: number;
+    installed: boolean;
+    selected: boolean;
+    preview: boolean;
+    source: string;
+    notice: string;
+    download_bytes?: number;
+    download_space?: number;
+    import_space?: number;
+}
+export interface DialogueModelCatalog {
+    models: DialogueModel[];
+    free_bytes: number | null;
+    manage_files?: boolean;
+}
 export interface ModelState {
     operation_id: number;
     resident: boolean;
     phase: string;
     percent: number;
     imported: boolean;
+    file_picker_available?: boolean;
     bundled?: boolean;
+    bundled_available?: boolean;
+    hardware_acceleration?: HardwareAcceleration;
+    backend?: "cpu" | "vulkan" | null;
+    device?: string | null;
+    acceleration_status?: string | null;
+    context_window?: ContextWindowStatus;
+    operation_detail?: string;
     loaded: boolean;
     error: string | null;
     import_failure_stage?:
@@ -187,6 +224,7 @@ export interface State {
     observer: string;
     play: PlayView | null;
     playV2?: import("./v2-view-model").PlaySnapshotV2 | null;
+    labActorRoster?: import("./inspection-lenses").LabActorRoster | null;
     inspection: Json;
     inspectionRevision: number | null;
     inspectionObserver: string | null;
@@ -336,6 +374,15 @@ export type NativeAction =
     | "model_load"
     | "model_unload"
     | "model_cancel"
+    | "set_hardware_acceleration"
+    | "retry_hardware_acceleration"
+    | "use_bundled_model"
+    | "dialogue_model_catalog"
+    | "install_dialogue_model"
+    | "import_dialogue_model"
+    | "select_dialogue_model"
+    | "remove_dialogue_model"
+    | "set_context_window"
     | "inspection_database_preview"
     | "inspection_preview"
     | "inspection_save"

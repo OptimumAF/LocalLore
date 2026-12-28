@@ -428,6 +428,40 @@
     margin: 0 0.15rem 0.38rem auto;
 }
 
+@media (max-width: 650px) {
+    .shell:is(.text-150, .text-200) .authored-reader .reader-header {
+        /* Keep the audience and transcript in reach. Long titles and open
+           audience controls can still scroll within the banner. */
+        max-height: 34dvh;
+        overflow-y: auto;
+    }
+
+    .shell:is(.text-150, .text-200)
+        .authored-reader:has(:is(.authored-turn-recovery, .authored-interpretation))
+        .reader-header {
+        max-height: 27dvh;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .reader-header-inner {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .authored-location h1 {
+        font-size: 1em;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .authored-header-actions button {
+        font-size: 0.8em;
+        padding: 0.25rem 0.6rem;
+    }
+
+    .shell:is(.text-150, .text-200) .authored-reader .authored-header-actions {
+        flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+}
+
 @media (max-width: 520px) {
     .shell:is(.text-150, .text-200) .authored-reader .reader-compose-form textarea {
         /* Keep two full lines visible and let longer drafts scroll locally. */
@@ -453,6 +487,13 @@
 @media (max-width: 520px) and (min-height: 760px) {
     .shell:is(.text-150, .text-200) .authored-reader .reader-compose:focus-within textarea {
         max-height: min(calc(4lh + 1.36rem + 2px), 26dvh);
+    }
+
+    /* While rereading an earlier turn, keep space for its text and the
+       return control. A longer draft scrolls inside the composer. */
+    .shell:is(.text-150, .text-200) .authored-reader
+        .reader-compose:focus-within:has(.reader-jump:not([hidden])) textarea {
+        max-height: calc(2lh + 1.36rem + 2px);
     }
 
     /* A linked exchange can share the ready row. Alerts keep their own rows. */
@@ -513,11 +554,37 @@
     border-color: var(--reader-line);
 }
 
+.timeline-people {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+    gap: 0 0.6rem;
+}
+.timeline-people .timeline-find {
+    min-width: 0;
+}
+.reader-timeline-list .timeline-reply {
+    flex-basis: 100%;
+    min-width: 0;
+    margin: 0 0 0.35rem;
+    padding-inline-start: 0.75rem;
+    border-inline-start: 2px solid var(--sheet-border);
+    overflow-wrap: anywhere;
+}
+.timeline-reply strong {
+    display: block;
+    font-size: 0.85em;
+    color: var(--muted, #b4abb8);
+}
 .timeline-find {
     display: grid;
     gap: 0.45rem;
     margin-bottom: 0.8rem;
 }
+.timeline-find select {
+    min-width: 0;
+    color-scheme: dark;
+}
+.timeline-find select,
 .timeline-find input {
     width: 100%;
     padding: 0.65rem;
@@ -528,6 +595,8 @@
 }
 .reader-timeline-list .timeline-exchange {
     display: grid;
+    min-width: 0;
+    overflow-wrap: anywhere;
     gap: 0.3rem;
     width: 100%;
     text-align: left;
@@ -558,6 +627,74 @@
 .authored-header-actions button {
     min-height: 2.75rem;
 }
+/* In a narrow reader the sheet used to reserve a column across the
+   whole scene. Let the controls wrap together, in keyboard order, and
+   give the title and audience the width of the window. */
+@media (max-width: 540px) {
+    .reader-shell.authored-reader .reader-header {
+        max-height: 34dvh;
+        overflow-y: auto;
+    }
+
+    .reader-shell.authored-reader .reader-header-inner {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 0.25rem 0.6rem;
+    }
+
+    .reader-shell .authored-location,
+    .reader-shell .authored-location > div,
+    .reader-shell .authored-cast-links {
+        display: contents;
+    }
+
+    .reader-shell .authored-location h1 {
+        flex: 1 1 calc(100% - 3.5rem);
+        font-size: 1.15em;
+    }
+
+    .reader-shell .authored-location p {
+        flex-basis: 100%;
+        margin: 0;
+    }
+
+    /* Leave both lines of a wrapped private audience in view without
+       taking more height from the transcript or shrinking the text. */
+    .shell:is(.text-150, .text-200) .authored-reader .authored-location p,
+    .shell:is(.text-150, .text-200) .authored-reader .creator-conversation-audience summary {
+        line-height: 1.2;
+    }
+
+    /* The audience disclosure already names the speaker. Keep the
+       static label in scenes without any audience controls. */
+    .reader-shell .authored-cast-links:has(.creator-conversation-audience) > span {
+        display: none;
+    }
+
+    .reader-shell .authored-cast-links {
+        font-size: 0.85em;
+    }
+
+    .reader-shell .creator-conversation-audience summary {
+        padding-block: 0.35rem;
+    }
+
+    .reader-shell.authored-reader .reader-header-art::after {
+        background: linear-gradient(90deg, var(--reader-ground), #12131499 65%, #12131452);
+    }
+
+    .reader-shell .creator-conversation-audience[open] {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .reader-shell .authored-header-actions {
+        flex-flow: row wrap;
+        font-size: 0.85em;
+    }
+}
+
 .character-status progress {
     display: block;
     width: 100%;

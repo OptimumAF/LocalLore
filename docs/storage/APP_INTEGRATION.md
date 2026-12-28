@@ -44,9 +44,17 @@ new observations; private author reason and earlier knowledge do not enter
 that narrator request. Original Play2.1–2.4 records retain strict history-only
 replay. Existing legacy app PlaySnapshot/omniscient Inspect and Query1 refuse
 Domain2 with a typed error until their V2 views are integrated. Archive1/2 also
-refuse mixed Domain2 export until explicit Archive3 support. Memory jobs and
-old coverage proofs return Unsupported there. These refusals do not mean
-durable correction UI or complete Domain2 app resume is available.
+refuse mixed Domain2 export until explicit Archive3 support. Legacy jobs and
+old coverage proofs return Unsupported there. Trusted Desktop Story Lab can
+maintain bounded Domain2 observation packets for a selected actor. An ordinary
+Relevant Memory Director turn can use only the replay-verified prefix for its
+native player observer, with newer events read from canon. Recent Transcript
+retains its existing raw policy, and NPC dialogue retains its existing scoped
+context path. The receipt records this verified use with context version 3.
+Earlier context-version-2 receipts and their raw coverage remain compatible.
+Portable archives preserve the accepted receipt with its provenance and omit
+derived jobs and packets. These interfaces do not expose a general correction
+UI.
 
 The bounded `workspace` operation returns metadata for up to 256 stories in
 deterministic story-ID order. Startup without a resolved selection uses the

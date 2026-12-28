@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-dialogue-model"
+description = "Enables the import_dialogue_model command without any pre-configured scope."
+commands.allow = ["import_dialogue_model"]
+
+[[permission]]
+identifier = "deny-import-dialogue-model"
+description = "Denies the import_dialogue_model command without any pre-configured scope."
+commands.deny = ["import_dialogue_model"]

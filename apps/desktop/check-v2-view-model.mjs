@@ -342,6 +342,62 @@ privateTruthInActor.subject = null;
 rejects(() => page(envelope([privateTruthInActor], qKnowledge), qKnowledge));
 const qOmniKnowledge = clone(qKnowledge);
 qOmniKnowledge.observer = { kind: "omniscient" };
+// A matching page envelope does not authorize another actor's private memory.
+// Speakers and discoverers, unlike an observer or believer, can be someone else.
+const characterKnowledge = {
+    ...qKnowledge,
+    observer: { kind: "character", id: "mira" },
+};
+const belief = {
+    ...knowledge,
+    key: '["belief","mira","1"]',
+    origin: "subjective_belief",
+    confidence: "believed",
+};
+for (const personal of [knowledge, belief]) {
+    for (const [q, owner] of [
+        [characterKnowledge, "mira"],
+        [qKnowledge, "rowan"],
+    ]) {
+        const privateRow = { ...personal, subject: owner };
+        const misplaced = {
+            ...personal,
+            subject: "sable",
+            text: "SYNTHETIC_PRIVATE_SABLE",
+        };
+        const decode = (row, query) =>
+            page(envelope([row], query), query, "rowan");
+        accepts(() => decode(privateRow, q));
+        rejects(() => decode(misplaced, q));
+        rejects(() => decode({ ...personal, subject: null }, q));
+        const diff = { ...q, view: "turn_diff" };
+        for (const side of ["before", "after"]) {
+            const row = {
+                kind: "change",
+                key: personal.key,
+                before_revision: 1,
+                after_revision: 3,
+                before: null,
+                after: null,
+                [side]: privateRow,
+                origin: "derived_comparison",
+            };
+            accepts(() => decode(row, diff));
+            rejects(() => decode({ ...row, [side]: misplaced }, diff));
+        }
+    }
+}
+for (const origin of ["recorded_statement", "recorded_discovery"]) {
+    const heard = { ...knowledge, subject: "sable", origin };
+    accepts(() => page(envelope([heard], characterKnowledge), characterKnowledge, "rowan"));
+}
+// A character named "player" is not an alias for the selected actor.
+const namesake = { ...qKnowledge, observer: { kind: "character", id: "player" } };
+accepts(() => page(envelope([knowledge], namesake), namesake, "rowan"));
+rejects(() => page(envelope([knowledge], qKnowledge), qKnowledge, "rowan"));
+const otherBelief = { ...belief, subject: "sable" };
+accepts(() => page(envelope([otherBelief], qOmniKnowledge), qOmniKnowledge, "rowan"));
+
 rejects(() => page(envelope([knowledge], qOmniKnowledge), qOmniKnowledge));
 accepts(() =>
     page(envelope([privateTruthInActor], qOmniKnowledge), qOmniKnowledge),

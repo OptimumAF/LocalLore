@@ -95,15 +95,20 @@ private fun archiveSink(descriptor: ParcelFileDescriptor): ArchiveDocumentSink {
     // Only the stream closes the descriptor after ownership has transferred.
     return object : ArchiveDocumentSink {
         override fun size(): Long {
-            if (descriptor.statSize != 0L ||
-                !OsConstants.S_ISREG(Os.fstat(descriptor.fileDescriptor).st_mode) ||
-                Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_CUR) != 0L
-            ) throw ArchiveFailure("Io")
-            return output.channel.size()
+            val size = output.channel.size()
+            if (descriptor.statSize != size || !OsConstants.S_ISREG(Os.fstat(descriptor.fileDescriptor).st_mode))
+                throw ArchiveFailure("Io")
+            return size
         }
-        override fun position() = output.channel.position()
+        override fun position(): Long {
+            val position = output.channel.position()
+            if (Os.lseek(descriptor.fileDescriptor, 0, OsConstants.SEEK_CUR) != position) throw ArchiveFailure("Io")
+            return position
+        }
         override fun write(bytes: ByteArray, offset: Int, count: Int) = output.write(bytes, offset, count)
         override fun flush() = output.flush()
+        override fun readAt(position: Long, buffer: ByteArray, count: Int) =
+            Os.pread(descriptor.fileDescriptor, buffer, 0, count, position)
         override fun close() = output.close()
     }
 }
@@ -181,6 +186,8 @@ internal interface ArchiveDocumentSink : AutoCloseable {
     fun position(): Long
     fun write(bytes: ByteArray, offset: Int, count: Int)
     fun flush()
+    /** Read from this open destination without changing its current position. */
+    fun readAt(position: Long, buffer: ByteArray, count: Int): Int
 }
 
 internal fun writeEmptyArchive(sink: ArchiveDocumentSink, bytes: ByteArray, check: () -> Unit = {}) {
@@ -188,16 +195,37 @@ internal fun writeEmptyArchive(sink: ArchiveDocumentSink, bytes: ByteArray, chec
         sink.use { output ->
             if (bytes.size !in 1..MAX_ARCHIVE_BYTES) throw ArchiveFailure("TooLarge")
             check()
-            if (output.size() != 0L || output.position() != 0L) throw ArchiveFailure("Io")
+            fun checkEnd(expected: Long) {
+                if (output.size() != expected || output.position() != expected) throw ArchiveFailure("Io")
+            }
             var offset = 0
             while (offset < bytes.size) {
+                checkEnd(offset.toLong())
                 check()
                 val count = minOf(16384, bytes.size - offset)
                 output.write(bytes, offset, count)
                 offset += count
+                check()
             }
-            check()
             output.flush()
+            check()
+            checkEnd(bytes.size.toLong())
+            // Success means the selected descriptor held the captured bytes. Never
+            // reopen the URI or try to repair or truncate a partial destination.
+            val buffer = ByteArray(minOf(16384, bytes.size))
+            try {
+                offset = 0
+                while (offset < bytes.size) {
+                    check()
+                    val count = minOf(buffer.size, bytes.size - offset)
+                    val read = output.readAt(offset.toLong(), buffer, count)
+                    if (read !in 1..count) throw ArchiveFailure("Io")
+                    for (i in 0 until read) if (buffer[i] != bytes[offset + i]) throw ArchiveFailure("Io")
+                    offset += read
+                }
+                check()
+                checkEnd(bytes.size.toLong())
+            } finally { buffer.fill(0) }
         }
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (failure: ArchiveFailure) { throw failure }

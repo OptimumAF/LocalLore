@@ -1,4 +1,4 @@
-import type { CreatorDraft } from "./creator-library";
+import type { CreatorDraft, CreatorTitle } from "./creator-library";
 
 declare const __LOCAL_FEATURED_STORY__: CreatorDraft | null;
 declare const __LOCAL_SHELF_TITLES__: CreatorDraft[];
@@ -50,3 +50,29 @@ export const featuredStory =
     (typeof __LOCAL_FEATURED_STORY__ !== "undefined" &&
         __LOCAL_FEATURED_STORY__) ||
     defaultFeaturedStory;
+
+type Listing = Pick<NonNullable<CreatorDraft["publication"]>, "creator" | "language" | "genre" | "advisories">;
+declare const __LOCAL_OFFICIAL_LISTINGS__: Record<string, Listing>;
+const listings = typeof __LOCAL_OFFICIAL_LISTINGS__ === "undefined" ? {} : __LOCAL_OFFICIAL_LISTINGS__;
+
+function definition(title: CreatorTitle | CreatorDraft) {
+    // Keep every authored field including art and rules. Only save bindings
+    // and earned progress differ when a bundled title is added to Library.
+    const { scope, revision, speaker, placeId, supportingSpeaker, supportingPlaceId,
+        ensembleCast, earnedEndingIds, ...content } = title as CreatorTitle;
+    return JSON.stringify(content, (_key, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+            ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+            : value);
+}
+
+export function includedTitle(title: CreatorTitle | CreatorDraft) {
+    const bundled = [featuredStory, ...shelfTitles].find(entry => entry.id === title.id);
+    if (!bundled || bundled === title) return bundled;
+    if ("scope" in title && title.scope.story !== `original-${title.id}`) return undefined;
+    return definition(title) === definition(bundled) ? bundled : undefined;
+}
+
+export function officialListing(title: CreatorTitle | CreatorDraft): Listing | undefined {
+    return Object.hasOwn(listings, title.id) && includedTitle(title) ? listings[title.id] : undefined;
+}

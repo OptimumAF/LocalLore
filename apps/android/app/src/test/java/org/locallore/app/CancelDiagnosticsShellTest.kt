@@ -74,6 +74,22 @@ class CancelDiagnosticsShellTest {
         assertTrue(diagnostic.contains("\"error\":\"TRANSPORT\""))
         assertFalse(diagnostic.contains("PRIVATE"))
         assertFalse(model.state.value.notice!!.contains("PRIVATE"))
+
+        val interrupted = Gateway()
+        val events = DiagnosticLog()
+        val second = start(interrupted, events)
+        runCurrent(); second.submit(DemoAction.GIVE_POTION); runCurrent()
+        second.cancel(); runCurrent()
+        interrupted.acknowledgement.cancel(); advanceUntilIdle()
+        assertTrue(second.state.value.recoveryRequired)
+        assertFalse(second.state.value.checkingCancellation)
+        assertFalse(second.state.value.busy)
+        assertTrue(events.snapshot().json.contains("\"phase\":\"CANCEL\",\"outcome\":\"UNKNOWN\""))
+        second.submit(DemoAction.GIVE_POTION); advanceUntilIdle()
+        assertEquals(1, interrupted.responses)
+        second.recover(second.state.value); advanceUntilIdle()
+        assertFalse(second.state.value.recoveryRequired)
+        assertEquals(1, interrupted.recoveries)
     }
 
     @Test fun missingAcknowledgementRequiresRecoveryBeforeAnotherSend() = runTest(dispatcher) {

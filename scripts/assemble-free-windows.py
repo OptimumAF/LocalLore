@@ -1,12 +1,18 @@
 """Build the standalone free edition from a verified native play-build ZIP."""
 import argparse
 import hashlib
+from io import BytesIO
 import json
 import shutil
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import desktop_configurable_workers as configurable
+import desktop_vulkan_worker as vulkan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,11 +36,11 @@ def member(target, name, stream, compress=ZIP_DEFLATED):
     return {"sha256": digest.hexdigest(), "bytes": size}
 
 
-def assemble(base, model, output):
-    from io import BytesIO
-
+def assemble(base, model, output, *, vulkan_worker_sha256=None, configurable_workers=None):
     validation = runpy.run_path(str(ROOT / "scripts/desktop-package.py"))
-    validation["inspect_archive"](base)
+    # Copy the verified snapshot instead of reopening a replaceable base path.
+    _, base_files = validation["read_archive"](base, vulkan_worker_sha256=vulkan_worker_sha256,
+                                                configurable_workers=configurable_workers)
     profile = runpy.run_path(str(ROOT / "scripts/stage-default-model.py"))
     title_files = {
         "Stories/The Last Seat Under Saturn.locallore-title": TITLE,
@@ -46,29 +52,31 @@ def assemble(base, model, output):
     extras[prefix + profile["MODEL"]] = model
     for name in (profile["LICENSE"], profile["NOTICE"]):
         extras[prefix + name] = profile["NOTICES"] / name
-    with ZipFile(base) as source, ZipFile(output, "w") as target:
-        manifest = json.loads(source.read("build-manifest.json"))
-        if ("LocalLore.portable" not in source.namelist() or manifest["frontend_task"] != "build"
-                or manifest["featured_title_sha256"] != title_hashes["Stories/The Last Seat Under Saturn.locallore-title"]
-                or manifest["shelf_title_sha256"] != [title_hashes["Stories/When the River Runs Backwards.locallore-title"]]):
-            raise ValueError("Build the portable game with Saturn featured and River on the reviewed shelf.")
+    manifest = json.loads(base_files["build-manifest.json"])
+    if ("LocalLore.portable" not in base_files or manifest["frontend_task"] != "build"
+            or manifest["featured_title_sha256"] != title_hashes["Stories/The Last Seat Under Saturn.locallore-title"]
+            or manifest["shelf_title_sha256"] != [title_hashes["Stories/When the River Runs Backwards.locallore-title"]]):
+        raise ValueError("Build the portable game with Saturn featured and River on the reviewed shelf.")
+    with ZipFile(output, "w") as target:
         files = {}
-        for name in sorted(source.namelist()):
-            with source.open(name) as stream:
-                files[name] = member(target, name, stream)
+        for name in sorted(base_files):
+            files[name] = member(target, name, BytesIO(base_files.pop(name)))
         for name, path in sorted(extras.items()):
             if name in files:
                 raise ValueError(f"Duplicate release member: {name}")
             with path.open("rb") as stream:
                 compression = ZIP_STORED if path == model else ZIP_DEFLATED
                 files[name] = member(target, name, stream, compression)
-        if (files[prefix + profile["MODEL"]] != {"sha256": profile["MODEL_HASH"], "bytes": 639446688}
+        if (files[prefix + profile["MODEL"]] != {"sha256": profile["MODEL_HASH"], "bytes": profile["MODEL_BYTES"]}
                 or files[prefix + profile["LICENSE"]]["sha256"] != profile["LICENSE_HASH"]):
             raise ValueError("The bundled model or publisher license differs from the reviewed revision.")
         if any(files[name]["sha256"] != expected for name, expected in title_hashes.items()):
             raise ValueError("A bundled title changed during packaging.")
         receipt = {"edition": "standalone", "source_commit": manifest["source_commit"],
-                   "model_weights_included": True, "files": files}
+                   "model_weights_included": True, "files": files,
+                   **configurable.manifest_fields(configurable_workers)}
+        if vulkan_worker_sha256 is not None:
+            receipt[vulkan.MANIFEST_KEY] = vulkan_worker_sha256
         reader = BytesIO(json.dumps(receipt, indent=2, sort_keys=True).encode("utf-8"))
         member(target, "distribution-manifest.json", reader)
 
@@ -77,6 +85,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("base", "model", "output"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the packaged Vulkan worker")
+    configurable.add_arguments(p)
     args = p.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT) or output.exists():
@@ -85,7 +95,8 @@ def main():
     with tempfile.NamedTemporaryFile(dir=output.parent, suffix=".partial", delete=False) as f:
         temporary = Path(f.name)
     try:
-        assemble(args.base, args.model, temporary)
+        assemble(args.base, args.model, temporary, vulkan_worker_sha256=args.vulkan_worker_sha256,
+                 configurable_workers=configurable.approvals(args))
         with ZipFile(temporary) as archive:
             if archive.testzip() is not None:
                 raise ValueError("ZIP integrity check failed.")

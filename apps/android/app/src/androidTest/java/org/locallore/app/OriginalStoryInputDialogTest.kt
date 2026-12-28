@@ -156,7 +156,8 @@ class OriginalStoryInputDialogTest {
                 assertTrue(input.cast.all { it.description == description })
             }
             compose.onNodeWithTag("original-generate").performScrollTo().assertIsNotEnabled()
-            warning(); noCalls(port)
+            compose.onNodeWithTag("original-form-guidance").performScrollTo().assert(hasText("of 4096", substring = true))
+            noCalls(port)
             compose.onNodeWithTag("original-create").assertDoesNotExist()
 
             replace("original-premise", "A SCRIPTED artisan waits in an orchard.")
@@ -200,7 +201,7 @@ class OriginalStoryInputDialogTest {
                 assertEquals(0, port.reviews); assertEquals(0, port.creates)
             }
             compose.onNodeWithTag("original-review").performScrollTo().assertIsNotEnabled()
-            warning()
+            compose.onNodeWithTag("original-form-guidance").performScrollTo().assert(hasText("of 8192", substring = true))
             compose.onNodeWithTag("original-create").assertDoesNotExist()
 
             repeat(8) { replace("original-fact-$it", "A corrected SCRIPTED fact $it.") }
@@ -211,6 +212,11 @@ class OriginalStoryInputDialogTest {
                 assertEquals(1, port.begins); assertEquals(1, port.generates)
                 assertEquals(0, port.reviews); assertEquals(0, port.creates)
             }
+            replace("original-title", " ")
+            compose.onNodeWithTag("original-review").performScrollTo().assertIsNotEnabled()
+            compose.onNodeWithTag("original-form-guidance").performScrollTo().assert(hasText("save title", substring = true))
+            replace("original-title", "SCRIPTED orchard review")
+            compose.onNodeWithTag("original-form-guidance").assertDoesNotExist()
             compose.onNodeWithTag("original-review").performScrollTo().assertIsEnabled().performClick()
             compose.waitUntil(5_000) { compose.runOnIdle { state()?.let { !it.busy && it.review != null } == true } }
             compose.onNodeWithTag("original-create").performScrollTo().assertIsEnabled()

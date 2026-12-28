@@ -276,6 +276,7 @@ const removed = {
 };
 const navigation = [];
 let navHeld = null;
+let initialPotion = former;
 let boundaryVisible = true,
     messageWithoutSources = false;
 const navGateway = {
@@ -330,6 +331,29 @@ const navGateway = {
             event_ids: messageWithoutSources ? [] : [1],
         };
         let rows = [];
+        if (q.view === "profiles") {
+            const unrelated = {
+                ...former,
+                key: '["field","player","alive"]',
+                field: "alive",
+                value: { type: "bool", value: true },
+            };
+            rows = [unrelated, q.at_revision === 0 ? initialPotion : former];
+        }
+        if (q.view === "knowledge") {
+            rows = [
+                {
+                    kind: "knowledge",
+                    key: '["belief","mira","safe"]',
+                    origin: "subjective_belief",
+                    id: "safe",
+                    text: "Private synthetic belief",
+                    confidence: "high",
+                    subject: "mira",
+                    sources: [former.source],
+                },
+            ];
+        }
         if (q.view === "turn_diff") rows = [removed];
         if (q.view === "provenance" && q.at_revision === 0)
             rows = [
@@ -380,6 +404,37 @@ const navGateway = {
 const nav = new Controller(navGateway);
 await nav.attach({ id: "nav", scope, revision: 1, name: "Synthetic" });
 await nav.showQuery();
+await nav.browseInspection({ view: "profiles" });
+await nav.followInspectionSource(former.source, former);
+assert.equal(
+    nav.get().query.selectedKey,
+    fieldKey,
+    "a shared seed ID is not a record key",
+);
+assert.equal(navigation.at(-1).at_revision, 0);
+assert.equal(navigation.at(-1).search, JSON.stringify(fieldKey));
+for (const replacement of [
+    { kind: "withheld" },
+    { kind: "seed", value: "different-setup" },
+]) {
+    initialPotion = { ...former, source: replacement };
+    await nav.browseInspection({ view: "profiles", atRevision: 1 });
+    await nav.followInspectionSource(former.source, former);
+    assert.equal(nav.get().query.selectedKey, null);
+    assert.match(nav.get().query.notice, /No matching starting record/);
+}
+initialPotion = { ...former, key: "河".repeat(90) };
+await nav.browseInspection({ view: "profiles", atRevision: 0 });
+const beforeLongKey = navigation.length;
+await nav.followInspectionSource(initialPotion.source, initialPotion);
+assert.equal(navigation.length, beforeLongKey);
+assert.match(nav.get().query.notice, /search limit/);
+initialPotion = former;
+await nav.browseInspection({ view: "turn_diff", atRevision: 1 });
+const priorItem = nav.get().query.page.rows[0].before;
+await nav.followInspectionSource(priorItem.source, priorItem);
+assert.equal(navigation.at(-1).view, "profiles");
+assert.equal(nav.get().query.selectedKey, fieldKey);
 await nav.browseInspection({ view: "turn_diff", atRevision: 1 });
 await nav.whyInspection(nav.get().query.page.rows[0]);
 assert.equal(nav.get().query.page.revision, 0);
@@ -438,7 +493,24 @@ await nav.browseInspection({
     search: JSON.stringify(fieldKey),
     atRevision: 0,
 });
+const evidence = nav.get().query.page.rows[0];
+await nav.followInspectionSource(evidence.sources[0], evidence);
+assert.equal(navigation.at(-1).view, "provenance");
+assert.equal(nav.get().query.selectedKey, fieldKey);
+await nav.browseInspection({ view: "knowledge", search: "", atRevision: 1 });
+const privateBelief = nav.get().query.page.rows[0];
+await nav.followInspectionSource(privateBelief.sources[0], privateBelief);
+assert.equal(navigation.at(-1).view, "knowledge");
+assert.equal(navigation.at(-1).observer.id, "mira");
+assert.equal(nav.get().query.selectedKey, privateBelief.key);
 nav.setObserver("sable");
+const afterSwitch = navigation.length;
+await nav.followInspectionSource(privateBelief.sources[0], privateBelief);
+assert.equal(
+    navigation.length,
+    afterSwitch,
+    "a delayed private link must not search under another lens",
+);
 assert.equal(nav.get().query.search, "");
 assert.equal(nav.get().query.atRevision, null);
 assert.equal(nav.get().query.trace, null);

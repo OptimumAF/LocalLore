@@ -4,6 +4,28 @@ use super::*;
 use crate::context_compiler::{ContextPackage, Kind, Payload, Role};
 
 const REPAIR_SUFFIX: &str = "\nPrevious output was malformed. Repair exactly once using the schema. Do not change the player's requested intent.";
+// Keep the existing independent scorer and through-8K prompt ceiling.
+const LEGACY_DIRECTOR_PROMPT_BYTES: usize = 32_000;
+const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
+
+// Only the source-bound renderers opt in to a larger byte ceiling. The
+// profile limits this to 128 KiB before JSON transport escaping, and the
+// separate prompt+schema+repair estimate still has to fit.
+fn configured_prompt_max_bytes(profile: &PlayProfile) -> usize {
+    if profile.context_tokens > LEGACY_WIDE_PLAY_CONTEXT_TOKENS {
+        ESTIMATED_BYTES_PER_TOKEN * profile.context_tokens as usize
+    } else {
+        LEGACY_DIRECTOR_PROMPT_BYTES
+    }
+}
+
+pub(super) fn director_frame_max_bytes(profile: &PlayProfile) -> usize {
+    if profile.context_tokens > STANDARD_PLAY_CONTEXT_TOKENS {
+        configured_prompt_max_bytes(profile)
+    } else {
+        MAX_ROLE_INPUT_BYTES
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectorPassV25 {
@@ -54,24 +76,53 @@ pub fn director_forwarded_budget_v25(
     actual_prompt: &str,
     actual_schema: &Value,
 ) -> Result<ForwardedEstimateV1, Error> {
+    estimate_forwarded_budget(
+        profile,
+        pass,
+        actual_prompt,
+        actual_schema,
+        LEGACY_DIRECTOR_PROMPT_BYTES,
+    )
+}
+
+pub(super) fn configured_director_forwarded_budget(
+    profile: &PlayProfile,
+    pass: DirectorPassV25,
+    prompt: &str,
+    schema: &Value,
+) -> Result<ForwardedEstimateV1, Error> {
+    estimate_forwarded_budget(
+        profile,
+        pass,
+        prompt,
+        schema,
+        configured_prompt_max_bytes(profile),
+    )
+}
+
+fn estimate_forwarded_budget(
+    profile: &PlayProfile,
+    pass: DirectorPassV25,
+    actual_prompt: &str,
+    actual_schema: &Value,
+    max_prompt_bytes: usize,
+) -> Result<ForwardedEstimateV1, Error> {
     profile.validate()?;
     if pass == DirectorPassV25::Repair && profile.repair_limit == 0 {
         return Err(Error::Rule);
     }
-    // Existing private capture refuses role prompts over32000 bytes. Context
-    // and schema inputs have independent existing bounded JSON checks as well.
-    if actual_prompt.len() > 32_000 {
+    let repair_extra_bytes = if pass == DirectorPassV25::Initial && profile.repair_limit == 1 {
+        REPAIR_SUFFIX.len()
+    } else {
+        0
+    };
+    if actual_prompt.len().saturating_add(repair_extra_bytes) > max_prompt_bytes {
         return Err(Error::TooLarge);
     }
     crate::engine::check_json_budget(actual_schema, MAX_PROPOSAL_BYTES)?;
     let schema_bytes = serde_json::to_vec(actual_schema)
         .map_err(|_| Error::TooLarge)?
         .len();
-    let repair_extra_bytes = if pass == DirectorPassV25::Initial && profile.repair_limit == 1 {
-        REPAIR_SUFFIX.len()
-    } else {
-        0
-    };
     let actual_bytes = actual_prompt
         .len()
         .checked_add(schema_bytes)
@@ -79,8 +130,10 @@ pub fn director_forwarded_budget_v25(
     let maximum_bytes = actual_bytes
         .checked_add(repair_extra_bytes)
         .ok_or(Error::TooLarge)?;
-    let actual_tokens = u32::try_from(actual_bytes.div_ceil(4)).map_err(|_| Error::TooLarge)?;
-    let admission_tokens = u32::try_from(maximum_bytes.div_ceil(4)).map_err(|_| Error::TooLarge)?;
+    let actual_tokens = u32::try_from(actual_bytes.div_ceil(ESTIMATED_BYTES_PER_TOKEN))
+        .map_err(|_| Error::TooLarge)?;
+    let admission_tokens = u32::try_from(maximum_bytes.div_ceil(ESTIMATED_BYTES_PER_TOKEN))
+        .map_err(|_| Error::TooLarge)?;
     // Preserve the total512 reserve (511 for the minimum valid context512).
     // At the pinned350-output profile,162 tokens are an explicitly unmeasured
     // template/envelope reserve, not a claim that a native template fits.
@@ -139,7 +192,7 @@ impl<'a> From<&'a ContextPackage> for DirectorContextV25<'a> {
     }
 }
 
-fn compact_quay_context(context: &mut Value) {
+fn compact_director_context(context: &mut Value) {
     // The compiler retains the exact scoped sources and row keys. Within this
     // player-visible frame, the event sequence is enough to identify a turn.
     let records = context["records"].as_array_mut().expect("Director records");
@@ -213,8 +266,10 @@ impl DirectorEnvelopeV25 {
             .map(|(id, actor)| (id, &actor.name))
             .collect();
         let quay_scene = quay_narration::applies(engine, profile);
-        let named_listener = if quay_scene && *kind == PlayInputKind::Dialogue {
-            named_dialogue_listener(engine, text, &nearby)?
+        // A named audience constrains the player's speech independently
+        // of whether a title has a custom narrator or a particular model.
+        let named_listener = if *kind == PlayInputKind::Dialogue {
+            named_dialogue_listener(engine, text)?
         } else {
             None
         };
@@ -265,15 +320,16 @@ impl DirectorEnvelopeV25 {
         &self,
         request: &crate::context_compiler::CompileRequest,
     ) -> Result<(), crate::context_compiler::CompileError> {
+        let budget = crate::context_compiler::Budget::for_director(self.profile.context_tokens);
         if request.version != crate::context_compiler::POLICY_COMPILER_VERSION
             || request.scope != self.scope
             || request.expected_head != self.revision
             || request.at_revision.is_some()
             || request.observer != self.player
             || request.role != Role::Director
-            || request.budget.estimated_tokens != self.profile.context_tokens
-            || request.budget.reserved_tokens
-                != 512.min(self.profile.context_tokens.saturating_sub(1))
+            || request.budget.max_bytes != budget.max_bytes
+            || request.budget.estimated_tokens != budget.estimated_tokens
+            || request.budget.reserved_tokens != budget.reserved_tokens
         {
             return Err(crate::context_compiler::CompileError::InvalidRequest);
         }
@@ -287,16 +343,7 @@ impl DirectorEnvelopeV25 {
         Ok(())
     }
     pub(super) fn validate_proposal(&self, proposal: &Proposal) -> Result<(), Error> {
-        let Some(listener) = &self.named_listener else {
-            return Ok(());
-        };
-        if matches!(proposal.commands.as_slice(), [Command::Say { audience, .. }]
-            if audience.len() == 1 && audience.contains(listener))
-        {
-            Ok(())
-        } else {
-            Err(Error::Agency)
-        }
+        validate_listener(self.named_listener.as_ref(), proposal)
     }
     pub(crate) fn eligible_count(&self, package: &ContextPackage) -> u32 {
         [
@@ -333,14 +380,29 @@ impl DirectorEnvelopeV25 {
         let mut context =
             serde_json::to_value(DirectorContextV25::from(package)).map_err(|_| Error::TooLarge)?;
         if self.quay_location.is_some() {
-            compact_quay_context(&mut context);
+            compact_director_context(&mut context);
         }
         let mut input = json!({"kind":self.kind,"player_text":self.text,"context":context,
             "inventory":self.inventory,"nearby":self.nearby,"routes":self.routes});
         if let Some(location) = &self.quay_location {
             input["current_place"] = json!(location);
         }
-        crate::engine::check_json_budget(&input, MAX_ROLE_INPUT_BYTES)?;
+        crate::engine::check_json_budget(&input, director_frame_max_bytes(&self.profile))?;
+        // Dense observation histories contain sequences and IDs that
+        // tokenize much more densely than English. Preserve the original
+        // frame limit above and all scoped facts, but avoid repeating
+        // storage identifiers near the small worker's context ceiling.
+        // This projection is the same for the initial and repair passes.
+        // Only the bundled Qwen profile uses the compact event form.
+        // Other renderers keep their source-bound payloads byte for byte.
+        if self.quay_location.is_none()
+            && self.profile.id == "qwen3-0.6b-q8-cpu-v1"
+            && self.profile.context_tokens == STANDARD_PLAY_CONTEXT_TOKENS
+            && serde_json::to_vec(&input).map_err(|_| Error::TooLarge)?.len()
+                > self.profile.context_tokens.saturating_sub(512) as usize * 3
+        {
+            compact_director_context(&mut input["context"]);
+        }
         let instructions = match self.kind {
             PlayInputKind::Action => "ACTION mode: translate the attempted physical action into commands, never say. Return {\"commands\":[...]}. Command shapes: {\"op\":\"give\",\"item\":item_id,\"to\":actor_id,\"quantity\":integer}; {\"op\":\"consume\",\"item\":item_id}; {\"op\":\"use_ability\",\"ability\":ability_id}; {\"op\":\"learn\",\"ability\":ability_id}; {\"op\":\"move\",\"to\":location_id}; {\"op\":\"discover\",\"fact\":fact_id}; {\"op\":\"believe\",\"claim_event\":integer}; {\"op\":\"wait\",\"ticks\":integer}. A gift uses give, not consume. Preserve the attempted action even if it will be rejected for missing inventory or ability; never replace it with speech or wait.",
             PlayInputKind::Dialogue => "DIALOGUE mode: return exactly one say command: {\"commands\":[{\"op\":\"say\",\"text\":exact_player_text,\"audience\":[present_actor_id]}]}. Preserve player_text exactly. Choose only present audience IDs; never perform a physical action.",
@@ -357,7 +419,7 @@ impl DirectorEnvelopeV25 {
         package: &ContextPackage,
     ) -> Result<ForwardedEstimateV1, Error> {
         let initial = self.render(package, DirectorPassV25::Initial)?;
-        director_forwarded_budget_v25(
+        configured_director_forwarded_budget(
             &self.profile,
             DirectorPassV25::Initial,
             &initial.prompt,
@@ -370,21 +432,42 @@ impl DirectorEnvelopeV25 {
         pass: DirectorPassV25,
     ) -> Result<RenderedDirectorV25, Error> {
         let rendered = self.render(package, pass)?;
-        director_forwarded_budget_v25(&self.profile, pass, &rendered.prompt, &rendered.schema)?;
+        configured_director_forwarded_budget(
+            &self.profile,
+            pass,
+            &rendered.prompt,
+            &rendered.schema,
+        )?;
         Ok(rendered)
     }
 }
 
-fn named_dialogue_listener(
+pub(super) fn validate_listener(listener: Option<&String>, proposal: &Proposal) -> Result<(), Error> {
+    let Some(listener) = listener else {
+        return Ok(());
+    };
+    if matches!(proposal.commands.as_slice(), [Command::Say { audience, .. }]
+        if audience.len() == 1 && audience.contains(listener))
+    {
+        Ok(())
+    } else {
+        Err(Error::Agency)
+    }
+}
+
+pub(crate) fn named_dialogue_listener(
     engine: &Engine,
     text: &str,
-    nearby: &BTreeMap<&String, &String>,
 ) -> Result<Option<String>, Error> {
     let text = text.trim().to_lowercase();
-    let introduction = text
-        .strip_prefix("hello ")
-        .or_else(|| text.strip_prefix("hey "))
-        .unwrap_or(&text);
+    // The first complete address can include a salutation or a
+    // vocative on its own line. Match only whole names. A name in the
+    // body of the question need not be the person being addressed.
+    let introduction = text.trim_start_matches(['“', '"']).trim_start();
+    let introduction = introduction
+        .split_once(|ch: char| ch.is_whitespace() || ch == ',')
+        .filter(|(word, _)| matches!(*word, "hey" | "hello" | "hi"))
+        .map_or(introduction, |(_, rest)| rest.trim_start_matches(',').trim_start());
     let trailing_name = text
         .rsplit_once(',')
         .map(|(_, tail)| tail.trim().trim_end_matches(['.', '?', '!']));
@@ -394,7 +477,10 @@ fn named_dialogue_listener(
     let addresses = |label: &str| {
         introduction
             .strip_prefix(label)
-            .is_some_and(|rest| rest.trim_start().starts_with([',', ':']))
+            .is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('\n')
+                    || rest.trim_start().starts_with([',', ':', '!', '?', '—'])
+            })
             || trailing_name == Some(label)
             || speech
                 .and_then(|rest| rest.strip_prefix(label))
@@ -405,10 +491,30 @@ fn named_dialogue_listener(
     let mut matches = engine.state().actors.iter().filter(|(id, actor)| {
         *id != &engine.seed().player && (addresses(id) || addresses(&actor.name.to_lowercase()))
     });
-    let Some((listener, _)) = matches.next() else {
-        return Ok(None);
+    let player = engine
+        .state()
+        .actors
+        .get(&engine.seed().player)
+        .ok_or(Error::UnknownReference)?;
+    let mut present = matches
+        .clone()
+        .filter(|(_, actor)| actor.alive && actor.location == player.location);
+    let Some((listener, actor)) = present.next() else {
+        return if matches.next().is_some() {
+            Err(Error::ClarificationRequired)
+        } else {
+            Ok(None)
+        };
     };
-    if matches.next().is_some() || !nearby.contains_key(listener) {
+    // Only an out-of-scene namesake can be disregarded. An explicit
+    // additional ID or a different vocative still conflicts with this
+    // recipient, even when no one else is available to hear the line.
+    let name = actor.name.to_lowercase();
+    if present.next().is_some()
+        || matches.any(|(id, other)| {
+            id != listener && (addresses(id) || other.name.to_lowercase() != name)
+        })
+    {
         return Err(Error::ClarificationRequired);
     }
     Ok(Some(listener.clone()))

@@ -24,6 +24,10 @@ struct Job {
     created: Option<(String, String)>,
 }
 impl AuthoringState {
+    pub(super) fn generation_in_progress(&self) -> bool {
+        self.running.is_some()
+    }
+
     pub(super) fn cancel_current(&mut self) {
         if let Some(job) = self.job.as_mut().filter(|job| job.phase != "created") {
             job.cancel.cancel();

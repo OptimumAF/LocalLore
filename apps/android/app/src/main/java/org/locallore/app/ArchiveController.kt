@@ -39,6 +39,8 @@ data class ArchiveUiState(
     val imported: ArchiveImported? = null,
     val notice: String? = null,
     val closing: Boolean = false,
+    val localConflict: SavedStory? = null,
+    val refreshRequired: Boolean = false,
 )
 
 /** Transient display identity; never a native token or canonical record. */
@@ -67,9 +69,11 @@ internal class ArchiveController(
     private var generation = 0L
     private var picker: Picker? = null
     private var active: Job? = null
+    private var activeImportCommit = false
     private var disposed = false
     private var draining = false
     private var closeResult: ArchiveImported? = null
+    private var localRoots = emptyMap<String, SavedStory>()
     private data class Picker(val ticket: Long, val kind: ArchiveKind, val generation: Long,
         val prepared: ArchivePrepared?, var valid: Boolean = true)
     private companion object { val pickerTickets = AtomicLong() }
@@ -96,19 +100,23 @@ internal class ArchiveController(
         if (renderedCurrent(rendered)) openImported(expected)
     }
 
-    fun open(story: SavedStory) {
+    fun open(story: SavedStory?, library: List<SavedStory> = emptyList()) {
         if (disposed || mutable.value.visible || draining || picker != null || active != null) return
         generation++
         closeResult = null
+        // The shell holds the Library still while the dialog is open. Native commit
+        // remains authoritative for races and any stories outside that snapshot.
+        localRoots = library.associateBy { it.story }
         publish(ArchiveUiState(visible = true, selected = story))
     }
     private fun available() = !disposed && mutable.value.visible && !mutable.value.busy &&
-        !mutable.value.closing && !draining && picker == null && mutable.value.imported == null
+        !mutable.value.closing && !draining && picker == null && mutable.value.imported == null &&
+        !mutable.value.refreshRequired
 
     fun prepareExport() {
         if (!available()) return
         val story = mutable.value.selected ?: return
-        publish(mutable.value.copy(kind = ArchiveKind.EXPORT, prepared = null))
+        publish(mutable.value.copy(kind = ArchiveKind.EXPORT, prepared = null, localConflict = null))
         work({ archiveNotice(it) }) { ticket ->
             val prepared = freeze(gateway.prepareExport(story))
             if (current(ticket)) publish(mutable.value.copy(prepared = prepared,
@@ -119,7 +127,7 @@ internal class ArchiveController(
         if (!available()) return null
         val ticket = newPicker(ArchiveKind.IMPORT, null) ?: return null
         gateway.cancel()
-        publish(mutable.value.copy(kind = ArchiveKind.IMPORT, prepared = null,
+        publish(mutable.value.copy(kind = ArchiveKind.IMPORT, prepared = null, localConflict = null,
             awaitingPicker = true, notice = null))
         return ticket
     }
@@ -164,8 +172,12 @@ internal class ArchiveController(
                 if (!current(serial)) return@work
                 if (bytes.size > MAX_ARCHIVE_BYTES) throw ArchiveFailure("TooLarge")
                 val prepared = freeze(gateway.prepareImport(bytes))
-                if (current(serial)) publish(mutable.value.copy(prepared = prepared,
-                    notice = "Archive validated locally. Review it, then explicitly confirm import."))
+                if (!current(serial)) return@work
+                val conflict = localRoots[prepared.preview.storyId]
+                if (conflict != null) gateway.cancel() // Discard the native token, keep the validated preview.
+                publish(mutable.value.copy(prepared = prepared, localConflict = conflict,
+                    notice = if (conflict == null) "Archive validated locally. Review it, then explicitly confirm import."
+                    else "This story ID already exists in your library. Keep your local copy or choose another archive."))
             } finally { bytes.fill(0) }
         }
     }
@@ -191,13 +203,28 @@ internal class ArchiveController(
         }
     }
     fun confirmImport(expected: ArchivePrepared) {
-        if (!available() || mutable.value.kind != ArchiveKind.IMPORT) return
+        if (!available() || mutable.value.kind != ArchiveKind.IMPORT || mutable.value.localConflict != null) return
         val prepared = mutable.value.prepared ?: return
         if (prepared !== expected) return
         publish(mutable.value.copy(prepared = null))
-        work({ importCommitNotice(it) }) { ticket ->
-            val imported = gateway.commitImport(prepared.token)
-            if (current(ticket)) publish(mutable.value.copy(imported = imported,
+        work({ importCommitNotice(it) }, importCommit = true) { ticket ->
+            val imported = try { gateway.commitImport(prepared.token) }
+            catch (failure: ArchiveFailure) {
+                // An unreadable receipt is not proof that the transaction rolled back.
+                if (failure.category != "Integrity" && failure.category != "Malformed") throw failure
+                null
+            }
+            if (!current(ticket)) return@work
+            val preview = prepared.preview
+            // Native counts the imported branch rows, including retained ancestry.
+            // A matching story in the local catalog alone is not consent to open it.
+            if (imported == null || imported.story != preview.storyId || imported.branch != preview.rootBranch ||
+                imported.branches != preview.branchHeads.size || imported.committedTurns != preview.committedTurns) {
+                publish(mutable.value.copy(refreshRequired = true,
+                    notice = "The import confirmation could not be matched to your preview. The story may already have been imported. Refresh the library before trying again."))
+                return@work
+            }
+            publish(mutable.value.copy(imported = imported,
                 notice = "Archive imported. Choose whether to open its root timeline or return to the library."))
         }
     }
@@ -212,7 +239,8 @@ internal class ArchiveController(
         finishClosing()
     }
     fun cancel() {
-        if (disposed || !mutable.value.visible || mutable.value.closing || mutable.value.imported != null) return
+        if (disposed || !mutable.value.visible || mutable.value.closing || mutable.value.imported != null ||
+            mutable.value.refreshRequired) return
         stop(false, null)
     }
     fun dismiss() {
@@ -227,20 +255,22 @@ internal class ArchiveController(
     }
     private fun stop(close: Boolean, result: ArchiveImported?) {
         val serial = ++generation
+        val refreshRequired = mutable.value.refreshRequired || activeImportCommit
         picker?.valid = false // Keep the ticket tombstone until its original callback arrives.
         gateway.cancel()
         val previous = active
         previous?.cancel()
         draining = true
         closeResult = result
-        publish(mutable.value.copy(busy = previous != null, prepared = null,
-            kind = null, closing = close,
+        publish(mutable.value.copy(busy = previous != null, prepared = null, localConflict = null,
+            kind = null, closing = close, refreshRequired = refreshRequired,
             notice = if (close) "Finishing local work and waiting for any outstanding document picker…"
             else "Stopped. An export may be partial, and an import may already have completed. Close to refresh the library."))
         scope.launch {
             previous?.join()
             if (!disposed && generation == serial) {
                 active = null
+                activeImportCommit = false
                 draining = false
                 publish(mutable.value.copy(busy = false))
                 finishClosing()
@@ -251,6 +281,7 @@ internal class ArchiveController(
         if (disposed || !mutable.value.closing || draining || active != null || picker != null) return
         val result = closeResult
         closeResult = null
+        localRoots = emptyMap()
         publish(ArchiveUiState())
         onClosed(result)
     }
@@ -262,25 +293,38 @@ internal class ArchiveController(
         gateway.cancel()
         active?.cancel()
         gateway.close()
+        localRoots = emptyMap()
         publish(ArchiveUiState())
     }
     private fun current(ticket: Long) = !disposed && generation == ticket && mutable.value.visible && !mutable.value.closing
-    private fun work(failureNotice: (Exception) -> String, block: suspend (Long) -> Unit) {
+    private fun work(failureNotice: (Exception) -> String, importCommit: Boolean = false,
+                     block: suspend (Long) -> Unit) {
         val ticket = ++generation
         publish(mutable.value.copy(busy = true, notice = null))
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try { block(ticket) }
-            catch (failure: CancellationException) {
-                if (current(ticket)) publish(mutable.value.copy(notice = failureNotice(failure)))
-                throw failure
-            } catch (failure: Exception) {
-                if (current(ticket)) publish(mutable.value.copy(notice = failureNotice(failure)))
+            catch (failure: Exception) {
+                if (current(ticket)) {
+                    // An attempted commit can outlive its acknowledgment. The
+                    // Library snapshot held by this dialog is no longer authoritative.
+                    val uncertainImport = importCommit && when ((failure as? ArchiveFailure)?.category) {
+                        "Conflict", "Unsupported", "TooLarge", "Full" -> false
+                        else -> true
+                    }
+                    publish(mutable.value.copy(notice = failureNotice(failure),
+                        refreshRequired = mutable.value.refreshRequired || uncertainImport))
+                }
+                if (failure is CancellationException) throw failure
             } finally {
-                if (active === currentCoroutineContext()[Job]) active = null
+                if (active === currentCoroutineContext()[Job]) {
+                    active = null
+                    activeImportCommit = false
+                }
                 if (current(ticket)) publish(mutable.value.copy(busy = false))
             }
         }
         active = job
+        activeImportCommit = importCommit
         job.start()
     }
     private fun freeze(prepared: ArchivePrepared) = prepared.copy(preview = prepared.preview.copy(
@@ -301,6 +345,6 @@ private fun archiveNotice(failure: Exception): String = when ((failure as? Archi
 }
 private fun importCommitNotice(failure: Exception): String = when ((failure as? ArchiveFailure)?.category) {
     "Conflict" -> "A story with this ID already exists. Nothing was overwritten."
-    "Unsupported", "Malformed", "Integrity", "TooLarge", "Full" -> archiveNotice(failure)
+    "Unsupported", "TooLarge", "Full" -> archiveNotice(failure)
     else -> "The import outcome is uncertain. It may already have completed. Close to refresh the library; do not assume cancellation rolled it back."
 }

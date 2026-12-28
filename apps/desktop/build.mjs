@@ -34,7 +34,11 @@ if (
     throw Error("Choose up to eight portable titles for the bundled shelf.");
 let edition = null;
 let shelf = [];
+const officialListings = {};
 if (featuredPath || shelfPaths.length) {
+    // Bind editorial metadata to the full validated definition digest. A
+    // custom shelf item, file name or creator credit is not an endorsement.
+    const listings = JSON.parse(await readFile(at("../../content/stories/windows-listings.json"), "utf8"));
     const validation = await build({
         entryPoints: [fileURLToPath(at("ui/creator-library.ts"))],
         bundle: true,
@@ -56,9 +60,14 @@ if (featuredPath || shelfPaths.length) {
         if (source.length > 512 * 1024)
             throw Error("Portable title exceeds 512 KiB.");
         const file = JSON.parse(source.toString("utf8").replace(/^\uFEFF/, ""));
+        const hasEndingLinks = Array.isArray(file.definition?.endingLinks) && file.definition.endingLinks.length > 0;
+        const expectedVersion = hasEndingLinks ? 4
+            : file.definition?.publication?.creatorId !== undefined ? 3
+            : file.definition?.publication ? 2 : 1;
         if (
             file.format !== "locallore-creator-title" ||
-            file.version !== (file.definition?.publication?.creatorId !== undefined ? 3 : file.definition?.publication ? 2 : 1) ||
+            file.version !== expectedVersion ||
+            (hasEndingLinks && (file.definition.kind !== "story" || !file.definition.publication)) ||
             !["story", "character"].includes(file.definition?.kind) ||
             !file.definition.title
         )
@@ -70,10 +79,9 @@ if (featuredPath || shelfPaths.length) {
                 value && typeof value === "object" && !Array.isArray(value)
                     ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
                     : value);
-        const id = identity
-            .update(content)
-            .digest("hex")
-            .slice(0, 32);
+        const digest = identity.update(content).digest("hex");
+        const id = digest.slice(0, 32);
+        if (listings[digest]) officialListings[id] = listings[digest];
         try {
             return normalizedDraft({ ...file.definition, id });
         } catch (error) {
@@ -104,6 +112,7 @@ await build({
     define: {
         __LOCAL_FEATURED_STORY__: JSON.stringify(edition),
         __LOCAL_SHELF_TITLES__: JSON.stringify(shelf),
+        __LOCAL_OFFICIAL_LISTINGS__: JSON.stringify(officialListings),
         __DEV_HARNESS__: String(harness),
         "process.env.NODE_ENV": '"production"',
     },

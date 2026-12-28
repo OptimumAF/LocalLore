@@ -83,6 +83,7 @@ type CommitmentV2 = {
     completed_by: number | null;
 };
 export type EffectV2 =
+    | { effect: "creator_dialogue"; titles: string[] }
     | {
           effect: "given";
           item: string;
@@ -504,13 +505,22 @@ export function checkedPlaySnapshotV2(
     return p as PlaySnapshotV2;
 }
 
+type EventProjection = "player-event-summaries" | "lab-history" | "lab-history-recheck";
 type Binding = {
     story: string;
     revision: number;
     observer: ObserverV2;
     view: ViewV2;
     selectedPlayerId?: string;
+    projection?: EventProjection;
 };
+// A selected character supplies their own identity. For a player lens,
+// only the coherent native snapshot can identify the gameplay actor.
+function observingActor(b: Binding) {
+    if (b.observer.kind === "character") return b.observer.id;
+    if (b.observer.kind === "player") return b.selectedPlayerId;
+}
+
 function source(value: unknown, b: Binding): void {
     const s = object(value);
     switch (s.kind) {
@@ -712,7 +722,44 @@ function row(value: unknown, b: Binding, nested = false): string {
             integer(e.story_time);
             set(e.participants, id);
             set(e.witnesses, id);
-            effect(e.consequence, b);
+            const outcome = object(e.consequence);
+            const lab = b.projection === "lab-history" || b.projection === "lab-history-recheck";
+            // A native scoped event must be witnessed by the requested actor.
+            // Ordinary player reads have a coherent native player ID; artifact
+            // readers that lack it cannot infer one from the event or lens.
+            const actor = observingActor(b);
+            if (actor !== undefined || (lab && b.observer.kind === "player")) {
+                requireWire(actor !== undefined && Array.isArray(e.witnesses) && e.witnesses.includes(actor));
+            }
+            if (b.projection && outcome.effect === "creator_dialogue") {
+                // The scoped event can be visible even when its attached notes
+                // and rule data are private. Drop those before binding any UI.
+                if (!lab) {
+                    requireWire(b.observer.kind === "player" && b.selectedPlayerId !== undefined
+                        && Array.isArray(e.witnesses) && e.witnesses.includes(b.selectedPlayerId));
+                }
+                if (b.projection === "lab-history-recheck") {
+                    // Paging only revalidates the detached projection. Never
+                    // accept this reduced shape on the native reply path.
+                    exact(outcome, ["effect", "titles"]);
+                    list(outcome.titles, text);
+                    requireWire(b.observer.kind !== "character" ||
+                        (Array.isArray(outcome.titles) && outcome.titles.length === 0));
+                } else {
+                    requireWire(outcome.source === e.sequence &&
+                        Array.isArray(outcome.notes) && Array.isArray(outcome.stats));
+                    const items = outcome.gameplay === undefined ? [] : outcome.gameplay;
+                    requireWire(Array.isArray(items));
+                    const titles = items.map(item => {
+                        const record = object(item);
+                        requireWire(record.source === e.sequence);
+                        return text(record.title);
+                    });
+                    e.consequence = { effect: "creator_dialogue", titles: b.observer.kind === "character" ? [] : titles };
+                }
+            } else {
+                effect(e.consequence, b);
+            }
             return JSON.stringify([
                 "event",
                 original.story,
@@ -786,10 +833,20 @@ function row(value: unknown, b: Binding, nested = false): string {
                 requireWire(
                     b.observer.kind === "omniscient" && r.subject === null,
                 );
-            if (r.origin === "known_as_observed")
+            // Private observations and beliefs belong to this lens. A
+            // witnessed statement or discovery may instead name another actor.
+            if (
+                r.origin === "known_as_observed" ||
+                r.origin === "subjective_belief"
+            ) {
+                const actor = observingActor(b);
                 requireWire(
-                    b.observer.kind !== "omniscient" && r.subject !== null,
+                    r.subject !== null &&
+                        (actor === undefined || r.subject === actor),
                 );
+                if (r.origin === "known_as_observed")
+                    requireWire(b.observer.kind !== "omniscient");
+            }
             break;
         }
         case "promise":
@@ -848,6 +905,7 @@ export function checkedPageV2(
     value: unknown,
     requested: InspectionQueryV2,
     selectedPlayerId?: string,
+    projection?: EventProjection,
 ): InspectionPageV2 {
     if (selectedPlayerId !== undefined) id(selectedPlayerId);
     const q = exact(detached(requested, 24576), [
@@ -928,6 +986,7 @@ export function checkedPageV2(
         observer: lens,
         view,
         selectedPlayerId,
+        projection,
     };
     const identities = p.rows.map((r) => row(r, b));
     requireWire(new Set(identities).size === identities.length);

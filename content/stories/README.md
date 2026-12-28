@@ -8,6 +8,10 @@ The portable title includes four speaking characters in two places, personal con
 
 ## For creators
 
+The original Saturn and River covers are larger than Studio’s 600-pixel transfer limit. Current desktop imports and private adventure exports use the portable artwork for these exact covers. To share with an earlier reader, choose **Export title file** on the current title page.
+
+The portable-artwork.json keys are SHA-256 hashes of the full original scene image data URLs in UTF-8. Each value comes from the matching scene in the desktop title export. The installed artwork and older saves stay intact.
+
 Open the title through **Library → Import title file** in a fresh catalog to start at its authored opening. The title contains the situation and the rules. The player supplies a method. Witness testimony, an offer of help and an earned ending persist separately. In **Studio → Endings → Ending trigger**, select the witness's decision and write the scene that follows. A signed account requires a completed supervised trial, a witness who knows it, an offer, and permission to share. Keeping the account private requires declining an actual offer. A player discussing either possibility earns nothing.
 
 The evidence, two outcomes and changing relationship carry narrative, access and trust through this first arc. The other two original prototypes, *The Hem Before Rain* and *One Note at Oriole Hall*, remain creator examples under development. Their trials work; neither has an earned closing scene in its Sightline edition. Paid content is outside this story.
@@ -25,6 +29,8 @@ A paper otter swims the wrong way in a pocket theatre. The woman who knows the o
 This original progression title includes three speaking roles, two locations, a practical assessment open to different methods, one training invitation, an earned skill and an ending bound to its real use. The opening screen print uses original drawings of a paper otter, a ribbon river and a puppet theatre. The title uses no photographs, third-party characters, or private player material. Light performance anxiety and a rehearsal mistake are its subject. Intended for a general audience. Local agent play and an unfamiliar audience's enjoyment are separate checks.
 
 ## Free candidate selection
+
+`windows-listings.json` keys the catalog descriptions to the full SHA-256 digest of each original title definition calculated in `apps/desktop/build.mjs`. These fields stay outside the v1 title files so existing campaigns keep their original IDs. A changed title needs another editorial review and a matching digest before it can carry the same listing.
 
 Two originals are present in the Windows package. *Saturn* introduces conversation, conflicting viewpoints, and the consequences of sharing a witnessed claim. Juni and Eli are independently addressable at the north door. She can answer for herself and decide whether to accompany the visitor. *River* gives players a practical lesson to earn and spend in a live performance. Each title has a free authored closing scene. A third relationship-led original remains a separate selection for the owner after unfamiliar players have tried these two. In particular, observe whether players discover the family visit or Fern’s lesson without seeing a script.
 

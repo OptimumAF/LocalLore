@@ -49,14 +49,24 @@ function words(text: string): string {
     );
 }
 
-// An if-clause can describe a deed without asking the player to do it.
-function asksConditionalQuestion(text: string): boolean {
+// A condition or future activity can frame a question without performing it.
+function asksContextualQuestion(text: string): boolean {
     const utterance = text
         .trim()
         .replace(name, "")
         .replace(/^[\s,:“"]+/, "");
+    const parts = /^(if|before)\b[^,.;!?]+,\s*([^.!?;]+)\?\s*["\u201d]?$/i.exec(
+        utterance,
+    );
+    if (!parts) return false;
+    // "Before ..., can you teach me?" may still be a real request.
+    const [, setup, question] = parts;
     return (
-        /^if\b[^,.;!?]+,\s*(?:who|whom|where|why|how|what|which|when|can|could|would|is|are|did|do|does|have|will)\b[^.!?;]*\?\s*["\u201d]?$/i.test(utterance)
+        /^(?:who|whom|where|why|how|what|which|when)\b/i.test(question) ||
+        (/^if$/i.test(setup) &&
+            /^(?:can|could|would|is|are|did|do|does|have|will)\b/i.test(
+                question,
+            ))
     );
 }
 
@@ -71,7 +81,9 @@ function addressedQuestionAfterPlan(text: string): string | undefined {
     // to the usual resolvers. Keep the whole utterance when this is a plan.
     if (
         !name.test(question) ||
-        /\b(?:now|immediately|right away|promise|pledge|swear)\b|\b(?:and|but|as|while|then)\s+i\b/i.test(plan)
+        /\b(?:now|immediately|right away|promise|pledge|swear)\b|\b(?:and|but|as|while|then)\s+i\b/i.test(
+            plan,
+        )
     )
         return undefined;
     return question;
@@ -84,7 +96,7 @@ export function resolveDiscussionQuestion(
 ): ConversationTurn | null {
     const question =
         addressedQuestionAfterPlan(text) ??
-        (asksConditionalQuestion(text) ? text : undefined);
+        (asksContextualQuestion(text) ? text : undefined);
     return question
         ? resolveGoalConversation(text, play, people, "dialogue", question)
         : null;
@@ -269,6 +281,8 @@ export function scopedReplyKind(
     receipt: Pick<Receipt, "play">,
 ): "dialogue" | "after-action" | undefined {
     switch (receipt.play?.policy) {
+        case "private-action-question-v1":
+        case "returning-lead-question-v1":
         case "scoped-authored-dialogue-v1":
         case "scoped-reported-account-v1":
             return "dialogue";
@@ -284,6 +298,21 @@ function followsScopedReply(
     listener: QuayPerson,
     question: string,
 ): boolean {
+    // A visitor can leave, look for a lead, then come back to its source.
+    const report =
+        /\b(?:the|this|that|these|those) (?:[a-z-]+ )*?([a-z-]{3,}) i (?:saw|found|counted|noticed|heard|read|felt|checked)\b/.exec(
+            question,
+        );
+    if (
+        report &&
+        play.receipts.some(
+            (turn) =>
+                turn.play?.policy === "scoped-authored-dialogue-v1" &&
+                turn.play.narration?.speaker === listener &&
+                words(turn.narration).split(" ").includes(report[1]),
+        )
+    )
+        return true;
     const last = play.receipts.at(-1);
     if (
         !last ||
@@ -295,6 +324,14 @@ function followsScopedReply(
         return false;
     }
 
+    // A bare request for a place to look has no noun to match. Stay on
+    // the private thread only if the question introduces no new subject.
+    if (
+        /^where (?:should|could|can|do|would) (?:i|we) (?:look|check)(?: first| next)?$/.test(
+            question,
+        )
+    )
+        return true;
     const earlier = new Set(words(last.narration).split(" "));
     return Array.from(
         question.matchAll(/\b(?:the|that|this) ([a-z][a-z-]{2,})\b/g),
@@ -349,7 +386,12 @@ export function resolveGoalConversation(
     }
 
     const value = { audience: [listener], text };
-    if (discussionQuestion || (question && asksForOwnAccount(utterance, direct)))
+    if (
+        discussionQuestion ||
+        (question && asksForOwnAccount(utterance, direct)) ||
+        (question &&
+            /^what did i (?:show|draw|trace|sketch|illustrate)\b/.test(direct))
+    )
         return { intent: { kind: "dialogue", value } };
     const goal = play.goal;
     const topic =

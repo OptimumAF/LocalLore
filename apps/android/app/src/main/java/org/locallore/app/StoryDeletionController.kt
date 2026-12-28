@@ -50,7 +50,7 @@ internal class StoryDeletionFailure(val category: String) : Exception("Story del
 internal class StoryDeletionController(
     private val scope: CoroutineScope,
     private val gateway: StoryDeletionGateway,
-    private val onClosed: (StoryDeleted?) -> Unit,
+    private val onClosed: (StoryDeleted?, Boolean) -> Unit,
 ) {
     private val mutable = MutableStateFlow(StoryDeletionUiState())
     private val publishedFrames = MutableStateFlow(StoryDeletionFrame(mutable.value))
@@ -111,8 +111,9 @@ internal class StoryDeletionController(
         val ticket = ++generation
         val previous = active
         val accepted = mutable.value.deleted
+        val uncertain = commitAttempted && accepted == null
         publish(mutable.value.copy(prepared = null, closing = true, busy = previous != null,
-            notice = if (commitAttempted && accepted == null)
+            notice = if (uncertain)
                 "Deletion may already have completed. Waiting for work to finish before refreshing the library."
             else "Closing and waiting for local work to finish before refreshing the library."))
         gateway.cancel()
@@ -124,8 +125,7 @@ internal class StoryDeletionController(
             // Revoke any capability returned by a noncooperative preview after the first cancel.
             gateway.cancel()
             publish(StoryDeletionUiState())
-            // Null means no accepted acknowledgement, not proof that deletion did not occur.
-            onClosed(accepted)
+            onClosed(accepted, uncertain)
         }
     }
 

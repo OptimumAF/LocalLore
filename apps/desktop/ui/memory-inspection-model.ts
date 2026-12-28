@@ -149,6 +149,8 @@ export type MemoryInspectionState = {
     packets: MemoryPacketPage | null;
     selected: MemoryPacketDescriptor | null;
     entries: MemoryEntryPage | null;
+    // Local only. A single packet, populated by explicit entry reads.
+    entryPages: readonly MemoryEntryPage[];
     source: MemorySourceReply | null;
     error: string | null;
     notice: string;
@@ -233,6 +235,7 @@ function ids(value: unknown) {
         new Set(values).size === values.length &&
             values.every((v, i) => i === 0 || values[i - 1] < v),
     );
+    return values;
 }
 // Copy JSON using descriptors, charging before growth; no accessor/toJSON call.
 function detached(value: unknown, maximum: number): unknown {
@@ -581,7 +584,7 @@ function entry(
         id(e.seed);
         integer(e.story_time);
         ids(e.participants);
-        ids(e.witnesses);
+        need(ids(e.witnesses).includes(c.player));
         need(e.rules === "fantasy_v1" || e.rules === "narrative_v1");
         effect(e.outcome, ref.sequence);
         const outcome = object(e.outcome);
@@ -765,8 +768,10 @@ export function checkedMemoryInspection(
         if (cov.status === "raw_fallback")
             need(total === 0 && rows.length === 0 && p.next_cursor === null);
         else {
-            need(total > 0);
+            need(rows.length > 0);
             const descriptors = rows.map((v) => descriptor(v, c));
+            const end = descriptors.at(-1)!.through_revision;
+            need((p.next_cursor === null) === (end === cov.covered_through));
             descriptors.forEach((d, i) => {
                 need(
                     d.index === offset + i &&

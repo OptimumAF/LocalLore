@@ -55,7 +55,10 @@ fn workspace_reply(host: &Host) -> Value {
     assert_eq!(reply["status"], "ok", "{reply}");
     assert_eq!(reply["data"]["persistent"], true, "{reply}");
     assert_eq!(reply["data"]["schema_version"], 1, "{reply}");
-    assert_eq!(reply["data"]["database_schema_version"], SCHEMA_VERSION, "{reply}");
+    assert_eq!(
+        reply["data"]["database_schema_version"], SCHEMA_VERSION,
+        "{reply}"
+    );
     reply
 }
 

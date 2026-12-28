@@ -61,7 +61,7 @@ fn version_cardinality_and_player_location_keep_the_legacy_refusal() {
         }),
         (F::CharacterCount, |_, p| p.characters.clear()),
         (F::CharacterCount, |_, p| {
-            p.characters.resize(4, p.characters[0].clone())
+            p.characters.resize(7, p.characters[0].clone())
         }),
         (F::PlayerLocation, |_, p| p.player_location = 2),
         (F::RouteCount, |_, p| {

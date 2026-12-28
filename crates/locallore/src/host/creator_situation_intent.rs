@@ -44,7 +44,7 @@ fn refers_to_job(draft: &str, phrase: &str, character: &SharedCharacterContext) 
         })
 }
 
-fn proposed_operation<'a>(draft: &'a str) -> Option<(&'a str, &'a str)> {
+fn proposed_operation(draft: &str) -> Option<(&str, &str)> {
     // Substitute only the operation. Keep the player's objects, destination,
     // conditions and question intact. The subsequent preview must be a proposal.
     let words: Vec<_> = draft.split_whitespace().collect();
@@ -385,60 +385,116 @@ pub(super) fn trial_readings(
     (!options.is_empty()).then_some(options)
 }
 
-
 /// Offer a reading of an unfamiliar change to a witnessed setup. The model
 /// chooses among discussion-only previews; the original words and the option
 /// to say them as written stay available until the player confirms.
 pub(super) fn comparison_readings(
-    engine: &Engine, speaker: &str, draft: &str, input: &[String],
+    engine: &Engine,
+    speaker: &str,
+    draft: &str,
+    input: &[String],
     direct: Option<&crate::contracts::Receipt>,
 ) -> Option<Vec<SituationCandidate>> {
     let preview = direct?;
-    if draft.len() > 850 || input.iter().any(|w| matches!(w.as_str(),
-        "borrow" | "lend" | "give" | "promise" | "refuse" | "never" | "not" | "stop" | "cancel"))
-        || !input.first().is_some_and(|w| matches!(w.as_str(),
-            "could" | "shall" | "would" | "might" | "can" | "suppose" | "let" | "try" | "i" | "we")
-            || contains_phrase(draft, "what if"))
+    if draft.len() > 850
+        || input.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "borrow"
+                    | "lend"
+                    | "give"
+                    | "promise"
+                    | "refuse"
+                    | "never"
+                    | "not"
+                    | "stop"
+                    | "cancel"
+            )
+        })
+        || !input.first().is_some_and(|w| {
+            matches!(
+                w.as_str(),
+                "could"
+                    | "shall"
+                    | "would"
+                    | "might"
+                    | "can"
+                    | "suppose"
+                    | "let"
+                    | "try"
+                    | "i"
+                    | "we"
+            ) || contains_phrase(draft, "what if")
+        })
     {
         return None;
     }
-    if creator_effects(preview).any(|fx| fx.gameplay_version.is_none_or(|v| v < 120)
-        || fx.checked_action.is_some() || !fx.notes.is_empty() || !fx.stats.is_empty()
-        || fx.gameplay.iter().any(|g| !matches!(g.kind, Kind::Lead | Kind::Setback)
-            || g.conduct.is_some() || g.trust.is_some() || g.title == "Comparison pending"))
-    {
+    if creator_effects(preview).any(|fx| {
+        fx.gameplay_version.is_none_or(|v| v < 120)
+            || fx.checked_action.is_some()
+            || !fx.notes.is_empty()
+            || !fx.stats.is_empty()
+            || fx.gameplay.iter().any(|g| {
+                !matches!(g.kind, Kind::Lead | Kind::Setback)
+                    || g.conduct.is_some()
+                    || g.trust.is_some()
+                    || g.title == "Comparison pending"
+            })
+    }) {
         return None;
     }
-    let tool = engine.receipts().iter().rev().flat_map(|r| r.events().iter().rev())
-        .filter(|e| e.witnesses().contains(speaker) && e.witnesses().contains(&engine.seed().player))
+    let tool = engine
+        .receipts()
+        .iter()
+        .rev()
+        .flat_map(|r| r.events().iter().rev())
+        .filter(|e| {
+            e.witnesses().contains(speaker) && e.witnesses().contains(&engine.seed().player)
+        })
         .find_map(|e| match e.outcome() {
-            crate::contracts::Effect::CreatorDialogue(fx) => fx.gameplay.iter().rev()
+            crate::contracts::Effect::CreatorDialogue(fx) => fx
+                .gameplay
+                .iter()
+                .rev()
                 .find_map(|g| g.practical.as_ref().map(|p| p.tool.as_str())),
             _ => None,
         })?;
     let tool_words: Vec<_> = words(tool).collect();
-    let mentions_tool = contains_phrase(draft, tool) || tool_words.last().is_some_and(|w| input.contains(w));
+    let mentions_tool =
+        contains_phrase(draft, tool) || tool_words.last().is_some_and(|w| input.contains(w));
     // A bare pronoun refers to the tool only within the immediate trial. A
     // later scene needs an explicit noun and a successful local preview.
     let recent_tool = engine.receipts().last().is_some_and(|r| r.events().iter()
         .any(|e| e.witnesses().contains(speaker) && matches!(e.outcome(),
             crate::contracts::Effect::CreatorDialogue(fx) if fx.practical && fx.gameplay.iter().any(|g|
                 contains_phrase(&g.detail, tool)))));
-    if !(mentions_tool || recent_tool && input.iter().any(|w| w == "it")) {return None;}
+    if !(mentions_tool || recent_tool && input.iter().any(|w| w == "it")) {
+        return None;
+    }
     let adjustments = [
-        ("adjust_angle", "rotate", "at another angle"), ("adjust_height", "shift", "to a different height"),
-        ("adjust_distance", "move", "a different distance"), ("adjust_side", "try", "from the other side"),
+        ("adjust_angle", "rotate", "at another angle"),
+        ("adjust_height", "shift", "to a different height"),
+        ("adjust_distance", "move", "a different distance"),
+        ("adjust_side", "try", "from the other side"),
     ];
     let mut choices = Vec::new();
     for (intent, verb, axis) in adjustments {
         let text = format!("Could we {verb} the {tool} {axis} and compare it with the first setup? My proposed method: {draft}");
-        let valid = preview_dialogue(engine, speaker, &text).is_some_and(|r|
-            creator_effects(&r).any(|fx| fx.gameplay.len() == 1
-                && fx.gameplay[0].kind == Kind::Agreed && fx.gameplay[0].title == "Comparison agreed"));
+        let valid = preview_dialogue(engine, speaker, &text).is_some_and(|r| {
+            creator_effects(&r).any(|fx| {
+                fx.gameplay.len() == 1
+                    && fx.gameplay[0].kind == Kind::Agreed
+                    && fx.gameplay[0].title == "Comparison agreed"
+            })
+        });
         if valid {
-            choices.push(SituationCandidate { intent, candidate: CreatorActionCandidate {
-                label: format!("Try the {tool} {axis} and compare"), text,
-            }});
+            choices.push(SituationCandidate {
+                intent,
+                candidate: CreatorActionCandidate {
+                    label: format!("Try the {tool} {axis} and compare"),
+                    text,
+                },
+            });
         }
     }
     (!choices.is_empty()).then_some(choices)

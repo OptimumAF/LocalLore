@@ -11,24 +11,28 @@ pub use creator_dialogue::{
 };
 mod creator_gameplay;
 pub use creator_gameplay::conduct::ConductKind;
-pub use creator_gameplay::work_division::{WorkDivisionView,ShiftView,RelayView,TrialReference,TrialSighting};
-pub(crate) use creator_gameplay::work_division::{DUTY_EVENT, DUTY_EVENT_RELEASED};
+pub use creator_gameplay::open_episode::{ContactWitness, keeping::Keeping};
+pub use creator_gameplay::open_episode::expression::{CueReply, ExpressiveCue};
 pub use creator_gameplay::coordination::CreatorPlacement;
 #[cfg(feature = "host")]
 pub(crate) use creator_gameplay::literal_creator_action;
 pub(crate) use creator_gameplay::social_accord::Stage as SocialAccordStage;
+pub use creator_gameplay::work_division::{
+    NamedDutyAccount, RelayView, ShiftView, TrialReference, TrialSighting, ProposedDivision, WorkDivisionView,
+};
+pub(crate) use creator_gameplay::work_division::{DUTY_EVENT, DUTY_EVENT_RELEASED};
 mod creator_inquiry;
-mod creator_scene_status;
-mod creator_report_reply;
 mod creator_personal_choice;
+mod creator_report_reply;
 mod creator_scene_position;
+mod creator_scene_status;
 pub(crate) mod creator_timed_arrival;
-pub use creator_scene_position::ScenePosition;
-pub use creator_report_reply::ReportReply;
 pub use creator_gameplay::{
     CreatorAgreement, CreatorAgreementStatus, CreatorCustody, CreatorGameplayEffect,
     CreatorGameplayKind, CreatorGoal, CreatorGoalStatus, CreatorInputKind, CreatorWorkRecord,
 };
+pub use creator_report_reply::ReportReply;
+pub use creator_scene_position::ScenePosition;
 mod manual_dialogue;
 use manual_dialogue::CreatorRecipe;
 #[path = "engine/staged_authored_scene_play.rs"]
@@ -227,17 +231,19 @@ impl Engine {
             world_locations: BTreeMap::new(),
             world_abilities: BTreeMap::new(),
             world_facts: BTreeMap::new(),
-            creator: seed
-                .initial_world
-                .as_ref()
-                .and_then(|world| {
-                    let rules = world.creator_rules.as_ref()?;
-                    let mut state = CreatorState::new(Some(rules));
-                    if let (Some(course), Some(rule)) = (&mut state.advancement, &rules.advancement) {
-                        course.instructor = world.accepted.characters.get(rule.instructor.index())?.name.clone();
-                    }
-                    Some(state)
-                }),
+            creator: seed.initial_world.as_ref().and_then(|world| {
+                let rules = world.creator_rules.as_ref()?;
+                let mut state = CreatorState::new(Some(rules));
+                if let (Some(course), Some(rule)) = (&mut state.advancement, &rules.advancement) {
+                    course.instructor = world
+                        .accepted
+                        .characters
+                        .get(rule.instructor.index())?
+                        .name
+                        .clone();
+                }
+                Some(state)
+            }),
             legacy_rescue_evidence: None,
             legacy_beacon_evidence: None,
         };
@@ -526,7 +532,12 @@ impl Engine {
         proposal: &Proposal,
         lesson_selection: bool,
     ) -> Result<Receipt, Error> {
-        self.preview_bound_with_recipe(request, proposal, lesson_selection, CreatorRecipe::for_seed(&self.seed))
+        self.preview_bound_with_recipe(
+            request,
+            proposal,
+            lesson_selection,
+            CreatorRecipe::for_seed(&self.seed),
+        )
     }
 
     fn preview_bound_with_recipe(
@@ -564,7 +575,8 @@ impl Engine {
             return Err(Error::TooLarge);
         }
         let (_, events) = self.resolve_turn(request, proposal, creator_recipe)?;
-        let narration_events = events.split_last()
+        let narration_events = events
+            .split_last()
             .filter(|(arrival, public)| self.is_unseen_timed_arrival(public, arrival))
             .map_or(events.as_slice(), |(_, public)| public);
         let narration = manual_dialogue::narration(&self.seed, request, narration_events)
@@ -595,12 +607,18 @@ impl Engine {
         for command in &proposal.commands {
             let spoken;
             let command = match command {
-                Command::Say { text, audience } if creator_recipe.open_episode() && creator_gameplay::open_episode::is_wire(text) => {
-                    let original = creator_gameplay::open_episode::original(request,text)?;
-                    spoken = Command::Say { text:original.to_owned(), audience:audience.clone() };
+                Command::Say { text, audience }
+                    if creator_recipe.open_episode()
+                        && creator_gameplay::open_episode::is_wire(text) =>
+                {
+                    let original = creator_gameplay::open_episode::original(request, text)?;
+                    spoken = Command::Say {
+                        text: original.to_owned(),
+                        audience: audience.clone(),
+                    };
                     &spoken
                 }
-                _ => command
+                _ => command,
             };
             let (outcome, participants, witnesses) = resolve(
                 &self.seed,
@@ -635,23 +653,38 @@ impl Engine {
                 request,
                 &mut sequence,
                 &mut events,
-                creator_timed_arrival::ArrivalPhase::Command { single: proposal.commands.len() == 1 },
+                creator_timed_arrival::ArrivalPhase::Command {
+                    single: proposal.commands.len() == 1,
+                },
             )?;
         }
         let mut departure = None;
         // A resident's invitation is part of the arrival receipt. The pending
         // invitation was established by accepting a witnessed duty on this branch.
-        if let (Intent::Actions(_), [movement @ (Command::Move { to } | Command::MoveAlone { to })]) = (&request.intent, proposal.commands.as_slice()) {
+        if let (
+            Intent::Actions(_),
+            [movement @ (Command::Move { to } | Command::MoveAlone { to })],
+        ) = (&request.intent, proposal.commands.as_slice())
+        {
             if let Some(Effect::Moved { from, .. }) = events.last().map(|e| &e.outcome) {
                 let from = from.clone();
                 if matches!(movement, Command::Move { .. }) {
-                    self.move_companions(&mut staged, request, &from, to, &mut sequence, &mut events)?;
+                    self.move_companions(
+                        &mut staged,
+                        request,
+                        &from,
+                        to,
+                        &mut sequence,
+                        &mut events,
+                    )?;
                 }
-                if creator_recipe.covered_shift(){
+                if creator_recipe.covered_shift() {
                     departure = Some((from, to));
                 }
             }
-            if let Some((speaker, text)) = creator_gameplay::watch::arrival(&mut staged, &self.seed.player, to) {
+            if let Some((speaker, text)) =
+                creator_gameplay::watch::arrival(&mut staged, &self.seed.player, to)
+            {
                 let claim = Claim {
                     speaker: speaker.clone(),
                     text,
@@ -659,7 +692,8 @@ impl Engine {
                     source: sequence,
                 };
                 staged.claims.push(claim.clone());
-                let mut event = self.goal_event(request, sequence, staged.story_time, Effect::Said(claim));
+                let mut event =
+                    self.goal_event(request, sequence, staged.story_time, Effect::Said(claim));
                 event.participants.insert(speaker.clone());
                 event.witnesses.insert(speaker);
                 events.push(event);
@@ -679,9 +713,23 @@ impl Engine {
                 events.push(self.goal_event(request, sequence, staged.story_time, outcome));
             }
         }
-        if let Some((from,to))=departure {
-            sequence=events.last().ok_or(Error::Rule)?.sequence.checked_add(1).ok_or(Error::Rule)?;
-            creator_gameplay::work_division::departure_checkpoint(self,&staged,request,&from,to,&mut sequence,&mut events,creator_recipe)?;
+        if let Some((from, to)) = departure {
+            sequence = events
+                .last()
+                .ok_or(Error::Rule)?
+                .sequence
+                .checked_add(1)
+                .ok_or(Error::Rule)?;
+            creator_gameplay::work_division::departure_checkpoint(
+                self,
+                &staged,
+                request,
+                &from,
+                to,
+                &mut sequence,
+                &mut events,
+                creator_recipe,
+            )?;
         }
         Ok((staged, events))
     }
@@ -715,7 +763,12 @@ impl Engine {
         proposal: &Proposal,
         narration: &str,
     ) -> Result<Receipt, Error> {
-        self.commit_with_creator_recipe(request, proposal, narration, CreatorRecipe::for_seed(&self.seed))
+        self.commit_with_creator_recipe(
+            request,
+            proposal,
+            narration,
+            CreatorRecipe::for_seed(&self.seed),
+        )
     }
 
     fn commit_with_creator_recipe(
@@ -790,9 +843,18 @@ impl Engine {
         record: &crate::play::PlayRecord,
         recorded_history: bool,
     ) -> Result<Receipt, Error> {
+        if matches!(record.prompt_version.as_str(), crate::play::listener_reply::PROMPT_VERSION | crate::play::recipient_reply::PROMPT_VERSION) {
+            // Only a Core-prepared receipt or exact recorded history is eligible.
+            // A caller-made PlayRecord cannot assign an NPC a line of dialogue.
+            if !recorded_history {
+                return Err(Error::Agency);
+            }
+            return self.commit_listener_reply(request, proposal, record);
+        }
         if matches!(
             record.prompt_version.as_str(),
-            crate::play::scoped_dialogue::PROMPT_VERSION
+            crate::play::scoped_dialogue::lead::VERSION
+                | crate::play::scoped_dialogue::PROMPT_VERSION
                 | crate::play::scoped_dialogue::LEGACY_PROMPT_VERSION
                 | crate::play::scoped_dialogue::REPORTED_PROMPT_VERSION_V1
                 | crate::play::scoped_dialogue::REPORTED_PROMPT_VERSION
@@ -948,6 +1010,9 @@ impl Engine {
     /// Revalidate a prepared engine value; callers cannot supply accepted events as authority.
     pub fn commit_prepared(&mut self, receipt: &Receipt) -> Result<Receipt, Error> {
         if let Some(play) = receipt.play() {
+            if matches!(play.prompt_version.as_str(), crate::play::listener_reply::PROMPT_VERSION | crate::play::recipient_reply::PROMPT_VERSION) {
+                return self.commit_listener_reply(receipt.request(), receipt.proposal(), play);
+            }
             if play.prompt_version == crate::play::lesson_action::PROMPT_VERSION {
                 return self.commit_lesson_action(receipt.request(), receipt.proposal(), play);
             }
@@ -955,6 +1020,25 @@ impl Engine {
         } else {
             self.commit(receipt.request(), receipt.proposal(), receipt.narration())
         }
+    }
+
+    fn commit_listener_reply(
+        &mut self,
+        request: &Request,
+        proposal: &Proposal,
+        record: &crate::play::PlayRecord,
+    ) -> Result<Receipt, Error> {
+        if let Some(receipt) = self.recorded(request)? {
+            return Ok(receipt);
+        }
+        let staged = self.stage_play_v25(request, proposal, &|| false)?;
+        let receipt = if record.prompt_version == crate::play::recipient_reply::PROMPT_VERSION {
+            crate::play::recipient_reply::validated_receipt(self, &staged, record)?
+        } else {
+            crate::play::listener_reply::validated_receipt(self, &staged, record)?
+        };
+        self.append_play(receipt.clone())?;
+        Ok(receipt)
     }
 
     #[cfg(feature = "host")]
@@ -1645,8 +1729,13 @@ fn resolve(
         Command::Move { to } | Command::MoveAlone { to } => {
             // A creator scene needs a resident to receive the visitor. An
             // absent resident's home cannot host a solo conversation.
-            if matches!(command, Command::MoveAlone { .. }) && state.creator.is_some()
-                && !state.actors.iter().any(|(id, actor)| id != player && &actor.location == to) {
+            if matches!(command, Command::MoveAlone { .. })
+                && state.creator.is_some()
+                && !state
+                    .actors
+                    .iter()
+                    .any(|(id, actor)| id != player && &actor.location == to)
+            {
                 return Err(Error::Location);
             }
             if !seed.routes.contains(&(actor.location.clone(), to.clone())) {
@@ -1880,7 +1969,8 @@ pub fn render(events: &[AcceptedEvent]) -> String {
             }
             Effect::Learned { ability, rank, .. } => format!("You learn {ability} at rank {rank}."),
             Effect::Moved { .. }
-                if index > 0 && creator_timed_arrival::is_witnessed_arrival(&events[index - 1], e) =>
+                if index > 0
+                    && creator_timed_arrival::is_witnessed_arrival(&events[index - 1], e) =>
             {
                 "Someone arrives.".into()
             }

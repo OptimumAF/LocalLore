@@ -49,10 +49,12 @@ class ArchiveOpenScopeScreenTest {
             }
         }
 
-        for (replacement in listOf(initial.copy(), nextHead, nextHead.copy(selectedStory = other))) {
+        val empty = ShellState(persistent = true, schemaVersion = 1)
+        for (replacement in listOf(initial.copy(), nextHead, nextHead.copy(selectedStory = other), empty)) {
             val retained = checkNotNull(archiveButton().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             compose.runOnIdle { frame = replacement }
             val current = archiveButton()
+            if (replacement === empty) current.assertTextEquals("Import story archive")
             compose.runOnIdle {
                 retained()
                 assertTrue(opened.isEmpty())

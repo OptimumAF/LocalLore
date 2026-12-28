@@ -90,6 +90,9 @@ class EventSourceInstrumentedTest {
             assertEquals(setOf("player", "oren"), actors(3, "witnesses"))
             assertEquals(setOf("player"), actors(4, "witnesses")) // Ledger inference does not notify Oren.
             assertEquals(setOf("player", "oren"), actors(4, "participants"))
+            val ledger = checkNotNull(events.single { it.event!!.sequence == 4L }.attendance)
+            assertTrue(ledger.participants.contains("oren"))
+            assertEquals("player (you)", ledger.witnesses)
             val returnedTurn = receipts.getJSONObject(2).getJSONObject("request").getString("turn")
             assertTrue(events.filter { it.event!!.sequence in 3L..4L }.all { it.event!!.turn == returnedTurn })
             assertTrue(history.entries.any { it.origin == StoryRecordOrigin.RECORDED_MESSAGE && it.eventSources.isEmpty() &&

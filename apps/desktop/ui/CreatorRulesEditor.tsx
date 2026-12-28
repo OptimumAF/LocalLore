@@ -17,7 +17,11 @@ import {
     type CreatorSpeakerAgenda,
     type CreatorSpeakerAgendas,
     type CreatorStat,
+    type DuplicateStatNameError,
 } from "./creator-rules";
+
+export const invalidStatNameId = "studio-stat-name-invalid";
+const statNameErrorId = "studio-stat-name-error";
 
 const newId = () => crypto.randomUUID().replaceAll("-", "");
 
@@ -875,6 +879,7 @@ export function CreatorRulesEditor({
     fieldId,
     goToImages,
     goToStats,
+    statNameError,
 }: {
     value?: CreatorRules;
     sceneImages: CreatorSceneImage[];
@@ -885,6 +890,7 @@ export function CreatorRulesEditor({
     fieldId: (name: string) => string;
     goToImages: () => void;
     goToStats: () => void;
+    statNameError?: DuplicateStatNameError;
 }) {
     const {
         keyword_book,
@@ -1430,6 +1436,9 @@ export function CreatorRulesEditor({
                         onChange={(advancement) => change({ advancement })}
                     />
                     {stats.map((stat, index) => {
+                        const nameError = statNameError?.statId === stat.id
+                            ? statNameError.message
+                            : undefined;
                         const dependents = [
                             ...(value.advancement &&
                             [
@@ -1473,18 +1482,33 @@ export function CreatorRulesEditor({
                                 }
                             >
                                 <div className="creator-rule-columns">
-                                    <TextField
-                                        label="Stat name"
-                                        value={stat.name}
-                                        limit={20}
-                                        onChange={(name) => edit({ name })}
-                                    />
+                                    <label>
+                                        Stat name
+                                        <input
+                                            id={nameError ? invalidStatNameId : undefined}
+                                            value={stat.name}
+                                            maxLength={20}
+                                            aria-invalid={nameError ? true : undefined}
+                                            aria-describedby={nameError ? statNameErrorId : undefined}
+                                            onChange={(event) => edit({ name: event.target.value })}
+                                        />
+                                    </label>
                                     <TextField
                                         label="Unit (optional)"
                                         value={stat.unit}
                                         limit={6}
                                         onChange={(unit) => edit({ unit })}
                                     />
+                                    {nameError && (
+                                        <p
+                                            id={statNameErrorId}
+                                            className="creator-message creator-error"
+                                            role="alert"
+                                            style={{ gridColumn: "1 / -1" }}
+                                        >
+                                            {nameError}
+                                        </p>
+                                    )}
                                     <NumberField
                                         label="Minimum"
                                         value={stat.min}
@@ -2416,13 +2440,11 @@ function StatPreview({
 export function CreatorRulesPreview({
     rules,
     sceneImages,
-    leadName,
-    supportingName,
+    speakerNames,
 }: {
     rules: CreatorRules;
     sceneImages?: CreatorSceneImage[];
-    leadName: string;
-    supportingName?: string;
+    speakerNames: readonly string[];
 }) {
     const {
         keyword_book,
@@ -2446,16 +2468,12 @@ export function CreatorRulesPreview({
             {speaker_agendas && (
                 <div>
                     <h3>Character wants and stakes</h3>
-                    {(["lead", "supporting"] as const).map((role) => {
+                    {castRoles.map((role, index) => {
                         const agenda = speaker_agendas[role];
                         if (!agenda) return null;
                         return (
                             <article key={role}>
-                                <strong>
-                                    {role === "lead"
-                                        ? leadName
-                                        : supportingName}
-                                </strong>
+                                <strong>{speakerNames[index]}</strong>
                                 {agenda.want && (
                                     <p>
                                         <b>Want</b> {agenda.want}
@@ -2466,6 +2484,19 @@ export function CreatorRulesPreview({
                                         <b>Stakes</b> {agenda.stakes}
                                     </p>
                                 )}
+                                {!!agenda.voice_examples?.length && (
+                                    <details>
+                                        <summary>
+                                            Example dialogue for{" "}
+                                            {speakerNames[index]}
+                                        </summary>
+                                        {agenda.voice_examples.map(
+                                            (line, i) => (
+                                                <p key={i}>{line}</p>
+                                            ),
+                                        )}
+                                    </details>
+                                )}
                             </article>
                         );
                     })}
@@ -2475,9 +2506,7 @@ export function CreatorRulesPreview({
                 <div>
                     <h3>Keeper loan</h3>
                     <p>
-                        {keeper_loan.keeper === "lead"
-                            ? leadName
-                            : supportingName}{" "}
+                        {speakerNames[castRoles.indexOf(keeper_loan.keeper)]}{" "}
                         lends {keeper_loan.resource} after witnessing a repair
                         of {keeper_loan.repair}. Use it on {keeper_loan.use_on}.
                     </p>

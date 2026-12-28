@@ -1,4 +1,17 @@
 fn main() {
+    #[cfg(feature = "dev-harness")]
+    {
+        // generate_context! requires path literals. Anchor the extra grant to
+        // this crate regardless of the workspace used to invoke Cargo.
+        let grant = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("dev-harness.json");
+        println!("cargo:rerun-if-changed={}", grant.display());
+        let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        std::fs::write(
+            out.join("harness-context.rs"),
+            format!("tauri::generate_context!(capabilities = [{grant:?}])"),
+        )
+        .expect("dev-harness context");
+    }
     // tauri-winres 0.3.7 canonicalizes paths then escapes apostrophes for RC.EXE,
     // which treats that escape literally. Copy only the public build icon to a
     // fresh temporary directory; gameplay data never enters this path.
@@ -16,6 +29,7 @@ fn main() {
                 "recover_creator_titles",
                 "publish_creator_assignment",
                 "episode_recaps",
+                "episode_ending",
                 "application_close",
                 "author_context",
                 "author_prepare_start",
@@ -74,7 +88,17 @@ fn main() {
                 "portable_title_select",
                 "portable_workshop_list",
                 "portable_title_export",
+                "portable_title_edition_key",
                 "model_load",
+                "set_hardware_acceleration",
+                "retry_hardware_acceleration",
+                "use_bundled_model",
+                "dialogue_model_catalog",
+                "install_dialogue_model",
+                "import_dialogue_model",
+                "select_dialogue_model",
+                "remove_dialogue_model",
+                "set_context_window",
                 "model_unload",
                 "model_cancel",
                 "inspection_preview",

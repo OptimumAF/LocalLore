@@ -15,6 +15,35 @@ pub async fn evaluation_curated(
     action: String,
     query: Value,
 ) -> Result<Value, String> {
+    let models = models.inner().clone();
+    #[cfg(feature = "dev-harness")]
+    let fault_manager = manager.inner().clone();
+    #[cfg(feature = "dev-harness")]
+    let is_start = action == "start";
+    let result = execute(window, workspace, manager, move |m, l, e| {
+        curated(m, l, e, models, action, query)
+    })
+    .await;
+    #[cfg(feature = "dev-harness")]
+    if is_start
+        && crate::harness::active()
+        && std::env::var("LOCALLORE_D07_CURATED_HARNESS").as_deref() == Ok("1")
+        && result.is_ok()
+        && fault_manager.take_curated_lost_ack()
+    {
+        return Err("EvaluationIo".into());
+    }
+    result
+}
+
+pub(crate) fn curated(
+    m: Arc<EvaluationManager>,
+    l: Arc<WindowLease>,
+    e: u64,
+    models: Arc<crate::models::ModelManager>,
+    action: String,
+    query: Value,
+) -> Result<Value, String> {
     let keys: &[&str] = match action.as_str() {
         "catalog" => &[],
         "start" => &["clientId", "lane", "caseId", "batch", "consent"],
@@ -37,92 +66,75 @@ pub async fn evaluation_curated(
     {
         return Err("InvalidEvaluationInput".into());
     }
-    let models = models.inner().clone();
-    #[cfg(feature = "dev-harness")]
-    let fault_manager = manager.inner().clone();
-    #[cfg(feature = "dev-harness")]
-    let is_start = action == "start";
-    let result = execute(window, workspace, manager, move |m, l, e| {
-        let text = |key: &str| {
-            query[key]
-                .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "InvalidEvaluationInput".to_owned())
-        };
-        let consent = || {
-            query["consent"]
-                .as_bool()
-                .ok_or_else(|| "InvalidEvaluationInput".to_owned())
-        };
-        match action.as_str() {
-            "catalog" => {
-                let mut value = m.curated_catalog(&l, e)?;
-                value["model"] = models.status().map_err(|_| "EvaluationInternal")?;
-                Ok(value)
-            }
-            "start" => {
-                let selected = match &query["caseId"] {
-                    Value::Null => None,
-                    Value::String(s) => Some(s.clone()),
-                    _ => return Err("InvalidEvaluationInput".into()),
-                };
-                m.curated_start(
-                    &l,
-                    e,
-                    models,
-                    CuratedStart {
-                        client: &text("clientId")?,
-                        chosen_lane: &text("lane")?,
-                        selection: selected,
-                        batch: &text("batch")?,
-                        consent: consent()?,
-                    },
-                )
-            }
-            "lookup" => m.curated_lookup(&l, e, &text("clientId")?),
-            "open" => m.curated_open(&l, e, &text("runId")?),
-            "status" => m.curated_status(&l, e, &text("runToken")?),
-            "resume" => m.curated_resume(
+    let text = |key: &str| {
+        query[key]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "InvalidEvaluationInput".to_owned())
+    };
+    let consent = || {
+        query["consent"]
+            .as_bool()
+            .ok_or_else(|| "InvalidEvaluationInput".to_owned())
+    };
+    match action.as_str() {
+        "catalog" => {
+            let mut value = m.curated_catalog(&l, e)?;
+            value["model"] = models.status().map_err(|_| "EvaluationInternal")?;
+            Ok(value)
+        }
+        "start" => {
+            let selected = match &query["caseId"] {
+                Value::Null => None,
+                Value::String(s) => Some(s.clone()),
+                _ => return Err("InvalidEvaluationInput".into()),
+            };
+            m.curated_start(
                 &l,
                 e,
                 models,
-                &text("runToken")?,
-                &text("batch")?,
-                consent()?,
-            ),
-            "evidence" => {
-                let observer = serde_json::from_value(query["observer"].clone())
-                    .map_err(|_| "InvalidEvaluationInput")?;
-                let view = serde_json::from_value(query["view"].clone())
-                    .map_err(|_| "InvalidEvaluationInput")?;
-                m.curated_evidence(
-                    &l,
-                    e,
-                    CuratedEvidenceRequest {
-                        token: &text("runToken")?,
-                        case: &text("caseId")?,
-                        turn: &text("turnId")?,
-                        binding: &text("binding")?,
-                        observer,
-                        view,
-                    },
-                )
-            }
-            _ => Err("InvalidEvaluationInput".into()),
+                CuratedStart {
+                    client: &text("clientId")?,
+                    chosen_lane: &text("lane")?,
+                    selection: selected,
+                    batch: &text("batch")?,
+                    consent: consent()?,
+                },
+            )
         }
-    })
-    .await;
-    #[cfg(feature = "dev-harness")]
-    if is_start
-        && crate::harness::active()
-        && std::env::var("LOCALLORE_D07_CURATED_HARNESS").as_deref() == Ok("1")
-        && result.is_ok()
-        && fault_manager.take_curated_lost_ack()
-    {
-        return Err("EvaluationIo".into());
+        "lookup" => m.curated_lookup(&l, e, &text("clientId")?),
+        "open" => m.curated_open(&l, e, &text("runId")?),
+        "status" => m.curated_status(&l, e, &text("runToken")?),
+        "resume" => m.curated_resume(
+            &l,
+            e,
+            models,
+            &text("runToken")?,
+            &text("batch")?,
+            consent()?,
+        ),
+        "evidence" => {
+            let observer = serde_json::from_value(query["observer"].clone())
+                .map_err(|_| "InvalidEvaluationInput")?;
+            let view = serde_json::from_value(query["view"].clone())
+                .map_err(|_| "InvalidEvaluationInput")?;
+            m.curated_evidence(
+                &l,
+                e,
+                CuratedEvidenceRequest {
+                    token: &text("runToken")?,
+                    case: &text("caseId")?,
+                    turn: &text("turnId")?,
+                    binding: &text("binding")?,
+                    observer,
+                    view,
+                },
+            )
+        }
+        _ => Err("InvalidEvaluationInput".into()),
     }
-    result
 }
+
 async fn execute(
     window: tauri::WebviewWindow,
     workspace: tauri::State<'_, WorkspaceState>,

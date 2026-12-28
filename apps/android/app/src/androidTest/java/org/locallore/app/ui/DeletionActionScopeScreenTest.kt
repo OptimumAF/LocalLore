@@ -86,7 +86,7 @@ class DeletionActionScopeScreenTest {
         lateinit var controller: StoryDeletionController
         compose.runOnIdle {
             owner = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            controller = StoryDeletionController(owner, gateway) { closed += it }
+            controller = StoryDeletionController(owner, gateway) { value, _ -> closed += value }
             story = controller
             controller.open(first)
         }

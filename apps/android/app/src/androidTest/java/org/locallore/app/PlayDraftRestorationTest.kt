@@ -151,6 +151,20 @@ class PlayDraftRestorationTest {
         }
     }
 
+    @Test fun exampleConsentDoesNotSurviveRestorationOrAnEdit() {
+        val restoration = render()
+        val emptyExample = checkNotNull(tag("play-example").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        draft(PlayInputKind.DIALOGUE, "SYNTHETIC unsent words")
+        compose.runOnIdle { emptyExample() }
+        assertDraft(PlayInputKind.DIALOGUE, "SYNTHETIC unsent words")
+        tag("play-example").performClick()
+        compose.onNodeWithTag("play-example-replace").assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithTag("play-example-replace").assertDoesNotExist()
+        assertDraft(PlayInputKind.DIALOGUE, "SYNTHETIC unsent words")
+        noSend()
+    }
+
     @Test fun disposedComposerActionsCannotEditAReopenedDraftForTheSameScope() {
         render()
         draft(PlayInputKind.DIALOGUE, "SYNTHETIC draft in the first A composer")
@@ -174,6 +188,10 @@ class PlayDraftRestorationTest {
         noSend()
 
         tag("play-example").assertIsEnabled().performClick()
+        compose.onNodeWithTag("play-example-keep").performClick()
+        assertDraft(PlayInputKind.DIALOGUE, fresh)
+        tag("play-example").performClick()
+        compose.onNodeWithTag("play-example-replace").performClick()
         assertDraft(PlayInputKind.ACTION, "I give my last potion to Mira.")
         val updated = "SYNTHETIC deliberate edit in the active composer"
         draft(PlayInputKind.DIALOGUE, updated)
@@ -213,6 +231,7 @@ class PlayDraftRestorationTest {
             draft(PlayInputKind.DIALOGUE, words)
             // Saving must omit unsafe text, not alter/truncate the live edit.
             assertDraft(PlayInputKind.DIALOGUE, words)
+            tag("play-input-problem").assertTextEquals(checkNotNull(draftRestoreWarning(words)))
             tag("play-send").assertIsNotEnabled()
             if (index == unsafe.lastIndex) select(null, recovery = true)
             restoration.emulateSavedInstanceStateRestore()
@@ -224,8 +243,10 @@ class PlayDraftRestorationTest {
             assertDraft(PlayInputKind.DIALOGUE, "")
             tag("play-draft-not-restored").assertIsDisplayed()
             tag("play-send").assertIsNotEnabled()
+            tag("play-kind-action").performClick()
+            tag("play-draft-not-restored").assertIsDisplayed()
             restoration.emulateSavedInstanceStateRestore()
-            assertDraft(PlayInputKind.DIALOGUE, "")
+            assertDraft(PlayInputKind.ACTION, "")
             tag("play-draft-not-restored").assertIsDisplayed()
             noSend()
             tag("play-input").performTextReplacement("SYNTHETIC explicit re-entry")

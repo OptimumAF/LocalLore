@@ -423,10 +423,19 @@ fn observe(
     );
     turn.input_kind = CreatorInputKind::Mixed;
     if n.recipe.mark_comparisons() {
-        turn.evidence_object = n.social.engine.seed.initial_world.as_ref()
+        turn.evidence_object = n
+            .social
+            .engine
+            .seed
+            .initial_world
+            .as_ref()
             .and_then(|world| world.creator_rules.as_ref())
-            .and_then(|rules| rules.practical_objects.iter().find(|item|
-                item.name.eq_ignore_ascii_case(&record.surface)))
+            .and_then(|rules| {
+                rules
+                    .practical_objects
+                    .iter()
+                    .find(|item| item.name.eq_ignore_ascii_case(&record.surface))
+            })
             .map(|item| item.name.clone());
     }
     book.observed.push(record);

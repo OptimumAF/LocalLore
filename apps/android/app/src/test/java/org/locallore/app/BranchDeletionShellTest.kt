@@ -224,6 +224,30 @@ class BranchDeletionShellTest {
         assertEquals(1, deletes.closes); assertEquals(1, stories.closes); assertTrue(deletes.requests.isEmpty())
     }
 
+    @Test fun lostAcknowledgementAndFailedRefreshHideBranchUntilReconciliation() = runTest(dispatcher) {
+        val stories = Stories().apply { failReconcile = true }
+        val deletes = Deletes(stories).apply { loseAcknowledgement = true }
+        val model = model(stories, deletes)
+        advanceUntilIdle(); model.openBranchDeletion(); advanceUntilIdle()
+        val controller = checkNotNull(model.branchDeletionController)
+        controller.confirm(checkNotNull(controller.state.value.prepared)); advanceUntilIdle()
+        assertTrue(stories.removed)
+        controller.dismiss(); advanceUntilIdle()
+        val failed = model.state.value
+        assertTrue(failed.recoveryRequired)
+        assertNull(failed.selectedStory)
+        assertTrue(failed.messages.isEmpty() && failed.timelines.isEmpty())
+        assertEquals(0, failed.uncommittedDrafts)
+        assertTrue(failed.notice.orEmpty().contains("may already have completed"))
+        assertFalse(failed.notice.orEmpty().contains("private"))
+        stories.failReconcile = false
+        model.recover(failed); advanceUntilIdle()
+        assertEquals(listOf("main", "child"), model.state.value.timelines.map { it.branch })
+        assertEquals(listOf(23L), deletes.commits)
+        assertEquals(2, stories.reconciles)
+        assertEquals(0, stories.mutations)
+    }
+
     @Test fun failedReconciliationKeepsLastConfirmedCanonAndRequiresAuthoritativeRecovery() = runTest(dispatcher) {
         val stories = Stories(); val deletes = Deletes(stories); val model = model(stories, deletes)
         advanceUntilIdle(); val before = model.state.value
@@ -238,6 +262,32 @@ class BranchDeletionShellTest {
         assertEquals(1, deletes.requests.size); assertEquals(0, stories.mutations)
         model.recover(); advanceUntilIdle()
         assertFalse(model.state.value.recoveryRequired); assertEquals("main", model.state.value.selectedStory?.branch)
+
+        // A confirmed removal cannot retain the deleted timeline as the last confirmed view.
+        val source = Stories().apply { failReconcile = true }
+        val deletion = Deletes(source)
+        val confirmed = model(source, deletion)
+        advanceUntilIdle(); confirmed.openBranchDeletion(); advanceUntilIdle()
+        val controller = checkNotNull(confirmed.branchDeletionController)
+        controller.confirm(checkNotNull(controller.state.value.prepared)); advanceUntilIdle()
+        controller.dismiss(); advanceUntilIdle()
+        val failed = confirmed.state.value
+        assertTrue(failed.recoveryRequired)
+        assertNull(failed.selectedStory)
+        assertTrue(failed.messages.isEmpty() && failed.timelines.isEmpty())
+        assertEquals(0, failed.uncommittedDrafts)
+        val draft = PlayDraft(PlayDraftScope("synthetic-story", "parent"), PlayInput(PlayInputKind.DIALOGUE, "discard"))
+        assertNull(savePlayDraft(draft.resolve(null, failed.awaitingDraftScope)))
+        assertTrue(failed.notice.orEmpty().contains("Deletion completed"))
+        assertFalse(failed.notice.orEmpty().contains("retained"))
+        source.failReconcile = false
+        confirmed.recover(); advanceUntilIdle()
+        assertEquals(listOf("main", "child"), confirmed.state.value.timelines.map { it.branch })
+        assertEquals("parent", confirmed.state.value.timelines.last().parentBranch)
+        assertFalse(confirmed.state.value.deletionRefreshPending)
+        assertEquals(2, source.reconciles)
+        assertEquals(listOf(23L), deletion.commits)
+        assertEquals(0, source.mutations)
     }
 
     @Test fun disposalDuringNoncooperativePreviewClosesAndCannotReconcileOrReopen() = runTest(dispatcher) {

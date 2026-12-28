@@ -1,6 +1,11 @@
 import { creatorStarters } from "./creator-starters";
-import { ListingMetadata } from "./ListingMetadata";
-import { castRoles, type CreatorRole } from "./creator-rules";
+import { copyReference, ListingMetadata, titleWithEdition } from "./ListingMetadata";
+import {
+    castRoles,
+    DuplicateStatNameError,
+    emptyCreatorRules,
+    type CreatorRole,
+} from "./creator-rules";
 import {
     useEffect,
     useId,
@@ -13,18 +18,27 @@ import {
 } from "react";
 import {
     creatorLibrary,
+    creatorDraftLocked,
+    pendingCreatorPublications,
+    creatorDraftDefaults as defaultsFor,
     currentCreatorDraft,
+    discardCreatorDraft,
     maxCreatorSceneImageCharacters,
     maxCreatorSceneImages,
     maxCastDirectoryEntries,
     maxCastDirectoryArt,
     newCreatorDraft,
+    studioPublicationDraft,
+    maxTitleEdition,
+    editionLimitMessage,
     normalizedDraft,
     previewCreatorDraft,
+    publicCreatorIdError,
     publicStudioCreatorId,
     rehearseCreatorDraft,
     publishCreatorTitle,
     recoverCreatorTitles,
+    retryPendingCreatorPublication,
     saveCreatorDraft,
     type CreatorDraft,
     type CreatorKind,
@@ -38,15 +52,35 @@ import {
     usesNativePortraitPicker,
 } from "./creator-portrait";
 import { CreatorPortraitPicker } from "./CreatorPortraitPicker";
-import { emptyCreatorRules } from "./creator-rules";
-import { CreatorRulesEditor, CreatorRulesPreview } from "./CreatorRulesEditor";
+import {
+    CreatorRulesEditor,
+    CreatorRulesPreview,
+    invalidStatNameId,
+} from "./CreatorRulesEditor";
+import { EndingLinksEditor } from "./EndingLinks";
 import { CastDirectory } from "./CastDirectory";
 import { titleCover } from "./title-art";
 import { OpeningPreview } from "./OpeningPreview";
 
 type TitleAction = (title: CreatorTitle) => void;
-type Preview = { draft: CreatorDraft; review: ManualReview };
-type Step = "opening" | "details" | "preview";
+type Preview = { draft: CreatorDraft; review: ManualReview; selectedOpening: string };
+type EditStep = "opening" | "details";
+type Step = EditStep | "preview";
+
+export type StudioRehearsalReturn = { draftId: string; editStep: EditStep };
+export const studioEditHeadingId = "studio-edit-heading";
+
+const openingErrorId = "studio-opening-error";
+const requiredOpeningFields = [
+    { name: "title", label: "Story title" },
+    { name: "characterName", label: "Character name" },
+    { name: "opening", label: "Opening message" },
+] as const;
+type OpeningFieldName = (typeof requiredOpeningFields)[number]["name"] | "creatorId";
+type OpeningError = { name: OpeningFieldName; message: string };
+type FieldError =
+    | { step: "opening"; issue: OpeningError }
+    | { step: "details"; issue: DuplicateStatNameError };
 
 function authorError(error: unknown) {
     const message = error instanceof Error ? error.message : "";
@@ -63,6 +97,9 @@ function authorError(error: unknown) {
         Unsupported: "The local story store is unavailable.",
         NotFound: "The preview has expired. Preview your draft again.",
         Stale: "The preview has changed. Preview your draft again.",
+        EditionChanged: "An edition of this title has since been saved or reserved. Preview your draft again to review its new edition number.",
+        DraftPublicationPending: "Retry the earlier publication before publishing different edits to this draft.",
+        PendingPublicationCapacity: "Finish an earlier title creation before starting another. Your draft and earlier publication records are still saved.",
         SessionLimit: "Close another open title before publishing this one.",
         Transport: "The local story store could not be reached. Try again.",
         Wire: "The local story store returned an incomplete reply. Try again.",
@@ -112,12 +149,26 @@ function StudioHeader({
 function PreviewCard({
     draft,
     headingRef,
+    selectedOpening,
+    onSelectOpening,
 }: {
     draft: CreatorDraft;
     headingRef: Ref<HTMLHeadingElement>;
+    selectedOpening: string;
+    onSelectOpening: (id: string) => void;
 }) {
-    const [selectedOpening, setSelectedOpening] = useState("");
     const openings = draft.creator_rules?.alternate_openings ?? [];
+    const otherSpeakers = [
+        ...(draft.supportingCharacter ? [draft.supportingCharacter] : []),
+        ...(draft.ensemble ?? []),
+    ];
+    const speakerNames = [
+        draft.characterName,
+        ...otherSpeakers.map(({ name }) => name),
+    ];
+    const worldAudience = draft.sharedWorld
+        ? ["you", ...speakerNames]
+        : ["you", draft.characterName];
     return (
         <section className="creator-preview" aria-label="Title preview">
             <div className="creator-preview-heading">
@@ -134,7 +185,7 @@ function PreviewCard({
                                 : "Character preview"}
                         </span>
                         <h2 ref={headingRef} tabIndex={-1}>
-                            {draft.title}
+                            {titleWithEdition(draft)}
                         </h2>
                     </div>
                 </div>
@@ -149,8 +200,9 @@ function PreviewCard({
                         alternatives={openings}
                         images={draft.sceneImages}
                         selected={selectedOpening}
-                        onSelect={setSelectedOpening}
+                        onSelect={onSelectOpening}
                     />
+                    {openings.length > 0 && <small>Playtest starts with the selected opening.</small>}
                 </div>
                 <details className="creator-preview-context">
                     <summary>Publishing and sharing</summary>
@@ -159,7 +211,9 @@ function PreviewCard({
                         Publish adds this title to My Titles on this device.
                         Open its title details and choose Export title file to
                         share the cast, openings, artwork, and rules. Each
-                        reader starts their own story.
+                        reader starts their own story. Private character
+                        knowledge is part of the title file. Include only
+                        fictional information you want to share.
                     </p>
                 </details>
                 <details className="creator-preview-context">
@@ -180,39 +234,46 @@ function PreviewCard({
                             {draft.world}
                             {draft.supportingCharacter && (
                                 <small className="creator-world-audience">
-                                    Known to you and {draft.characterName}
-                                    {draft.sharedWorld
-                                        ? " and " +
-                                          draft.supportingCharacter.name
-                                        : ""}
+                                    Known to{" "}
+                                    {new Intl.ListFormat("en").format(
+                                        worldAudience,
+                                    )}
                                     .
                                 </small>
                             )}
                         </dd>
                     </dl>
                 </details>
-                {draft.supportingCharacter && (
-                    <details className="creator-preview-context">
-                        <summary>Supporting character and second place</summary>
+                {otherSpeakers.map((person) => (
+                    <details
+                        key={person.name}
+                        className="creator-preview-context"
+                    >
+                        <summary>
+                            {person.name} · {person.place}
+                        </summary>
+                        {person.portrait && (
+                            <Portrait
+                                source={person.portrait}
+                                name={person.name}
+                                className="creator-avatar"
+                                alt={`Portrait of ${person.name}`}
+                            />
+                        )}
                         <dl>
-                            <dt>{draft.supportingCharacter.name}</dt>
-                            <dd>{draft.supportingCharacter.persona}</dd>
-                            {draft.supportingCharacter.confidence && (
+                            <dt>Persona</dt>
+                            <dd>{person.persona}</dd>
+                            {person.confidence && (
                                 <>
-                                    <dt>
-                                        Shared with you by{" "}
-                                        {draft.supportingCharacter.name}
-                                    </dt>
-                                    <dd>
-                                        {draft.supportingCharacter.confidence}
-                                    </dd>
+                                    <dt>Shared with you by {person.name}</dt>
+                                    <dd>{person.confidence}</dd>
                                 </>
                             )}
-                            <dt>{draft.supportingCharacter.place}</dt>
-                            <dd>{draft.supportingCharacter.opening}</dd>
+                            <dt>{person.place}</dt>
+                            <dd>{person.opening}</dd>
                         </dl>
                     </details>
-                )}
+                ))}
                 {!!draft.castDirectory?.length && (
                     <details className="creator-preview-context">
                         <summary>Cast directory</summary>
@@ -241,45 +302,40 @@ function PreviewCard({
                 <CreatorRulesPreview
                     rules={draft.creator_rules}
                     sceneImages={draft.sceneImages}
-                    leadName={draft.characterName}
-                    supportingName={draft.supportingCharacter?.name}
+                    speakerNames={speakerNames}
                 />
             )}
         </section>
     );
 }
 
-function defaultsFor(draft: CreatorDraft) {
-    const character = draft.characterName.replace(/\s+/gu, " ").trim();
-    const place =
-        draft.place.trim() ||
-        (draft.kind === "story" ? "Starting scene" : "Meeting place");
-    return {
-        description:
-            draft.kind === "story"
-                ? "A story featuring " + character + "."
-                : "A conversation with " + character + ".",
-        persona: character + " meets the player in the opening scene.",
-        place,
-        world: "The opening takes place at " + place + ".",
-    };
-}
-
 function OpeningFields({
     draft,
+    openingError,
     change,
+    onCreatorId,
     headingRef,
     onPickPortrait,
 }: {
     draft: CreatorDraft;
+    openingError: OpeningError | null;
     change: (fields: Partial<CreatorDraft>) => void;
+    onCreatorId: (creatorId?: string) => void;
     headingRef: Ref<HTMLHeadingElement>;
     onPickPortrait: (file?: File) => void;
 }) {
     const [identityError, setIdentityError] = useState("");
+    const identityRequest = useRef(0);
+    function validationProps(name: OpeningFieldName) {
+        return {
+            name,
+            "aria-invalid": openingError?.name === name || undefined,
+            "aria-describedby": openingError?.name === name ? openingErrorId : undefined,
+        };
+    }
     return (
         <section className="creator-panel creator-fields">
-            <h2 ref={headingRef} tabIndex={-1}>
+            <h2 id={studioEditHeadingId} ref={headingRef} tabIndex={-1}>
                 Create an opening
             </h2>
             <div className="creator-type">
@@ -305,6 +361,7 @@ function OpeningFields({
                 <label>
                     Story title
                     <input
+                        {...validationProps("title")}
                         required
                         value={draft.title}
                         maxLength={80}
@@ -318,16 +375,29 @@ function OpeningFields({
                 <summary>Public listing and credits</summary>
                 <p>An optional public creator ID lets readers match your titles across editions. It is a self-declared credit. Anyone with the file can copy it.</p>
                 <label>Public creator ID
-                    <input value={draft.publication.creatorId ?? ""} maxLength={32}
-                        onChange={(event) => change({ publication: { ...draft.publication!, creatorId: event.target.value.trim() || undefined } })} />
+                    <input {...validationProps("creatorId")} value={draft.publication.creatorId ?? ""} maxLength={32}
+                        onChange={(event) => {
+                            identityRequest.current++;
+                            setIdentityError("");
+                            onCreatorId(event.target.value.trim() || undefined);
+                        }} />
                 </label>
-                <button type="button" onClick={async () => {
+                {openingError?.name === "creatorId" && (
+                    <p id={openingErrorId} className="creator-message creator-error" role="alert">
+                        {openingError.message}
+                    </p>
+                )}
+                <button type="button" onClick={async (event) => {
+                    const button = event.currentTarget;
+                    const request = ++identityRequest.current;
+                    const current = () => request === identityRequest.current &&
+                        button.isConnected && !button.matches(":disabled");
+                    setIdentityError("");
                     try {
                         const creatorId = await publicStudioCreatorId();
-                        change({ publication: { ...draft.publication!, creatorId } });
-                        setIdentityError("");
+                        if (current()) onCreatorId(creatorId);
                     } catch {
-                        setIdentityError("The creator ID could not be saved. Try again or leave the field empty.");
+                        if (current()) setIdentityError("The creator ID could not be saved. Try again or leave the field empty.");
                     }
                 }}>Use my Studio creator ID</button>
                 {identityError && <p role="alert">{identityError}</p>}
@@ -347,6 +417,7 @@ function OpeningFields({
             <label>
                 Character name
                 <input
+                    {...validationProps("characterName")}
                     required
                     value={draft.characterName}
                     maxLength={40}
@@ -358,6 +429,7 @@ function OpeningFields({
             <label>
                 Opening message
                 <textarea
+                    {...validationProps("opening")}
                     required
                     rows={4}
                     value={draft.opening}
@@ -492,6 +564,7 @@ function ConfidenceField({
 
 function SupportingCharacterFields({
     firstPlace,
+    additionalSpeakers,
     sectionId,
     value,
     onChange,
@@ -499,13 +572,32 @@ function SupportingCharacterFields({
     examples,
 }: {
     firstPlace: string;
+    additionalSpeakers: number;
     examples: ReactNode;
     sectionId: string;
     value?: CreatorSupportingCharacter;
     onChange: (value?: CreatorSupportingCharacter) => void;
     onPickPortrait: (file?: File) => void;
 }) {
+    const [confirmRemoval, setConfirmRemoval] = useState(false);
+    const removalHeadingId = useId();
+    const toggleButton = useRef<HTMLButtonElement>(null);
+    const keepCastButton = useRef<HTMLButtonElement>(null);
+    const showRemoval = !!value && additionalSpeakers > 0 && confirmRemoval;
+
+    useEffect(() => {
+        if (showRemoval) keepCastButton.current?.focus();
+    }, [showRemoval]);
+    useEffect(() => {
+        if (!value || !additionalSpeakers) setConfirmRemoval(false);
+    }, [value, additionalSpeakers]);
+
     function toggle() {
+        if (value && additionalSpeakers > 0) {
+            setConfirmRemoval(true);
+            return;
+        }
+        setConfirmRemoval(false);
         onChange(
             value
                 ? undefined
@@ -526,6 +618,7 @@ function SupportingCharacterFields({
             </p>
             <button
                 type="button"
+                ref={toggleButton}
                 className="creator-button creator-rule-add"
                 aria-expanded={!!value}
                 onClick={toggle}
@@ -534,6 +627,46 @@ function SupportingCharacterFields({
                     ? "Remove supporting character"
                     : "Add supporting character"}
             </button>
+            {showRemoval && (
+                <section
+                    className="creator-panel"
+                    aria-labelledby={removalHeadingId}
+                >
+                    <h3 id={removalHeadingId}>
+                        Remove the supporting character and other speakers?
+                    </h3>
+                    <p>
+                        This also removes {additionalSpeakers} additional{" "}
+                        {additionalSpeakers === 1 ? "speaker" : "speakers"},
+                        including their authored details and agendas. Review any
+                        story rules that referred to them before previewing again.
+                    </p>
+                    <div className="creator-actions">
+                        <button
+                            ref={keepCastButton}
+                            type="button"
+                            className="creator-button"
+                            onClick={() => {
+                                setConfirmRemoval(false);
+                                toggleButton.current?.focus();
+                            }}
+                        >
+                            Keep cast
+                        </button>
+                        <button
+                            type="button"
+                            className="creator-button"
+                            onClick={() => {
+                                setConfirmRemoval(false);
+                                onChange(undefined);
+                                toggleButton.current?.focus();
+                            }}
+                        >
+                            Remove supporting character and other speakers
+                        </button>
+                    </div>
+                </section>
+            )}
             {value && (
                 <>
                     <label>
@@ -634,6 +767,7 @@ function SupportingCharacterFields({
 
 function DetailFields({
     draft,
+    statNameError,
     change,
     headingRef,
     onPickPortrait,
@@ -643,6 +777,7 @@ function DetailFields({
     onPickEnsemblePortrait,
 }: {
     draft: CreatorDraft;
+    statNameError?: DuplicateStatNameError;
     change: (fields: Partial<CreatorDraft>) => void;
     headingRef: Ref<HTMLHeadingElement>;
     onPickPortrait: (file?: File) => void;
@@ -781,7 +916,7 @@ function DetailFields({
     return (
         <>
             <section className="creator-panel creator-fields">
-                <h2 ref={headingRef} tabIndex={-1}>
+                <h2 id={studioEditHeadingId} ref={headingRef} tabIndex={-1}>
                     Details and rules
                 </h2>
                 <nav className="creator-field-nav" aria-label="Detail sections">
@@ -907,6 +1042,7 @@ function DetailFields({
             {draft.kind === "story" && (
                 <SupportingCharacterFields
                     firstPlace={draft.place.trim() || fallback.place}
+                    additionalSpeakers={draft.ensemble?.length ?? 0}
                     examples={examplesFor(
                         "supporting",
                         draft.supportingCharacter?.name ?? "",
@@ -1305,6 +1441,7 @@ function DetailFields({
             <CreatorRulesEditor
                 ensembleNames={draft.ensemble?.map((person) => person.name)}
                 value={draft.creator_rules}
+                statNameError={statNameError}
                 sceneImages={images}
                 fieldId={section}
                 goToImages={() => goToField("images")}
@@ -1318,45 +1455,132 @@ function DetailFields({
                 }
                 onChange={(creator_rules) => change({ creator_rules })}
             />
+            {draft.kind === "story" && <EndingLinksEditor draft={draft}
+                onChange={(endingLinks) => change({ endingLinks })} />}
         </>
     );
 }
 
 export function CreatorStudio({
+    rehearsalReturn,
     onPlay,
     onRehearse,
     onLibrary,
     onViewTitle,
 }: {
+    rehearsalReturn?: StudioRehearsalReturn;
     onPlay: TitleAction;
-    onRehearse: TitleAction;
+    onRehearse: (
+        title: CreatorTitle,
+        returnTo: StudioRehearsalReturn,
+        openingId?: string,
+    ) => void | Promise<void>;
     onLibrary: () => void;
     onViewTitle: TitleAction;
 }) {
     const [draft, setDraft] = useState(
         () => currentCreatorDraft() ?? newCreatorDraft(),
     );
-    const [step, setStep] = useState<Step>("opening");
-    const [editStep, setEditStep] = useState<"opening" | "details">("opening");
+    const initialStep = draft.id === rehearsalReturn?.draftId
+        ? rehearsalReturn.editStep
+        : "opening";
+    const [step, setStep] = useState<Step>(initialStep);
+    const [editStep, setEditStep] = useState<EditStep>(initialStep);
     const [preview, setPreview] = useState<Preview | null>(null);
     const [published, setPublished] = useState<CreatorTitle | null>(null);
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState("");
     const [error, setError] = useState("");
+    const [fieldError, setFieldError] = useState<FieldError | null>(null);
+    const openingError = fieldError?.step === "opening" ? fieldError.issue : null;
+    const [confirmDiscard, setConfirmDiscard] = useState(false);
+    const discardHeadingId = useId();
+    const discardTrigger = useRef<HTMLButtonElement>(null);
+    const keepDraftButton = useRef<HTMLButtonElement>(null);
     const latestDraft = useRef(draft);
+    const form = useRef<HTMLFormElement>(null);
     const stepHeading = useRef<HTMLHeadingElement>(null);
     const focusStep = useRef(false);
+    const retryPreviewFocus = useRef<{
+        button: HTMLButtonElement;
+        draftId: string;
+        step: Step;
+    } | null>(null);
+    const catalog = useSyncExternalStore(creatorLibrary.subscribe, creatorLibrary.get);
+    const draftLocked = useSyncExternalStore(creatorLibrary.subscribe, () => creatorDraftLocked(draft.id));
+    const pendingPublications = pendingCreatorPublications(catalog);
+    const pendingPublication = pendingPublications.some(entry => entry.title.id === draft.id);
+    const otherPublications = pendingPublications.filter(entry => entry.title.id !== draft.id);
+    const retryCopies = otherPublications.map(entry => entry.title);
+    const lockedPendingIds = useSyncExternalStore(creatorLibrary.subscribe, () =>
+        pendingCreatorPublications(creatorLibrary.get()).filter(entry => creatorDraftLocked(entry.title.id))
+            .map(entry => entry.title.id).join("\n"));
+
+    // A different Studio mount may have been waiting for the earlier publication.
+    // Reconcile its editor when the accepted title and draft appear in the catalog.
+    useEffect(() => {
+        if (busy || draftLocked || published) return;
+        const accepted = catalog.titles.find(title => title.id === draft.id && !title.rehearsalFor);
+        if (!accepted) return;
+        const retained = currentCreatorDraft();
+        if (retained && retained.id !== draft.id) {
+            latestDraft.current = retained;
+            setDraft(retained);
+            setPreview(null);
+            setStep("opening");
+            setEditStep("opening");
+            setNotice("The earlier title was published. Your edits remain in a separate draft.");
+        } else if (!retained) {
+            focusStep.current = true;
+            setPublished(accepted);
+            setNotice("Published to My Titles.");
+        }
+    }, [busy, draftLocked, published, catalog, draft.id]);
 
     useEffect(() => {
-        void recoverCreatorTitles().catch(() => {});
+        void recoverCreatorTitles().catch(() => {
+            if (form.current?.isConnected) setError("The earlier publication could not be checked. Your draft is still available.");
+        });
     }, []);
 
     useEffect(() => {
+        if (busy || draftLocked) return;
+        const retry = retryPreviewFocus.current;
+        retryPreviewFocus.current = null;
+        if (step === fieldError?.step) {
+            const input = fieldError.step === "opening"
+                ? form.current?.elements.namedItem(fieldError.issue.name)
+                : document.getElementById(invalidStatNameId);
+            if (input instanceof HTMLElement) {
+                const disclosure = input.closest("details");
+                if (disclosure) disclosure.open = true;
+                focusStep.current = false;
+                input.focus();
+                return;
+            }
+        }
         if (focusStep.current) {
             focusStep.current = false;
             stepHeading.current?.focus();
+            return;
         }
-    }, [step, published]);
+        if (
+            retry?.draftId === draft.id &&
+            retry.step === step &&
+            retry.button.isConnected &&
+            !retry.button.matches(":disabled")
+        ) {
+            const document = retry.button.ownerDocument;
+            const active = document.activeElement;
+            // Disabling the fieldset during review can send focus to the body.
+            // Leave a different focused control alone if the writer moved there.
+            if (!active || active === document.body) retry.button.focus();
+        }
+    }, [step, published, fieldError, busy, draftLocked, draft.id]);
+
+    useEffect(() => {
+        if (confirmDiscard) keepDraftButton.current?.focus();
+    }, [confirmDiscard]);
 
     function show(next: Step) {
         if (step !== next) {
@@ -1366,22 +1590,26 @@ export function CreatorStudio({
     }
 
     function change(next: Partial<CreatorDraft>) {
+        if (!form.current?.isConnected || creatorDraftLocked(latestDraft.current.id)) return;
         const edited = { ...latestDraft.current, ...next };
         latestDraft.current = edited;
         setDraft(edited);
+        setConfirmDiscard(false);
         void saveCreatorDraft(edited).catch((failure) => {
             if (latestDraft.current === edited) setError(authorError(failure));
         });
         setPreview(null);
         setNotice("");
         setError("");
+        setFieldError(null);
     }
 
     async function saveDraft() {
-        if (busy) return;
+        if (busy || draftLocked) return;
         setBusy(true);
         setNotice("Saving draft.");
         setError("");
+        setFieldError(null);
         try {
             await saveCreatorDraft(draft);
             setNotice("Draft saved on this device.");
@@ -1398,7 +1626,7 @@ export function CreatorStudio({
             "portrait" | "supporting" | "scene" | number | { ensemble: number },
         file?: File,
     ) {
-        if (busy) return;
+        if (busy || draftLocked) return;
         setBusy(true);
         setError("");
         try {
@@ -1409,7 +1637,9 @@ export function CreatorStudio({
             const source = await (file
                 ? readCreatorPortrait(file, maxEdge)
                 : chooseCreatorPortrait(maxEdge));
-            if (source === undefined) return;
+            // Image decoding can finish after navigation and a new Studio mount.
+            // The abandoned form must not write its stale draft over that edit.
+            if (source === undefined || !form.current?.isConnected) return;
             if (typeof kind === "object") {
                 const people = latestDraft.current.ensemble ?? [];
                 if (people[kind.ensemble])
@@ -1490,52 +1720,75 @@ export function CreatorStudio({
 
     async function reviewDraft(event: FormEvent) {
         event.preventDefault();
-        if (busy || step === "preview") return;
+        if (busy || draftLocked || step === "preview") return;
         setError("");
         setNotice("");
-        if (
-            !draft.characterName.trim() ||
-            !draft.opening.trim() ||
-            (draft.kind === "story" && !draft.title.trim())
-        ) {
+        const missing = requiredOpeningFields.find(({ name }) =>
+            (name !== "title" || draft.kind === "story") && !draft[name].trim(),
+        );
+        const creatorIdError = publicCreatorIdError(draft.publication?.creatorId);
+        const issue: OpeningError | undefined = missing
+            ? { name: missing.name, message: "Fill in " + missing.label + " to preview the opening." }
+            : creatorIdError ? { name: "creatorId", message: creatorIdError } : undefined;
+        if (issue) {
+            setFieldError({ step: "opening", issue });
             show("opening");
-            setError("Fill in the required fields to preview the opening.");
             return;
         }
+        setFieldError(null);
 
+        const submitter = (event.nativeEvent as SubmitEvent).submitter;
+        const focusedSubmitter =
+            submitter instanceof HTMLButtonElement &&
+            submitter.ownerDocument.activeElement === submitter
+                ? submitter
+                : null;
         setBusy(true);
         setNotice("Preparing preview.");
         try {
-            const defaults = defaultsFor(draft);
-            const ready: CreatorDraft = {
-                ...draft,
-                description: draft.description.trim() || defaults.description,
-                persona: draft.persona.trim() || defaults.persona,
-                place: draft.place.trim() || defaults.place,
-                world: draft.world.trim() || defaults.world,
-            };
+            const ready = studioPublicationDraft(draft);
+            if (ready.publication && ready.publication.edition > maxTitleEdition) {
+                setNotice("");
+                setError(editionLimitMessage);
+                return;
+            }
             const checked = normalizedDraft(ready);
             await saveCreatorDraft(draft);
             const review = await previewCreatorDraft(checked);
-            setPreview({ draft: checked, review });
+            setPreview({ draft: checked, review, selectedOpening: "" });
             setEditStep(step);
             setNotice("Preview ready. Review it before publishing.");
             show("preview");
         } catch (failure) {
             setNotice("");
-            setError(authorError(failure));
+            if (failure instanceof DuplicateStatNameError) {
+                setFieldError({ step: "details", issue: failure });
+                show("details");
+            } else {
+                setError(authorError(failure));
+                retryPreviewFocus.current = focusedSubmitter
+                    ? { button: focusedSubmitter, draftId: draft.id, step }
+                    : null;
+            }
         } finally {
             setBusy(false);
         }
     }
 
     async function rehearse() {
-        if (!preview || busy) return;
+        if (!preview || busy || draftLocked) return;
         setBusy(true);
         setError("");
         try {
             const title = await rehearseCreatorDraft(preview.draft, preview.review);
-            onRehearse(title);
+            // A prepared rehearsal belongs to its draft, but only the active
+            // Studio view can start playing it automatically.
+            if (!form.current?.isConnected) return;
+            await onRehearse(
+                title,
+                { draftId: preview.draft.id, editStep },
+                preview.selectedOpening || undefined,
+            );
         } catch (cause) {
             setError(authorError(cause));
         } finally {
@@ -1544,7 +1797,7 @@ export function CreatorStudio({
     }
 
     async function publish() {
-        if (!preview || busy) return;
+        if (!preview || busy || draftLocked) return;
         setBusy(true);
         setNotice("Publishing to My Titles.");
         setError("");
@@ -1552,7 +1805,12 @@ export function CreatorStudio({
             const title = await publishCreatorTitle(
                 preview.draft,
                 preview.review,
+                { source: "studio" },
             );
+            if (currentCreatorDraft()) {
+                setNotice("The earlier title was published. Your edits remain in a separate draft.");
+                return;
+            }
             focusStep.current = true;
             setPublished(title);
             setNotice("Published to My Titles.");
@@ -1561,11 +1819,27 @@ export function CreatorStudio({
             setError(authorError(failure));
             if (
                 failure instanceof Error &&
-                ["Stale", "NotFound"].includes(failure.message)
+                ["Stale", "NotFound", "EditionChanged"].includes(failure.message)
             ) {
                 setPreview(null);
                 show(editStep);
             }
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function retryPublication(id = draft.id) {
+        if (busy || draftLocked || creatorDraftLocked(id)) return;
+        setBusy(true);
+        setError("");
+        setNotice("Checking the earlier publication.");
+        try {
+            await retryPendingCreatorPublication(id);
+            setNotice("The earlier title creation was confirmed.");
+        } catch (failure) {
+            setNotice("");
+            setError(authorError(failure));
         } finally {
             setBusy(false);
         }
@@ -1576,6 +1850,7 @@ export function CreatorStudio({
         && !draft.creator_rules && !draft.supportingCharacter && !draft.portrait;
 
     function startDraft() {
+        setConfirmDiscard(false);
         const blank = newCreatorDraft();
         latestDraft.current = blank;
         setDraft(blank);
@@ -1585,12 +1860,32 @@ export function CreatorStudio({
         setStep("opening");
         setNotice("");
         setError("");
+        setFieldError(null);
+    }
+
+    async function discardDraft() {
+        if (busy || draftLocked) return;
+        setBusy(true);
+        setError("");
+        try {
+            await discardCreatorDraft(draft);
+            startDraft();
+            setNotice("Draft discarded.");
+        } catch (failure) {
+            setError(failure instanceof Error && failure.message === "Conflict"
+                ? "The active draft changed. Reopen Studio to review it."
+                : "The draft could not be discarded. Try again.");
+        } finally {
+            setBusy(false);
+        }
     }
 
     function navigate(next: Step) {
+        setConfirmDiscard(false);
         setPreview(null);
         setNotice("");
         setError("");
+        setFieldError(null);
         show(next);
     }
 
@@ -1608,6 +1903,23 @@ export function CreatorStudio({
                     My Titles
                 </button>
             </StudioHeader>
+            {!!otherPublications.length && (
+                <section className="creator-panel" aria-label="Unconfirmed title creations">
+                    <h2>Unconfirmed title creations</h2>
+                    <p>These earlier title creations are still waiting for confirmation. You can keep working on this draft or retry an earlier request.</p>
+                    {otherPublications.map(({ title, creationId }) => (
+                        <div key={creationId} className="creator-actions">
+                            <strong>{titleWithEdition(title)} · Copy {copyReference(title.id, retryCopies)}{title.rehearsalFor && " · Private playtest"}</strong>
+                            <button type="button" className="creator-button"
+                                aria-label={`${title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"} · ${titleWithEdition(title)} · Copy ${copyReference(title.id, retryCopies)}`}
+                                disabled={busy || draftLocked || lockedPendingIds.split("\n").includes(title.id)}
+                                onClick={() => void retryPublication(title.id)}>
+                                {title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"}
+                            </button>
+                        </div>
+                    ))}
+                </section>
+            )}
             {published ? (
                 <div className="creator-published creator-panel">
                     <Portrait
@@ -1654,12 +1966,22 @@ export function CreatorStudio({
                     </button>
                 </div>
             ) : (
-                <form className="creator-form" onSubmit={reviewDraft}>
-                    <fieldset disabled={busy} aria-label="Title draft">
+                <form ref={form} className="creator-form" onSubmit={reviewDraft}>
+                    <fieldset disabled={busy || draftLocked} aria-label="Title draft">
                         <div className="creator-feedback">
                             <p className="creator-message" role="status">
-                                {notice}
+                                {draftLocked ? "Checking or publishing this draft. Changes are temporarily unavailable." : notice}
                             </p>
+                            {pendingPublication && !draftLocked && (
+                                <p className="creator-message" role="status">
+                                    The earlier publication is unconfirmed. Retry it before publishing different edits to this draft.
+                                </p>
+                            )}
+                            {openingError && openingError.name !== "creatorId" && (
+                                <p id={openingErrorId} className="creator-message creator-error" role="alert">
+                                    {openingError.message}
+                                </p>
+                            )}
                             {error && (
                                 <p
                                     className="creator-message creator-error"
@@ -1670,6 +1992,28 @@ export function CreatorStudio({
                             )}
                         </div>
                         <div className="creator-actions">
+                            {pendingPublication && !draftLocked && (
+                                <button type="button" className="creator-button" onClick={() => void retryPublication()}>
+                                    Retry earlier publication
+                                </button>
+                            )}
+                            {error === editionLimitMessage && draft.publication && (
+                                <button
+                                    type="button"
+                                    className="creator-button"
+                                    disabled={busy}
+                                    onClick={() => change({
+                                        publication: {
+                                            ...draft.publication,
+                                            ...newCreatorDraft().publication!,
+                                            creator: undefined,
+                                            creatorId: undefined,
+                                        },
+                                    })}
+                                >
+                                    Keep edits as a new title
+                                </button>
+                            )}
                             {step === "preview" ? (
                                 <>
                                     <button type="button" className="creator-button" disabled={busy}
@@ -1717,7 +2061,40 @@ export function CreatorStudio({
                                     </button>
                                 </>
                             )}
+                            {currentCreatorDraft()?.id === draft.id && (
+                                <button
+                                    ref={discardTrigger}
+                                    type="button"
+                                    className="creator-button"
+                                    aria-expanded={confirmDiscard}
+                                    onClick={() => setConfirmDiscard(true)}
+                                >
+                                    Discard draft
+                                </button>
+                            )}
                         </div>
+                        {confirmDiscard && (
+                            <section className="creator-panel" aria-labelledby={discardHeadingId}>
+                                <h3 id={discardHeadingId}>Discard this draft?</h3>
+                                <p>Your draft edits will be lost. Published titles and played stories will stay in Library.</p>
+                                <div className="creator-actions">
+                                    <button
+                                        ref={keepDraftButton}
+                                        type="button"
+                                        className="creator-button"
+                                        onClick={() => {
+                                            setConfirmDiscard(false);
+                                            discardTrigger.current?.focus();
+                                        }}
+                                    >
+                                        Keep draft
+                                    </button>
+                                    <button type="button" className="creator-button" onClick={() => void discardDraft()}>
+                                        Discard this draft
+                                    </button>
+                                </div>
+                            </section>
+                        )}
                         {step === "opening" && canStartFromExample && (
                             <details>
                                 <summary>Start with an example</summary>
@@ -1739,7 +2116,14 @@ export function CreatorStudio({
                         {step === "opening" && (
                             <OpeningFields
                                 draft={draft}
+                                openingError={openingError}
                                 change={change}
+                                onCreatorId={(creatorId) => {
+                                    // A queued preference save can finish after other listing edits.
+                                    const latest = latestDraft.current;
+                                    if (latest.id !== draft.id || !latest.publication) return;
+                                    change({ publication: { ...latest.publication, creatorId } });
+                                }}
                                 headingRef={stepHeading}
                                 onPickPortrait={(file) =>
                                     void pickImage("portrait", file)
@@ -1749,6 +2133,7 @@ export function CreatorStudio({
                         {step === "details" && (
                             <DetailFields
                                 draft={draft}
+                                statNameError={fieldError?.step === "details" ? fieldError.issue : undefined}
                                 change={change}
                                 headingRef={stepHeading}
                                 onPickPortrait={(file) =>
@@ -1772,6 +2157,8 @@ export function CreatorStudio({
                             <PreviewCard
                                 draft={preview.draft}
                                 headingRef={stepHeading}
+                                selectedOpening={preview.selectedOpening}
+                                onSelectOpening={(selectedOpening) => setPreview({ ...preview, selectedOpening })}
                             />
                         )}
                     </fieldset>

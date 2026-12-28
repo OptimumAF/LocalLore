@@ -185,8 +185,7 @@ fn filing(input: &[String], question: bool) -> bool {
     let verb = input
         .iter()
         .map(String::as_str)
-        .skip_while(|word| matches!(*word, "i" | "we"))
-        .next();
+        .find(|word| !matches!(*word, "i" | "we"));
     !question
         && matches!(
             verb,

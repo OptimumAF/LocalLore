@@ -5,7 +5,7 @@ mod archive_v3_tests;
 
 use crate::{exports, lease::WindowLease};
 use locallore_storage::{
-    playable_archive::{ARCHIVE_VERSION, SUPPORTED_ARCHIVE_VERSIONS},
+    playable_archive::{NativeTemplateRestorePlan, ARCHIVE_VERSION, SUPPORTED_ARCHIVE_VERSIONS},
     validate_archive, ArchivePreview, Store, ValidatedArchive,
 };
 use serde_json::{json, Value};
@@ -142,6 +142,12 @@ enum Data {
         bytes: Vec<u8>,
         validated: Box<ValidatedArchive>,
     },
+    Restore(Box<PreparedRestore>),
+}
+struct PreparedRestore {
+    store: Store,
+    plan: NativeTemplateRestorePlan,
+    files: [[u64; 2]; 2],
 }
 struct Preview {
     epoch: u64,
@@ -237,12 +243,23 @@ impl Work {
             Ok(())
         })
     }
-    fn preview(&self, preview: ArchivePreview, data: Data) -> Result<Value> {
+    fn preview(
+        &self,
+        preview: ArchivePreview,
+        data: Data,
+        title_edition: Option<crate::portable_title::ArchiveTitleEdition>,
+    ) -> Result<Value> {
         self.lease.dispatch(self.epoch,||{
             self.check()?;let mut s=self.broker.state.lock().map_err(|_|"ArchiveInternal")?;
             s.tokens.retain(|_,p|p.epoch==self.epoch&&p.created.elapsed()<TTL);
             if s.tokens.len()>=2{return Err("ArchivePreviewLimit".into())}
-            let token=id()?;let value=json!({"version":1,"token":token,"kind":if matches!(data,Data::Export(_)){"export"}else{"import"},"preview":preview,"warning":PRIVATE});
+            let token=id()?;let mut value=json!({"version":1,"token":token,"kind":if matches!(data,Data::Export(_)){"export"}else{"import"},"preview":preview,"warning":PRIVATE});
+            if let Some(edition) = title_edition {
+                value["title_edition"] = json!(edition);
+            }
+            if let Data::Restore(restore) = &data {
+                value["restore_file_sha256"] = json!(restore.plan.archive_sha256());
+            }
             s.tokens.insert(token,Preview{epoch:self.epoch,created:Instant::now(),preview,data});Ok(value)
         })
     }
@@ -253,10 +270,8 @@ impl Work {
         self.lease.dispatch(self.epoch, || {
             self.check()?;
             let mut s = self.broker.state.lock().map_err(|_| "ArchiveInternal")?;
-            let p = s.tokens.get(token).ok_or("UnknownArchivePreview")?;
-            if p.epoch != self.epoch || p.created.elapsed() >= TTL {
-                return Err("UnknownArchivePreview".into());
-            }
+            s.tokens
+                .retain(|_, p| p.epoch == self.epoch && p.created.elapsed() < TTL);
             s.tokens
                 .remove(token)
                 .ok_or_else(|| "UnknownArchivePreview".into())
@@ -264,6 +279,34 @@ impl Work {
     }
 }
 impl ArchiveBroker {
+    /// The first command in a fresh profile can be an import. Initialize the
+    /// trusted workspace as Library would, but never for an unconfirmed,
+    /// discarded or unrelated preview. Work::take still checks and consumes
+    /// the token and import still pins the destination after staging.
+    pub(crate) async fn prepare_import_catalog(
+        &self,
+        workspace: &crate::WorkspaceState,
+        epoch: u64,
+        token: &str,
+    ) -> Result<()> {
+        if workspace.ready().is_some() {
+            return Ok(());
+        }
+        let pending = workspace.lease.dispatch(epoch, || {
+            let state = self.state.lock().map_err(|_| "ArchiveInternal")?;
+            Ok(state.tokens.get(token).is_some_and(|p| {
+                p.epoch == epoch && p.created.elapsed() < TTL && matches!(p.data, Data::Import { .. })
+            }))
+        })?;
+        if pending
+            && matches!(fs::symlink_metadata(&workspace.path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        {
+            workspace.get(epoch).await?;
+        }
+        Ok(())
+    }
+
     pub fn catalog(&self) -> Value {
         json!({"version":1,"format":"locallore-playable-archive","archive_version":ARCHIVE_VERSION,"supported_archive_versions":SUPPORTED_ARCHIVE_VERSIONS,"privacy":"full_private","warning":PRIVATE,"caps":{"bytes":MAX_BYTES,"tokens":2,"preview_ttl_seconds":600,"workers":1},"branch_ui":false,"corrections":false})
     }
@@ -479,7 +522,19 @@ impl ArchiveBroker {
             .retain(|_, p| p.epoch != epoch);
     }
 }
+#[cfg(test)]
 pub fn capture(w: &Work, path: &Path, story: &str, branch: &str, expected: u64) -> Result<Value> {
+    capture_edition(w, path, story, branch, expected, None)
+}
+
+pub fn capture_edition(
+    w: &Work,
+    path: &Path,
+    story: &str,
+    branch: &str,
+    expected: u64,
+    edition_story: Option<&str>,
+) -> Result<Value> {
     w.phase("capturing")?;
     let _pins = pin(path)?;
     let mut store = Store::open_read_only(path).map_err(error)?;
@@ -499,19 +554,65 @@ pub fn capture(w: &Work, path: &Path, story: &str, branch: &str, expected: u64) 
             branch: captured.preview().root_branch.clone(),
         };
         let seed = store.load_seed(&root).map_err(error)?;
-        crate::portable_title::archive_title(&prefs, &seed, &captured.preview().title)
+        let name = &captured.preview().title;
+        let original = crate::portable_title::archive_title(&prefs, &seed, name);
+        if let Some(target) = edition_story {
+            // Never load campaign history from the other title, only the
+            // accepted starting definition and its public presentation.
+            w.check()?;
+            let incompatible = "IncompatibleEdition";
+            if !crate::portable_title::permits_edition_copy(&prefs, story)
+                || !crate::portable_title::permits_edition_copy(&prefs, target)
+            {
+                return Err(incompatible.into());
+            }
+            let installed = store.stories().map_err(error)?.into_iter()
+                .find(|t| t.scope.story == target && target.starts_with("original-")
+                    && target != story && &t.title == name)
+                .ok_or(incompatible)?;
+            let next = store.load_seed(&installed.scope).map_err(error)?;
+            let revised = crate::portable_title::archive_title(&prefs, &next, name)
+                .ok_or(incompatible)?;
+            if !crate::portable_title::compatible_presentation(
+                original.as_deref().ok_or(incompatible)?, &revised, &seed, name,
+            ) {
+                return Err(incompatible.into());
+            }
+            Some(revised)
+        } else {
+            original
+        }
+    } else if edition_story.is_some() {
+        return Err("IncompatibleEdition".into());
     } else {
         None
     };
+    // This is the exact title file that the immutable archive will carry.
+    // No catalog labels or renderer-supplied edition numbers enter the receipt.
+    let title_edition = title
+        .as_deref()
+        .map(crate::portable_title::archive_title_edition)
+        .transpose()
+        .map_err(|_| "Malformed")?
+        .flatten();
     let captured = captured
         .with_reader_presentation(&prefs, title, &|| w.cancelled())
         .map_err(error)?;
+    if edition_story.is_some() {
+        // A title extension can change the seed between reads without
+        // advancing this branch. Check the actual bytes before offering Save.
+        let accepted = validate_archive(captured.bytes(), &|| w.cancelled()).map_err(error)?;
+        let (file, seed) = accepted.reader_title().ok_or("IncompatibleEdition")?;
+        crate::portable_title::validate_archived_title(file, seed, &accepted.preview().title)
+            .map_err(|_| "IncompatibleEdition")?;
+    }
     if captured.preview().branch_heads.get(branch) != Some(&expected) {
         return Err("Stale".into());
     }
     w.preview(
         captured.preview().clone(),
         Data::Export(captured.bytes().to_vec()),
+        title_edition,
     )
 }
 pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
@@ -521,18 +622,117 @@ pub fn preview_input(w: &Work, path: Option<PathBuf>) -> Result<Value> {
     w.phase("validating")?;
     let bytes = read_input(&path)?;
     let validated = validate_archive(&bytes, &|| w.cancelled()).map_err(error)?;
-    if let Some((file, seed)) = validated.reader_title() {
+    let title_edition = if let Some((file, seed)) = validated.reader_title() {
         crate::portable_title::validate_archived_title(file, seed, &validated.preview().title)
             .map_err(|_| "Malformed")?;
-    }
+        crate::portable_title::archive_title_edition(file).map_err(|_| "Malformed")?
+    } else {
+        None
+    };
     w.preview(
         validated.preview().clone(),
         Data::Import {
             bytes,
             validated: Box::new(validated),
         },
+        title_edition,
     )
 }
+pub fn validate_restore_sha256(value: Option<&str>) -> Result<()> {
+    if value.is_some_and(|hash| {
+        hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }) {
+        return Err("InvalidArchiveInput".into());
+    }
+    Ok(())
+}
+
+fn restore_identities(catalog: &Path, preferences: &Path) -> Result<[[u64; 2]; 2]> {
+    let identity = |path| {
+        crate::player_preferences::native_archive_file_identity(path)
+            .map_err(|_| "NativeTemplateRetirement".to_owned())
+    };
+    let files = [identity(catalog)?, identity(preferences)?];
+    if files[0] == files[1] {
+        return Err("NativeTemplateRetirement".into());
+    }
+    Ok(files)
+}
+
+pub fn preview_restore_input(
+    w: &Work,
+    path: Option<PathBuf>,
+    destination: &Path,
+    host: &locallore::host::Host,
+) -> Result<Value> {
+    let Some(path) = path else {
+        return Ok(json!({"version":1,"status":"cancelled"}));
+    };
+    w.phase("validating")?;
+    let bytes = read_input(&path)?;
+    let accepted = validate_archive(&bytes, &|| w.cancelled()).map_err(error)?;
+    let preview = accepted.preview().clone();
+    drop(accepted);
+    host.review_inactive_story(&preview.story_id, || Ok(()))?;
+    let preferences = destination.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let _catalog = pin(destination)?;
+    let _sidecar = pin(&preferences)?;
+    let files = restore_identities(destination, &preferences)?;
+    let store = Store::open_application(destination).map_err(error)?;
+    let plan = store
+        .prepare_native_template_restore(&bytes, files[0], &|| w.cancelled())
+        .map_err(error)?;
+    w.preview(
+        preview,
+        Data::Restore(Box::new(PreparedRestore { store, plan, files })),
+        None,
+    )
+}
+
+pub fn restore(
+    w: &Work,
+    token: &str,
+    confirmed_sha256: &str,
+    destination: &Path,
+    host: &locallore::host::Host,
+) -> Result<Value> {
+    validate_restore_sha256(Some(confirmed_sha256))?;
+    let captured = w.take(token)?;
+    let Data::Restore(prepared) = captured.data else {
+        return Err("InvalidArchiveInput".into());
+    };
+    w.phase("importing")?;
+    host.review_inactive_story(&captured.preview.story_id, || Ok(()))?;
+    let preferences = destination.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let _catalog = pin(destination)?;
+    let _sidecar = pin(&preferences)?;
+    let files = restore_identities(destination, &preferences)?;
+    if files != prepared.files {
+        return Err("NativeTemplateRetirement".into());
+    }
+    space(
+        destination.parent().ok_or("UnsafeArchivePath")?,
+        96 * 1024 * 1024,
+    )?;
+    let PreparedRestore {
+        mut store, plan, ..
+    } = *prepared;
+    let restored = store
+        .commit_native_template_restore(plan, confirmed_sha256, files[0], &|| w.cancelled())
+        .map_err(error)?;
+    Ok(json!({
+        "version": 1,
+        "status": "restored",
+        "root": restored.root,
+        "branches": restored.branches,
+        "committed_turns": restored.committed_turns,
+        "restore_file_sha256": confirmed_sha256,
+    }))
+}
+
 fn writable_file(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create_new(true);
@@ -989,6 +1189,28 @@ mod tests {
         );
         assert_eq!(fs::read(root.join("input.json")).unwrap(), bytes);
     }
+    fn hold_before_destination(
+        b: &Arc<ArchiveBroker>,
+        l: &Arc<WindowLease>,
+        e: u64,
+        token: String,
+        target: PathBuf,
+    ) -> u64 {
+        b.hold.store(true, Ordering::SeqCst);
+        let op = b
+            .start(l.clone(), e, move |w| import(w, &token, &target))
+            .unwrap()["operation_id"]
+            .as_u64()
+            .unwrap();
+        for _ in 0..2000 {
+            if b.status(l, e, op).unwrap()["phase"] == "importing" {
+                return op;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("archive never reached the destination admission boundary");
+    }
+
     #[test]
     fn cancellation_after_actual_staging_never_inserts_destination_story() {
         let (root, b, l, e) = setup();
@@ -997,19 +1219,7 @@ mod tests {
         let target = root.join("target.sqlite");
         Store::open_application(&target).unwrap();
         let token = preview(&b, &l, e, input);
-        b.hold.store(true, Ordering::SeqCst);
-        let path = target.clone();
-        let op = b
-            .start(l.clone(), e, move |w| import(w, &token, &path))
-            .unwrap()["operation_id"]
-            .as_u64()
-            .unwrap();
-        for _ in 0..2000 {
-            if b.status(&l, e, op).unwrap()["phase"] == "importing" {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let op = hold_before_destination(&b, &l, e, token, target.clone());
         b.cancel(&l, e, op).unwrap();
         assert_eq!(done(&b, &l, e, op)["error"], "Cancelled");
         assert!(Store::open_read_only(&target)
@@ -1024,6 +1234,116 @@ mod tests {
             0
         );
     }
+    #[test]
+    fn native_template_retirement_blocks_same_identity_at_destination_admission() {
+        use locallore_storage::{NATIVE_TEMPLATE_CLEANUP_PREFIX, NATIVE_TEMPLATE_PENDING_PREFIX};
+        use rusqlite::{params, Connection};
+
+        let (root, b, l, e) = setup();
+        let bytes = source(&root.join("source.sqlite"));
+        let input = root.join("input.json");
+        fs::write(&input, &bytes).unwrap();
+        let target = root.join("target.sqlite");
+        Store::open_application(&target).unwrap();
+        let prefs =
+            Connection::open(root.join(crate::selected_story_preference::FILE_NAME)).unwrap();
+        prefs.execute_batch(
+            "CREATE TABLE player_preferences (preference_key TEXT PRIMARY KEY NOT NULL, value TEXT)",
+        ).unwrap();
+        let pending = format!("{NATIVE_TEMPLATE_PENDING_PREFIX}{}", seed().scope.story);
+        let completed = format!("{NATIVE_TEMPLATE_CLEANUP_PREFIX}{}", seed().scope.story);
+        let unrelated = format!("{NATIVE_TEMPLATE_PENDING_PREFIX}unrelated-story");
+        prefs
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1,'other marker')",
+                [&unrelated],
+            )
+            .unwrap();
+
+        let token = preview(&b, &l, e, input.clone());
+        let op = hold_before_destination(&b, &l, e, token, target.clone());
+        // This legacy export has no reader envelope. A receipt added *after* staging still
+        // excludes its identity. Neither this failure nor a cancelled attempt consumes it.
+        prefs
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1,'opaque native marker')",
+                [&pending],
+            )
+            .unwrap();
+        b.cancel(&l, e, op).unwrap();
+        assert_eq!(done(&b, &l, e, op)["error"], "Cancelled");
+        b.hold.store(false, Ordering::SeqCst);
+
+        let token = preview(&b, &l, e, input.clone());
+        let path = target.clone();
+        assert_eq!(
+            run(&b, &l, e, move |w| import(w, &token, &path))["error"],
+            "NativeTemplateRetirement"
+        );
+
+        let read_marker = |key: &str| -> String {
+            prefs
+                .query_row(
+                    "SELECT value FROM player_preferences WHERE preference_key=?1",
+                    [key],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(read_marker(&pending), "opaque native marker");
+
+        // Re-stage first, then flip the synthetic marker to its completed key before
+        // destination admission. A guard on preview or staging would miss that write.
+        prefs
+            .execute(
+                "DELETE FROM player_preferences WHERE preference_key=?1",
+                [&pending],
+            )
+            .unwrap();
+        let token = preview(&b, &l, e, input.clone());
+        let op = hold_before_destination(&b, &l, e, token, target.clone());
+        prefs
+            .execute(
+                "INSERT INTO player_preferences VALUES (?1,'completed marker')",
+                [&completed],
+            )
+            .unwrap();
+        b.hold.store(false, Ordering::SeqCst);
+        assert_eq!(done(&b, &l, e, op)["error"], "NativeTemplateRetirement");
+        assert_eq!(read_marker(&completed), "completed marker");
+        assert!(Store::open_read_only(&target)
+            .unwrap()
+            .stories()
+            .unwrap()
+            .is_empty());
+
+        prefs
+            .execute(
+                "DELETE FROM player_preferences WHERE preference_key=?1",
+                [&completed],
+            )
+            .unwrap();
+        let token = preview(&b, &l, e, input.clone());
+        let path = target.clone();
+        assert_eq!(
+            run(&b, &l, e, move |w| import(w, &token, &path))["result"]["status"],
+            "imported"
+        );
+        assert_eq!(read_marker(&unrelated), "other marker");
+        assert_eq!(fs::read(input).unwrap(), bytes);
+        let rows: i64 = prefs
+            .query_row(
+                "SELECT count(*) FROM player_preferences",
+                params![],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            rows, 1,
+            "legacy import should not restore optional preferences"
+        );
+    }
+
     #[test]
     fn exact_export_bytes_and_interrupted_write_have_no_partial_publication() {
         let (root, b, l, e) = setup();

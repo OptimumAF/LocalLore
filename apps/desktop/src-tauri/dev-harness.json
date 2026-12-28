@@ -1,0 +1,29 @@
+{
+    "identifier": "dev-harness",
+    "windows": [
+        "main-*"
+    ],
+    "permissions": [
+        "allow-harness-author-case",
+        "allow-harness-scene-oracle",
+        "allow-harness-v2-inspection-paging",
+        "allow-harness-capture-case",
+        "allow-harness-memory-case",
+        "allow-harness-fork-case",
+        "allow-harness-archive-case",
+        "allow-harness-archive-v3-fixture",
+        "allow-harness-export-case",
+        "allow-harness-model-case",
+        "allow-harness-checkpoint",
+        "allow-harness-viewport",
+        "allow-harness-finish",
+        "allow-harness-stats",
+        "allow-harness-oracle",
+        "allow-harness-reopen",
+        "allow-harness-selected-case",
+        "allow-harness-native-comparison-case",
+        "allow-harness-scene-model-guards",
+        "allow-harness-comparison-reader-case",
+        "allow-harness-evaluation-case"
+    ]
+}

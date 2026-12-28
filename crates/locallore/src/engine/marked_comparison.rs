@@ -196,7 +196,7 @@ pub(in super::super) fn resolve(
     let mentions_work = marks(&input)
         || two_views(&input)
         || input.len() <= 6 && any(&input, "begin proceed ahead start");
-    if (!group_action && !(old.is_some() && mentions_work))
+    if !(group_action || old.is_some() && mentions_work)
         || any(
             &input,
             "refuse decline never pretend yesterday joking joke cancel promise",
@@ -312,7 +312,7 @@ pub(in super::super) fn resolve(
         .and_then(|r| origin.accepted.characters.get(r.index()));
     if let Some(k) = keeper.filter(|k| {
         name(speaker) != Some(k.name.as_str())
-            && !held.is_some_and(|c| c.holder_id == engine.seed.player)
+            && held.is_none_or(|c| c.holder_id != engine.seed.player)
     }) {
         say(
             &mut turn,
@@ -352,7 +352,7 @@ pub(in super::super) fn resolve(
         );
     } else if !attempting {
         say(&mut turn,K::Proposed,"Paired marks",&format!("The {} can hold the marks. A mark alone won't prove who drew it. Let's make one each, then check the pair from the other position. Tell me when to begin.",object.name),source);
-    } else if !audience.is_subset(&plan.informed) && !(marks(&input) || two_views(&input)) {
+    } else if !(audience.is_subset(&plan.informed) || marks(&input) || two_views(&input)) {
         say(
             &mut turn,
             K::Lead,

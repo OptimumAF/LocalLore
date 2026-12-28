@@ -57,6 +57,98 @@ fn garden_fixture() -> (Value, Value) {
 }
 
 #[test]
+fn library_recap_keeps_held_trial_with_goal_until_it_is_set_aside() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-held-trial-recap-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+    let (input, proposal) = garden_fixture();
+    let review = call(
+        &host,
+        json!({
+            "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden",
+            "creator_kind":"story","creator_rules":{"keyword_book":[],"stats":[],"endings":[],
+                "practical_objects":[{"name":"Swatch","affordances":["Feel a raised cord"],
+                    "place":"Glass garden","keeper":"lead"}]}
+        }),
+    );
+    let opened = call(
+        &host,
+        json!({
+            "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"1345bdf4665946d39bda01c9e1d1443f"
+        }),
+    );
+    let session = &opened["session"];
+    let scope = &opened["scope"];
+    let speaker = &review["cast"][0]["id"];
+    let recap = || {
+        let mut store = locallore_storage::Store::open_read_only(&db).unwrap();
+        let scope = serde_json::from_value(scope.clone()).unwrap();
+        let episode = store.resume(&scope).unwrap();
+        locallore::episode_recap::project(&episode.engine)
+            .unwrap()
+            .unwrap()
+    };
+
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        0,
+        "My goal is to help our guests see the display from the doorway.",
+    );
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        3,
+        "I close my eyes and run my knuckle along both edges of the swatch to see if they feel different.",
+    );
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        6,
+        "Don't start the trial yet. Wait for my cue.",
+    );
+    let held = recap();
+    assert_eq!(
+        held.waiting.as_deref(),
+        Some("Trial paused with Rhea. Swatch · Feel a raised cord. Rhea at the two edges of the swatch. Waiting for a fresh cue.")
+    );
+    assert!(!held.completed);
+    speak(
+        &host,
+        session,
+        scope,
+        speaker,
+        9,
+        "Rhea, when does the glass garden open?",
+    );
+    let resumed = recap();
+    assert_eq!(resumed.waiting, held.waiting);
+    assert_eq!(resumed.goal, held.goal);
+    assert!(resumed.goal.as_deref().unwrap().contains("see the display"));
+    assert!(!resumed.completed);
+
+    speak(&host, session, scope, speaker, 12, "Never mind the trial.");
+    let cancelled = recap();
+    let card = serde_json::to_string(&cancelled).unwrap();
+    assert!(!card.contains("Trial paused"), "{card}");
+    assert!(!card.contains("fresh cue"), "{card}");
+    assert_eq!(cancelled.goal, resumed.goal);
+    assert!(!cancelled.completed);
+    drop(host);
+    std::fs::remove_file(db).unwrap();
+}
+
+#[test]
 fn introduced_detail_answer_uses_the_speakers_witnessed_source() {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -229,6 +321,92 @@ fn detail_candidates_match_words_from_one_shared_evidence_row() {
     assert!(scene.has_established_detail("brass"));
     assert!(scene.has_established_detail("hinge"));
     assert!(!scene.has_established_detail("brass hinge"));
+}
+
+#[test]
+fn declared_cost_questions_use_only_facts_shared_by_the_participants() {
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let db = std::env::temp_dir().join(format!("locallore-authored-cost-{unique}.sqlite"));
+    let host = locallore_workspace::open(&db, false).unwrap();
+
+    let battery =
+        "The spare battery could light the front room for two hours, leaving the annex dark.";
+    let pump = "Running the pump costs a day of wages.";
+    let (mut input, mut proposal) = garden_fixture();
+    input["premise"] = json!("A workshop has to allocate its last battery before dark.");
+    input["cast"] = json!([
+        {"name":"Ren","description":"The shift keeper."},
+        {"name":"Kit","description":"A visitor."}
+    ]);
+    proposal["locations"] = json!([{"name":"Workshop","description":"The lamps are still off."}]);
+    proposal["characters"] = input["cast"].clone();
+    for actor in proposal["characters"].as_array_mut().unwrap() {
+        actor["location"] = json!(0);
+        actor["known_by"] = json!([0, 1, 2]);
+    }
+    proposal["facts"] = json!([
+        {"text":battery,"known_by":[0,1],"discoverable_at":null},
+        {"text":pump,"known_by":[0,1,2],"discoverable_at":null},
+        {"text":"Replacing the window costs a day of wages.","known_by":[1,2],"discoverable_at":null}
+    ]);
+
+    let review = call(
+        &host,
+        json!({"op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Workshop Check"}),
+    );
+    let opened = call(
+        &host,
+        json!({"op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+            "creation_id":"126995518b694705963b876b122bdeca"}),
+    );
+    let session = opened["session"].as_str().unwrap();
+    let scope = serde_json::from_value(opened["scope"].clone()).unwrap();
+    let ren = review["cast"][0]["id"].as_str().unwrap();
+    let kit = review["cast"][1]["id"].as_str().unwrap();
+    let group = &[kit.to_owned()];
+    let cost = |speaker: &str, draft: &str, listeners: &[String]| {
+        host.creator_wayfinding_scene(session, &scope, 0, speaker, draft, listeners)
+            .ok()
+            .expect("reviewed native scene")
+            .declared_cost
+    };
+
+    // Some(empty) requests an uncertainty answer. None leaves the turn to other handlers.
+    for question in [
+        "What would it cost the annex if we use the spare battery in the front room?",
+        "Will the annex have lights if the spare battery goes to the front room?",
+    ] {
+        assert_eq!(
+            cost(ren, question, &[]),
+            Some(vec![battery.to_owned()]),
+            "Ren, {question}"
+        );
+        assert_eq!(cost(kit, question, &[]), Some(vec![]), "Kit, {question}");
+        assert_eq!(
+            cost(ren, question, group),
+            Some(vec![]),
+            "Ren with Kit, {question}"
+        );
+    }
+    assert_eq!(
+        cost(ren, "What would it cost to run the pump?", group),
+        Some(vec![pump.to_owned()])
+    );
+    for question in [
+        "What would it cost to repair the bench tonight?",
+        "Will the annex have lights if we repair the bench tonight?",
+        "Will the workshop have heat if the spare battery goes to the front room?",
+        "What would it cost to replace the window?",
+    ] {
+        assert_eq!(cost(ren, question, &[]), Some(vec![]), "{question}");
+    }
+    assert_eq!(
+        cost(ren, "We used the spare battery in the front room.", &[]),
+        None
+    );
 }
 
 #[test]

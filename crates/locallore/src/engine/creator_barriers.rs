@@ -275,7 +275,7 @@ fn barriers(world: &SharedWorld<'_>) -> Vec<Barrier> {
         let Some(index) = line.iter().position(|term| term == "unlocks") else {
             continue;
         };
-        if !line[..index].last().is_some_and(|word| word == "key") {
+        if line[..index].last().is_none_or(|word| word != "key") {
             continue;
         }
         let Some(subject) = name(&line[index + 1..]) else {

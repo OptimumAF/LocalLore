@@ -1,5 +1,6 @@
 // Presentation retention only. Native broker/Host/Store remain authoritative.
 import {
+    actorSelectionFromToken,
     decodeMemoryOperation,
     type MemoryAction,
 } from "./memory-maintenance-controller";
@@ -405,6 +406,7 @@ export class BrokerRetention {
                         ? "status"
                         : (r.identity.action as MemoryAction),
                     r.operation ?? undefined,
+                    actorSelectionFromToken(r.identity.token),
                 );
             } catch {
                 this.patch({ unknown: true });
@@ -527,7 +529,10 @@ export class BrokerRetention {
             unresolved =
                 v.running ||
                 v.phase !== "completed" ||
-                result?.kind !== "memory_maintenance" ||
+                result?.kind !==
+                    (r.identity.token
+                        ? "actor_memory_maintenance"
+                        : "memory_maintenance") ||
                 result?.action !== "status" ||
                 result?.session !== r.identity.session ||
                 scope?.story !== r.identity.story ||
@@ -550,7 +555,7 @@ export class BrokerRetention {
             selected.surface !== "memory" ||
             selected.action !== "status" ||
             r.inFlight ||
-            !["session", "story", "branch", "head"].every(
+            !["session", "story", "branch", "head", "token"].every(
                 (k) =>
                     selected[k as keyof BrokerIdentity] ===
                     r.identity[k as keyof BrokerIdentity],

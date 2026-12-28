@@ -231,13 +231,12 @@ class ShellViewModel internal constructor(
     }
     private fun branchDeletionClosed(deleted: BranchDeleted?, uncertain: Boolean) {
         if (disposed) return
-        publish(mutable.value.copy(deletionActive = false))
         val notice = when {
             uncertain -> "Deletion could not be confirmed and may already have completed. Saved timelines refreshed from local storage."
             deleted != null -> "Timeline removed. Showing the retained saved history."
             else -> "Saved timelines refreshed from local storage."
         }
-        savedOperation(notice) { gateway.reconcileSaved() }
+        refreshAfterDeletion(deleted != null, uncertain, notice)
     }
 
     fun openDeletion(rendered: ShellState = mutable.value) {
@@ -253,33 +252,52 @@ class ShellViewModel internal constructor(
         publish(before.copy(deletionActive = true))
         controller.open(root)
     }
-    private fun deletionClosed(deleted: StoryDeleted?) {
+    private fun deletionClosed(deleted: StoryDeleted?, uncertain: Boolean) {
         if (disposed) return
-        publish(mutable.value.copy(deletionActive = false))
-        savedOperation(if (deleted == null) "Saved-story library refreshed." else "Story and all its timelines deleted.") {
-            gateway.reconcileSaved()
+        val notice = when {
+            uncertain -> "Deletion could not be confirmed. Check the refreshed library before trying again."
+            deleted != null -> "Story and all its timelines deleted."
+            else -> "Saved-story library refreshed."
         }
+        refreshAfterDeletion(deleted != null, uncertain, notice)
     }
 
-    fun openArchive() = openArchive(mutable.value)
+    private fun refreshAfterDeletion(confirmed: Boolean, uncertain: Boolean, notice: String) {
+        val before = mutable.value
+        if (confirmed || uncertain) {
+            // Losing the acknowledgment can happen after commit. Clear cached history
+            // before I/O. Only an authoritative refresh may reveal a surviving scope.
+            publish(ShellState(busy = true, persistent = true,
+                deletionRefresh = if (confirmed) DeletionRefresh.CONFIRMED else DeletionRefresh.UNCONFIRMED,
+                mode = before.mode, potionOwner = "", storageLocation = before.storageLocation,
+                schemaVersion = before.schemaVersion, databaseSchemaVersion = before.databaseSchemaVersion))
+            navigationUpdates?.trySend(null)
+        } else publish(before.copy(deletionActive = false))
+        savedOperation(notice) { checkNotNull(gateway.reconcileSaved()) }
+    }
+
+    // Selection-free import requires the explicit control on a confirmed Library frame.
+    fun openArchive() {
+        val current = mutable.value
+        if (current.selectedStory != null) openArchive(current)
+    }
 
     fun openArchive(rendered: ShellState) {
         val before = mutable.value
-        if (before !== rendered || disposed || workflowBlocksActions() || before.archiveActive ||
-            before.deletionActive || before.busy || before.recoveryRequired || !before.persistent) return
+        if (before !== rendered || disposed || workflowBlocksActions() || !before.canOpenArchive) return
         val controller = archiveController ?: return
-        val story = before.selectedStory ?: return
         diagnosticController.dismiss()
         recordController.dismiss()
         invalidateForkContext()
         publish(before.copy(archiveActive = true))
-        controller.open(story)
+        controller.open(before.selectedStory, before.stories)
     }
     private fun archiveClosed(imported: ArchiveImported?) {
         if (disposed) return
-        publish(mutable.value.copy(archiveActive = false))
+        val unselected = mutable.value.selectedStory == null
+        publish(mutable.value.copy(archiveActive = false, catalogRefreshPending = unselected && imported == null))
         savedOperation(if (imported == null) "Saved-story library refreshed." else "Imported story opened from accepted history.") {
-            val saved = gateway.snapshot() ?: return@savedOperation null
+            val saved = if (unselected) gateway.unselectedCatalog() else checkNotNull(gateway.snapshot())
             if (imported == null) saved else {
                 val selected = saved.stories.firstOrNull { it.story == imported.story && it.branch == imported.branch }
                     ?: error("Imported story unavailable")
@@ -372,6 +390,7 @@ class ShellViewModel internal constructor(
             playerProfile = saved.playerProfile?.detachedCopy(),
             textProvider = saved.textProvider,
             recoveryRequired = false, checkingCancellation = false, localRestartRequired = false,
+            deletionRefresh = null, catalogRefreshPending = false,
             notice = if (saved.selectionRestoreUnavailable)
                 "Previously selected timeline is unavailable. Review the library before sending." else notice,
         )
@@ -392,11 +411,17 @@ class ShellViewModel internal constructor(
             try {
                 val saved = operation()
                 if (!disposed && ticket == generation && saved != null) publish(publishSaved(saved, notice))
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
+            } catch (failure: Exception) {
+                // A cancelled read on the current view is still an unconfirmed
+                // outcome. A replaced owner or disposed view must not publish it.
                 if (!disposed && ticket == generation) publish(mutable.value.savedRecoveryFailure(
-                    failure, "Saved progress could not be confirmed. Retry recovery; existing saves are retained.",
+                    failure, when {
+                        failure !is CancellationException -> "Saved progress could not be confirmed. Retry recovery; existing saves are retained."
+                        checkingCancellation -> "Cancellation could not be confirmed. Choose Recover saved progress and check the last reply before sending again."
+                        else -> "Loading saved progress was interrupted. Choose Recover saved progress to try again."
+                    },
                 ))
+                if (failure is CancellationException) throw failure
             } finally {
                 if (!disposed && ticket == generation) publish(mutable.value.copy(busy = false, checkingCancellation = false, responseOwner = null))
             }
@@ -422,7 +447,12 @@ class ShellViewModel internal constructor(
         if (!disposed && !workflowBlocksActions() && !before.busy && !before.archiveActive &&
             !before.deletionActive && !before.localRestartRequired && gateway.durable) {
             savedOperation("Saved progress recovered.") {
-                val saved = if (before.storageLocation == null) gateway.initialize() else gateway.recoverSaved()
+                val saved = when {
+                    before.deletionRefreshPending -> gateway.reconcileSaved()
+                    before.catalogRefreshPending -> gateway.unselectedCatalog()
+                    before.storageLocation == null -> gateway.initialize()
+                    else -> gateway.recoverSaved()
+                }
                 checkNotNull(saved)
             }
         }
@@ -517,6 +547,10 @@ class ShellViewModel internal constructor(
 
     fun nextRecordPage(rendered: StoryRecordState) {
         if (isCurrentRecordPage(rendered)) nextRecordPage()
+    }
+
+    internal fun previousRecordPage(rendered: StoryRecordState) {
+        if (isCurrentRecordPage(rendered)) recordController.previous()
     }
 
     fun firstRecordPage(rendered: StoryRecordState) {
@@ -639,7 +673,16 @@ class ShellViewModel internal constructor(
                     if (result is DemoResult.Accepted) DiagnosticOutcome.ACCEPTED else DiagnosticOutcome.REJECTED,
                     elapsedMillis(start), if (result is DemoResult.Rejected) DiagnosticError.fromNative(result.category) else DiagnosticError.NONE)
             } catch (cancelled: CancellationException) {
-                if (!disposed) diagnosticLog.record(DiagnosticPhase.PREPARE, DiagnosticOutcome.CANCELLED, elapsedMillis(start))
+                // Explicit Cancel retires this ticket and starts its own reconciliation.
+                // Only an interrupted current owner needs to offer recovery here.
+                if (!disposed && ticket == generation && gateway.durable) {
+                    publish(before.savedRecoveryFailure(cancelled,
+                        "The turn was interrupted. Choose Recover saved progress and check the last reply before sending again."))
+                }
+                if (!disposed) diagnosticLog.record(
+                    if (committing) DiagnosticPhase.COMMIT else DiagnosticPhase.PREPARE,
+                    if (committing) DiagnosticOutcome.UNKNOWN else DiagnosticOutcome.CANCELLED,
+                    elapsedMillis(start))
                 throw cancelled
             } catch (failure: Exception) {
                 if (!disposed) diagnosticLog.record(if (committing) DiagnosticPhase.COMMIT else DiagnosticPhase.PREPARE,
@@ -687,8 +730,7 @@ class ShellViewModel internal constructor(
                         if (!disposed) diagnosticLog.record(DiagnosticPhase.CANCEL,
                             DiagnosticOutcome.COMPLETED, elapsedMillis(start))
                     }
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
+                } catch (failure: Exception) {
                     if (!disposed) diagnosticLog.record(DiagnosticPhase.CANCEL,
                         DiagnosticOutcome.UNKNOWN, elapsedMillis(start),
                         if (failure is WorkspaceFailure) DiagnosticError.fromNative(failure.category)
@@ -780,6 +822,18 @@ class ShellViewModel internal constructor(
 private fun ShellState.savedRecoveryFailure(failure: Exception, fallback: String): ShellState {
     val restart = failure is LocalInferenceUncertain
     val notice = when {
+        deletionRefresh == DeletionRefresh.UNCONFIRMED -> when {
+            restart -> "Deletion may already have completed. Restart LocalLore to check the library."
+            failure is WorkspaceFailure && failure.category == "Full" ->
+                "Deletion may already have completed. Free storage space, then choose Recover saved progress."
+            else -> "Deletion may already have completed. Choose Recover saved progress to check the library."
+        }
+        deletionRefresh == DeletionRefresh.CONFIRMED -> when {
+            restart -> "Deletion completed. Restart LocalLore to refresh the library."
+            failure is WorkspaceFailure && failure.category == "Full" ->
+                "Deletion completed. Free storage space, then choose Recover saved progress to refresh the library."
+            else -> "Deletion completed. The library could not refresh. Choose Recover saved progress to try again."
+        }
         restart -> "The outcome could not be confirmed. Restart LocalLore completely, then open the same story and timeline and check saved history before sending again."
         failure is WorkspaceFailure && failure.category == "Full" ->
             "Local storage is full. Free space, then retry recovery. Saved progress is retained."

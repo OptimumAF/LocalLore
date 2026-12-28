@@ -628,6 +628,86 @@ for (const [label, mutate] of [
         "trace status does not grant a story-lab spectator maintenance access",
     );
 }
+{
+    const actorContext = context({
+        actorRoot: "lab-root",
+        observer: "omniscient",
+    });
+    const t = transport(),
+        controller = new Controller(t.invoke);
+    const binding = "a".repeat(64);
+    const choices = [
+        { observer: "mira", label: "Mira" },
+        { observer: actorContext.player, label: "Hero" },
+    ];
+    controller.contextChanged(actorContext);
+    const render = () =>
+        renderToStaticMarkup(
+            createElement(MemoryMaintenancePanel, {
+                maintenance: controller,
+                context: actorContext,
+            }),
+        );
+    t.queue.push({
+        version: 1,
+        kind: "memory_actors",
+        root: actorContext.actorRoot,
+        session: actorContext.session,
+        scope: actorContext.scope,
+        expected_head: actorContext.expected_head,
+        summary_version: 3,
+        menu: { binding, choices },
+    });
+    await controller.readActors();
+    check(
+        !render().includes("Selected memory actor"),
+        "no actor job asserted before selection",
+    );
+    const actorDone = (slot) => {
+        const operation = done(actorContext, "status", job("complete"));
+        return {
+            ...operation,
+            result: {
+                ...operation.result,
+                kind: "actor_memory_maintenance",
+                actor: {
+                    observer: choices[slot].observer,
+                    summary_version: 3,
+                },
+                actor_selection: { binding, slot },
+            },
+        };
+    };
+    controller.selectActor(0);
+    t.queue.push(actorDone(0));
+    await controller.act("status");
+    const npc = render();
+    check(
+        npc.includes("<code>omniscient</code> (lab)") &&
+            npc.includes("<code>mira</code> (character)") &&
+            npc.includes("Character maintenance job.") &&
+            npc.includes("<dd>complete</dd>") &&
+            !npc.includes("may supply verified history"),
+        "a completed character job is distinct from inspection observer and player generation",
+    );
+    controller.selectActor(1);
+    check(
+        !render().includes("<dd>complete</dd>"),
+        "actor switch clears the preceding job readout",
+    );
+    t.queue.push(actorDone(1));
+    await controller.act("status");
+    const player = render();
+    check(
+        player.includes("<code>imported-hero</code> (player)") &&
+            player.includes("<dd>complete</dd>") &&
+            player.includes("may supply verified history") &&
+            player.includes(
+                "Check recorded context coverage on the accepted turn when available.",
+            ),
+        "the actual player job is a candidate for generation, with receipt evidence still required",
+    );
+}
 await writeFile(
     path.join(directory, "memory-maintenance-mock-summary.json"),
     JSON.stringify(

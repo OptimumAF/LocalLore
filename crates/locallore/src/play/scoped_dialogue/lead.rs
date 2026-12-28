@@ -299,13 +299,16 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
             return Some(Lead {
                 view: View::Sightline,
                 speaker,
+                // Use the same addressed question we validated. Repeating
+                // the greeting in the speaker's prompt can draw a third-person
+                // stage direction. The request retains the original text.
                 topic: view,
                 #[cfg(feature = "host")]
                 described: false,
                 #[cfg(feature = "host")]
                 prior: String::new(),
                 #[cfg(feature = "host")]
-                words: text,
+                words: player_text,
             });
         }
     }

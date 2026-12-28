@@ -2749,15 +2749,20 @@ pub(super) fn interval_question(
     let cue = cues.next().filter(|_| cues.next().is_none())
         .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
             || asks_when && {
-                relevant(&format!("{event} in {amount} {scale}")) == Some(true)
+                let timing = if event.ends_with(" open") {
+                    format!("The opening for visitors to enter is in {amount} {scale}")
+                } else {
+                    format!("{event} in {amount} {scale}")
+                };
+                relevant(&timing) == Some(true)
             });
     if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
         // Generate a short retrospective clause separately. A free
         // retelling can update a duration that was only ever an estimate.
         let estimate = format!("{amount} {scale} until {event}").to_lowercase();
         if estimate.chars().all(|c| c.is_alphanumeric() || c == ' ') {
-            let prompt = format!("You are {}. Someone asks {}. Describe how much time there was at the start. Report this estimate in past tense: {}. One brief sentence.",scene.speaker, json!(draft),json!(estimate));
-            let pattern = format!(r"^[A-Z][a-z]{{0,10}}( [a-z]{{1,10}}){{0,2}} (was|were|had) {estimate}[.]$");
+            let prompt = format!("You are {}. Use we as the subject and the past tense of have to report this old estimate: {}. One sentence.",scene.speaker,json!(estimate));
+            let pattern = format!(r"^(We|There|It|The estimate) (was|were|had) {estimate}[.]$");
             if let Ok(raw) = generate(Generation {
                 role: Role::Narrator, prompt,
                 schema: Some(json!({"type":"object","additionalProperties":false,
@@ -2767,8 +2772,7 @@ pub(super) fn interval_question(
                 let value: Value = serde_json::from_str(&raw).ok()?;
                 let line = value["text"].as_str()?;
                 let prefix = line.strip_suffix('.')?.strip_suffix(&estimate)?;
-                if matches!(prefix.split_whitespace().last(), Some("was" | "were" | "had"))
-                    && !tokens(&prefix.to_lowercase()).any(|w| w == "not" || estimate.split_whitespace().take(2).any(|part| part == w))
+                if matches!(prefix, "We had " | "There were " | "It was " | "The estimate was ")
                     && !scene.assigns_self_as_other(line) && scene.unsupported_object(draft, line).is_none() {
                     let wire = json!({"act":"respond","original":draft,"line":line});
                     return Some((format!("Open scene: {wire}"), "Recall a time estimate"));

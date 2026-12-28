@@ -497,6 +497,11 @@ impl CreatorVoiceContext {
         self.character.opening_belongs_to_speaker
     }
 
+    pub fn unrestricted_opening_view(&self) -> Option<&str> {
+        if !self.character.perception_limits.is_empty() { return None; }
+        self.first_turn_opening()
+    }
+
     pub fn first_turn_opening(&self) -> Option<&str> {
         if !self.opening_voice_eligible {
             return None;

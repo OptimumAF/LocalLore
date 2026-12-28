@@ -2656,6 +2656,38 @@ pub(super) fn interval_question(
             "minute" | "second" | "hour" | "day"
         )
     };
+    // Ask about an event indirectly, without having to repeat its
+    // authored name. The model can connect the question to a shared
+    // notice, never supply a clock value or a permission on its own.
+    let asks_when = (words.first() == Some(&"when") || words.starts_with(&["what", "time"]))
+        && !words.iter().any(|w| matches!(*w, "if" | "and" | "or" | "instead" | "should" | "would"))
+        && !question.contains([',', ':', '"']);
+    let mut relevant = |note: &str| -> Option<bool> {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt: format!("The visitor asks: {}. The only time notice is: {}. Is the visitor asking about the event on that notice, even indirectly? An opening tells us when guests may enter, never when it closes or when unrelated things happen. Choose same event or different event.", json!(draft), json!(note)),
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"event":{"enum":["different event","same event"]}},"required":["event"]})),
+            max_tokens: 18,
+        }).ok()?;
+        Some(serde_json::from_str::<Value>(&raw).ok()?["event"] == "same event")
+    };
+    if asks_when {
+        let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
+            let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
+            event.split_whitespace().count() >= 2 && !fact.contains([',', ';'])
+                && !tokens(&event.to_lowercase()).any(|w| matches!(w, "if" | "not" | "may" | "might"))
+                && (matches!(time, "one" | "two" | "three" | "four" | "five" | "six" | "seven"
+                    | "eight" | "nine" | "ten" | "eleven" | "twelve" | "noon" | "midnight")
+                    || time.split_once(':').is_some_and(|(h,m)| h.parse::<u8>().is_ok_and(|n| n < 24)
+                        && m.len() == 2 && m.parse::<u8>().is_ok_and(|n| n < 60)))
+        });
+        if let Some(note) = notices.next() {
+            if notices.next().is_some() || !relevant(note)? { return None; }
+            let wire = json!({"act":"respond","original":draft,"basis":note,"line":note});
+            return Some((format!("Open scene: {wire}"), "Recall the posted time"));
+        }
+    }
     let duration = matches!(
         words.as_slice(),
         ["how", "long", ..] | ["how", "much", "time", ..]
@@ -2673,7 +2705,7 @@ pub(super) fn interval_question(
     };
     let interval = duration && words.iter()
         .any(|w| matches!(*w, "before" | "until" | "till" | "left" | "remaining"));
-    if !(interval || schedule.is_some())
+    if !(asks_when || interval || schedule.is_some())
         || question.contains([',', ':'])
         || words
             .iter()
@@ -2705,7 +2737,9 @@ pub(super) fn interval_question(
             Some((event, amount, scale, anchor))
         });
     let cue = cues.next().filter(|_| cues.next().is_none())
-        .filter(|(_, _, _, subject)| interval || words.contains(&subject.to_lowercase().as_str()));
+        .filter(|(event, _, _, subject)| interval || words.contains(&subject.to_lowercase().as_str())
+            || asks_when && relevant(event) == Some(true));
+    if asks_when && cue.is_none() && schedule.is_none() { return None; }
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))

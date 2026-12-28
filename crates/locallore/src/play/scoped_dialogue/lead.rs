@@ -164,7 +164,6 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
     let comparison = !draft.contains(['?', ';', '!', '"', '“', '\n'])
         && query.len() >= 3
         && matches!(query.first()?.as_str(), "the" | "that" | "it" | "this");
-    let mut picture = None;
     let mut report = None;
     for turn in engine.receipts().iter().rev().take(4) {
         let play = turn.play()?;
@@ -197,25 +196,26 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
             report = Some(words);
             break;
         }
-        if !comparison || picture.is_some() {
+        if !comparison {
             return None;
         }
-        picture = Some(text);
-    }
-    let report = report?;
-    let action = if comparison { picture? } else { draft };
-    let subject = drawing_subject(action, speaker)?;
-    let familiar = report
-        .iter()
-        .skip(2)
-        .any(|v| v.trim_end_matches('s') == subject.trim_end_matches('s'));
-    if comparison {
+        // The witness can discuss a detail in a player-supplied
+        // drawing without either party having seen the original.
+        drawing_subject(text, speaker)?;
         let at = query.iter().rposition(|w| w == "the").unwrap_or(0);
         let detail = query
             .get(at + 1)
             .filter(|w| w.len() >= 3 && w.chars().all(char::is_alphabetic))?;
         return Some((View::Comparison, detail.clone()));
     }
+    if comparison {
+        return None;
+    }
+    let subject = drawing_subject(draft, speaker)?;
+    let familiar = report?
+        .iter()
+        .skip(2)
+        .any(|v| v.trim_end_matches('s') == subject.trim_end_matches('s'));
     Some((
         if familiar {
             View::Sketch

@@ -245,19 +245,28 @@ export function resolveGoalTurn(
     if (modelLoaded && world.people.length === 1) {
         const witness = world.people[0].toLowerCase();
         const picture =
-            /^i (?:draw|sketch|trace|illustrate) [^?!;."“\n]+\.?$/i.test(text) &&
+            /^i (?:draw|sketch|trace|illustrate) [^?!;."“\n]+\.?$/i.test(
+                text,
+            ) &&
             !/\b(?:and|then|while|unless|if|not|never)\b/i.test(text) &&
-            (!/^i trace /i.test(text) || /\b(?:on|onto|in) /i.test(text) || asked === witness) &&
+            (!/^i trace /i.test(text) ||
+                /\b(?:on|onto|in) /i.test(text) ||
+                asked === witness) &&
             Array.from(text.matchAll(/\bfor (\w+)/gi)).every(
                 (match) => match[1].toLowerCase() === witness,
             );
         const recall =
-            /^(?:\w+, )?what did i (?:show|draw|sketch|trace|illustrate)(?: (?:you|here|earlier|before|again))*\?$/i.test(text) &&
+            /^(?:\w+, )?what did i (?:show|draw|sketch|trace|illustrate)(?: (?:you|here|earlier|before|again))*\?$/i.test(
+                text,
+            ) &&
             (!text.includes(",") ||
                 text.split(",")[0].toLowerCase() === witness);
         if (picture || recall)
             return {
-                intent: { kind: "dialogue", value: { text, audience: [witness] } },
+                intent: {
+                    kind: "dialogue",
+                    value: { text, audience: [witness] },
+                },
             };
     }
     if (

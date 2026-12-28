@@ -42,7 +42,7 @@ pub use evidence::{colour_term, tactile_comparison, texture_term};
 
 #[path = "creator_wayfinding.rs"]
 mod wayfinding;
-pub use wayfinding::{WayfindingIntent, WayfindingReading, WayfindingScene};
+pub use wayfinding::{DialogueFocus, DialogueReference, WayfindingIntent, WayfindingReading, WayfindingScene};
 
 /// A standalone question about the speaker's stake can use their known agenda.
 /// A different person's stake stays with the ordinary evidence and dialogue paths.
@@ -1818,6 +1818,7 @@ struct WitnessedLine {
     turn: Option<WitnessedTurn>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct WitnessedTurn {
     pub original: Scope,
     pub player: String,

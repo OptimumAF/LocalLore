@@ -3774,8 +3774,12 @@ impl Engine {
                         && turn.ending.is_none() && turn.stats.is_empty() && turn.scenes.is_empty()
                         && turn.notes.is_empty()
                         && (turn.gameplay.is_empty() || matches!(turn.gameplay.as_slice(), [g]
-                            if g.kind == CreatorGameplayKind::Lead && g.title == "Scene conversation"
-                                && g.agreement.is_none())))
+                            if g.kind == CreatorGameplayKind::Lead
+                                && (g.title == "Scene conversation" && g.agreement.is_none()
+                                    // Quoting this very promise cannot perform it or cancel
+                                    // a hold. Never cross a report about a different job.
+                                    || role.step == "accept" && g.title == "Work account"
+                                        && g.agreement == Some(role.source)))))
             {
                 break;
             }

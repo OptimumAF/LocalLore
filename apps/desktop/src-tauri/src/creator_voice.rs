@@ -784,10 +784,11 @@ pub(crate) async fn creator_turn_voice_for_player(
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
                 if let Some(detail) = context.attempt_detail().filter(|_| next_move.is_none()) {
-                    request.prompt = if let Some((_, task)) = detail.split_once(" witnessed you ") {
+                    let task = detail.split_once(" witnessed you ").map(|(_, task)| task.trim_end_matches('.'));
+                    request.prompt = if let Some(task) = task {
                         format!(
-                            "After watching a friend {}, ask them what they noticed. Refer to that specific object. One short spoken question. JSON text only.",
-                            task.trim_end_matches('.')
+                            "You watched me {}. Ask me a question about it now. Address me as you. Include the object. Return just one short question as JSON text.",
+                            task
                         )
                     } else {
                         format!(
@@ -795,9 +796,13 @@ pub(crate) async fn creator_turn_voice_for_player(
                             context.speaker(), context.speaking_style(), json!(detail)
                         )
                     };
+                    let pattern = task.and_then(|s| s.split_whitespace().last())
+                        .filter(|s| s.len() >= 3 && s.chars().all(|c| c.is_ascii_alphabetic()))
+                        .map(|noun| format!(r"^[^?!.\n]{{4,88}} {noun}[^?!.\n]{{0,42}}[?]$"))
+                        .unwrap_or_else(|| r"^[^?!.\n]{8,140}[?]$".to_owned());
                     request.schema = Some(json!({
                         "type":"object", "additionalProperties":false,
-                        "properties":{"text":{"type":"string","pattern":r"^[^?!.\n]{8,140}[?]$"}},
+                        "properties":{"text":{"type":"string","pattern":pattern}},
                         "required":["text"]
                     }));
                 } else if let Some(topic) = context.missing_action_subject().filter(|_| use_dialogue_retry && !context.shared_audience()) {
@@ -4282,6 +4287,11 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     } else if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
+    } else if let Some(motion) = context.witnessed_result().and_then(|result| {
+        result.detail.strip_prefix(context.speaker())?.strip_prefix(" witnessed ")?;
+        result.demonstration.as_deref()
+    }) {
+        format!("Someone asks {}. You saw this yourself: {}. Describe only what you saw in one short first-person sentence. Keep the action and object in those words. Speak directly to the visitor as you. Return JSON text.",json!(context.player_words()),json!(motion))
     } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {
         let prompt = format!("You are {}. The visitor told you: {}. Now they ask: {}. Tell them what they said they did. Change I to you and my to your. Keep each object and its parts together. Use the past tense. No added details.", context.speaker(),json!(result.detail),json!(context.player_words()));
         return Some(Generation {

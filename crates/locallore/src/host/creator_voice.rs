@@ -3535,6 +3535,27 @@ fn shared_character_context(
             for event in prior.events().iter().filter(|event| visible(event)) {
                 let Effect::CreatorDialogue(effects) = event.outcome() else { continue; };
                 for effect in effects.gameplay.iter().filter(|effect| effect.source == event.sequence()) {
+                    // For an objectless question the immediately preceding
+                    // receipt is the whole search space. A verified deed is
+                    // stronger than the player's account, but only a direct
+                    // witness can supply it. Never lift the proposed method
+                    // or an excluded instrument out of the raw message.
+                    if question.immediate() && effects.gameplay.len() == 1
+                        && effect.kind == CreatorGameplayKind::Performed
+                        && effect.title == "Action witnessed"
+                    {
+                        let deed = effect.detail.strip_prefix(&actor.name)?
+                            .strip_prefix(" witnessed ")?.strip_suffix('.')?;
+                        if deed.starts_with("you ") && deed.len() <= 140 {
+                            return Some(WitnessedResult {
+                                source: event.sequence(),
+                                detail: effect.detail.clone(),
+                                practical: false,
+                                demonstration: Some(deed.to_string()),
+                                player_account: false,
+                            });
+                        }
+                    }
                     observed |= effect.kind == CreatorGameplayKind::Lead
                         && matches!(effect.title.as_str(), "Shared observation" | "Player claim");
                     discussion |= effect.kind == CreatorGameplayKind::Lead && effect.title == "Scene conversation";

@@ -2130,14 +2130,17 @@ pub(super) fn own_event(
                 || predicate.strip_suffix('s').zip(action.strip_suffix("ed"))
                     .is_some_and(|(a, b)| a == b),
         };
-        let object: Vec<_> = clause.take_while(|w| !connective(w) || matches!(*w, "a" | "an" | "the"))
-            .collect();
-        let single = rest.iter().filter(|w| key(w) && **w != "holding").count() == 1
-            && object.last().is_some_and(|w| anchors.contains(w));
+        let head = clause.take_while(|w| {
+            (!connective(w) || matches!(*w, "a" | "an" | "the"))
+                && !matches!(*w, "from" | "with" | "for" | "into" | "beside")
+        }).last();
+        let object_matches = head.is_some_and(|w| anchors.contains(w))
+            && rest.iter().filter(|w| key(w) && **w != "holding")
+                .all(|w| anchors.contains(w));
         if holding.is_some() {
-            relevant && single
+            relevant && object_matches
         } else {
-            anchors.len() >= 2 || relevant && single
+            anchors.len() >= 2 || relevant && object_matches
         }
     });
     let fact = facts.next()?;

@@ -2832,7 +2832,11 @@ pub(super) fn interval_question(
         {
             return None;
         }
-        format!("You are {}. They ask {}. You don't know the timing of that activity. Respond directly in your own voice in one short sentence. Name the activity from {} and express uncertainty about when. No guesses or commitments.", scene.speaker, json!(draft), json!(event))
+        if words.first() == Some(&"what") {
+            format!("Speak as {}. The visitor asks for the start time of {}. Answer in first person. Mention the event and make clear that only its exact time is unknown to you. One short sentence.", scene.speaker, json!(event))
+        } else {
+            format!("You are {}. They ask {}. You don't know the timing of that activity. Respond directly in your own voice in one short sentence. Name the activity from {} and express uncertainty about when. No guesses or commitments.", scene.speaker, json!(draft), json!(event))
+        }
     } else {
         let target = words
             .iter()
@@ -2841,48 +2845,60 @@ pub(super) fn interval_question(
             .unwrap_or_else(|| "the next event".to_owned());
         format!("Speak as {}. The visitor wants to know the time left before {}. Say that you are unsure when it will happen. One short sentence about the timing only.",scene.speaker,json!(target))
     };
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt,
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^,;.!?\n]{8,86}[.]$"}},"required":["text"],"additionalProperties":false})),
-        max_tokens: 68,
-    }).ok()?;
-    let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
-    let lower = line.to_lowercase();
-    let reply: Vec<_> = tokens(&lower).collect();
-    if super::spoken_question::names_another_place(scene, draft, &line) {
-        return None;
-    }
-    if let Some((_, amount, scale, subject)) = cue {
-        if !reply.windows(2).any(|pair| {
-            (pair[0].eq_ignore_ascii_case(amount)
-                || matches!(amount, "a" | "an") && pair[0] == "one")
-                && pair[1].eq_ignore_ascii_case(scale)
-        }) || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
+    let mut answer = |prompt: String| -> Option<String> {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^,;.!?\n]{8,86}[.]$"}},"required":["text"],"additionalProperties":false})),
+            max_tokens: 68,
+        }).ok()?;
+        let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+        let lower = line.to_lowercase();
+        let reply: Vec<_> = tokens(&lower).collect();
+        if super::spoken_question::names_another_place(scene, draft, &line) {
+            return None;
+        }
+        if let Some((_, amount, scale, subject)) = cue {
+            if !reply.windows(2).any(|pair| {
+                (pair[0].eq_ignore_ascii_case(amount)
+                    || matches!(amount, "a" | "an") && pair[0] == "one")
+                    && pair[1].eq_ignore_ascii_case(scale)
+            }) || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
+                || !reply
+                    .iter()
+                    .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
+                || reply.iter().filter(|w| unit(w)).count() != 1
+            {
+                return None;
+            }
+        } else if schedule.is_some() && (unrelated_notice && !reply.iter().any(|w| topic.contains(w))
+            || line.contains(['—', '–'])
+            || reply.iter().any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
+            || reply.windows(2).any(|w| w[0] == "at" && !words.contains(&w[1])))
+            || reply.iter().any(|w| unit(w) || w.chars().any(char::is_numeric))
             || !reply
                 .iter()
-                .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
-            || reply.iter().filter(|w| unit(w)).count() != 1
+                .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))
+                && !reply
+                    .windows(2)
+                    .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
+            || !reply.iter().any(|w| {
+                matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
+                    || schedule.is_none() && w.len() >= 4 && words.contains(w)
+            })
         {
             return None;
         }
-    } else if schedule.is_some() && (unrelated_notice && !reply.iter().any(|w| topic.contains(w))
-        || reply.iter().any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
-        || reply.windows(2).any(|w| w[0] == "at" && !words.contains(&w[1])))
-        || reply.iter().any(|w| unit(w) || w.chars().any(char::is_numeric))
-        || !reply
-            .iter()
-            .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))
-            && !reply
-                .windows(2)
-                .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
-        || !reply.iter().any(|w| {
-            matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
-                || schedule.is_none() && w.len() >= 4 && words.contains(w)
-        })
-    {
-        return None;
-    }
+        Some(line)
+    };
+    // Retry an incomplete or echoed answer with just the subject of
+    // the actual question. No time value is supplied or silently guessed.
+    let line = answer(prompt).or_else(|| {
+        if cue.is_some() || schedule.is_none() {
+            return None;
+        }
+        answer(format!("Speak as {}. The only thing you do not know is the time. The activity is {}. Say so in first person using that subject and the word time or when. A single brief sentence. Do not add a second thought.", scene.speaker, json!(topic.join(" "))))
+    })?;
     let wire = json!({"act":"respond","original":draft,"line":line});
     Some((format!("Open scene: {wire}"), "Ask about time remaining"))
 }

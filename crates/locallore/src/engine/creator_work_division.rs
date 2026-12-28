@@ -1998,8 +1998,28 @@ impl Engine {
         {
             return None;
         }
+        // A contrast supplies exactly one target. Resolve both phrases
+        // from the player's text, never a target invented by the speaker.
         let lower = normalized(answer.trim().trim_end_matches(['.', '!']));
-        let object = lower.strip_suffix(" please").unwrap_or(&lower);
+        let chosen = lower.split_once([',', '—', '–']).and_then(|(a, b)| {
+            let (a, b) = (a.trim(), b.trim());
+            let (positive, negative) = match (a.strip_prefix("not "), b.strip_prefix("not ")) {
+                (Some(n), None) => (b, n),
+                (None, Some(n)) => (a, n),
+                _ => return None,
+            };
+            let rejected = Self::inspection_object(negative)?;
+            let target = Self::inspection_object(positive)?;
+            (rejected != target).then_some(target)
+        });
+        let object = chosen.or_else(|| Self::inspection_object(&lower))?;
+        let verb = work_terms(task).into_iter().next()?;
+        let prep = if verb == "look" { " at" } else { "" };
+        Some(format!("{verb}{prep} {object}"))
+    }
+
+    fn inspection_object(lower: &str) -> Option<&str> {
+        let object = lower.strip_suffix(" please").unwrap_or(lower);
         let object = if object.len() < lower.len() {
             object.strip_suffix(',').unwrap_or(object)
         } else {
@@ -2015,9 +2035,13 @@ impl Engine {
         {
             return None;
         }
-        let verb = work_terms(task).into_iter().next()?;
-        let prep = if verb == "look" { " at" } else { "" };
-        Some(format!("{verb}{prep} {object}"))
+        Some(object)
+    }
+
+    /// A lone exclusion can inform a follow-up question, never a duty.
+    pub fn inspection_exclusion(answer: &str) -> Option<String> {
+        let line = normalized(answer.trim().trim_end_matches(['.', '!']));
+        Self::inspection_object(line.strip_prefix("not ")?).map(str::to_owned)
     }
 
     /// The previous question may still be missing its target. A negative
@@ -2066,8 +2090,8 @@ impl Engine {
                     || Self::handoff_tail(cue).is_some_and(|tail|
                         matches!(tail.trim(), "" | "now" | "please")))
         })
-            || line.strip_prefix("not ")
-                .is_some_and(|object| Self::clarified_inspection(request, reply, object).is_some())
+            || Self::inspection_exclusion(&line)
+                .is_some_and(|object| Self::clarified_inspection(request, reply, &object).is_some())
     }
 
     pub fn is_visual_inspection(task: &str) -> bool {

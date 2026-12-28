@@ -128,6 +128,70 @@ pub(super) fn perspective(
     None
 }
 
+/// A quote can be true of last night without identifying who has a job
+/// now. If the scene has no account of that activity, let the speaker
+/// acknowledge the gap before offering unrelated historical quotations.
+pub(super) fn unidentified_actor(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = opening_question::question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    let activity = ["who is ", "who's ", "who’s ", "who are "].iter()
+        .find_map(|prefix| question.strip_prefix(prefix))?;
+    let (verb, object) = activity.split_once(' ')?;
+    let stem = verb.strip_suffix("ing")?;
+    let topic = object.split_whitespace().last()?;
+    let stem = stem.chars().next_back().and_then(|c| stem.strip_suffix(c).filter(|s| s.ends_with(c)))
+        .unwrap_or(stem);
+    if stem.len() < 3 || topic.len() < 3 || matches!(topic, "that" | "this" | "them" | "him" | "her")
+        || !activity.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-'))
+        || activity.split_whitespace().any(|w| matches!(w, "and" | "or" | "if" | "going" | "instead"))
+        || scene.report_reply.is_some() || scene.situated_account.is_some()
+    {
+        return None;
+    }
+
+    // Defer to the normal attribution paths whenever evidence or an
+    // agreement could identify the actor. Use the speaker's view only.
+    let related = |source: &str| {
+        let source = source.to_lowercase();
+        source.split(['.', '!', '?', '\n']).any(|sentence|
+            sentence.split_once(stem).is_some_and(|(_, tail)| tail.contains(topic)))
+    };
+    if scene.opening_evidence.iter().chain(scene.current_place.iter())
+        .chain(&scene.own_scene_statements).chain(&scene.evidence)
+        .chain(&scene.recent).chain([&scene.own_persona]).any(|s| related(s))
+        || scene.division.as_ref().is_some_and(|r| related(&r.helper_task) || related(&r.player_task))
+    {
+        return None;
+    }
+    for attempt in 0..2 {
+        let prompt = if attempt == 0 {
+            format!("You are {}. {} A visitor asks {}. You cannot confirm who is {}. Reply in character in a single short sentence. Say what you don't know about that activity. Mention the subject, never name or appoint someone.", scene.speaker, scene.own_persona, json!(draft), activity)
+        } else {
+            format!("Someone asks {}. Answer in first person. Express uncertainty about who is {}. Keep the word {}. One sentence without names or guesses.", json!(draft), activity, topic)
+        };
+        let Some(line) = super::division::utter_with_minimum(prompt, 4, &mut generate) else { continue; };
+        let lower = line.to_lowercase().replace('’', "'");
+        // A negative answer can contain the entire question as an
+        // embedded clause. Require the qualifier before it instead of
+        // rejecting it as a bare echo of the player's words.
+        let Some((qualifier, answer)) = lower.split_once("who") else { continue; };
+        if !answer.contains(topic) || !line.ends_with('.') || line[..line.len()-1].contains(['.', '!', '?'])
+            || !["n't", "not ", "unsure", "no idea", "unclear"].iter().any(|w| qualifier.contains(w))
+            || scene.present_helpers.iter().any(|name| name.split_whitespace().next()
+                .is_some_and(|n| line.split(|c: char| !c.is_alphanumeric()).any(|w| w.eq_ignore_ascii_case(n))))
+            || scene.unsupported_object(draft, &line).is_some()
+        {
+            continue;
+        }
+        let wire = json!({"act":"respond","original":draft,"line":line});
+        return Some((format!("Open scene: {wire}"), "Ask about a current activity"));
+    }
+    None
+}
+
 /// Answer a factual identity question from this resident's own visible speech.
 pub(super) fn own_statement(
     scene: &WayfindingScene,

@@ -2005,11 +2005,15 @@ pub(super) fn own_event(
     if question.contains([',', ':', '"', '“', '”']) {
         return None;
     }
+    // A current handling question can be answered with a witnessed
+    // action, but it is not evidence that custody has stayed unchanged.
+    let holding = ["who is holding ", "who's holding ", "who’s holding "]
+        .iter().find_map(|p| question.strip_prefix(p));
     let words: Vec<_> = tokens(&question).collect();
     let ["who", action, rest @ ..] = words.as_slice() else {
         return None;
     };
-    if connective(action)
+    if connective(action) && holding.is_none()
         || rest.len() > 13
         || rest.iter().any(|w| {
             matches!(
@@ -2114,7 +2118,30 @@ pub(super) fn own_event(
             .skip(2)
             .filter(|w| key(w) && rest.contains(w))
             .collect();
-        anchors.len() >= 2
+        // One object word is sufficient when the action also matches
+        // and the noun belongs to the direct object, not the surroundings.
+        let mut clause = tokens(&plain).skip(1);
+        let predicate = clause.next().unwrap_or_default();
+        let handles = matches!(predicate, "holds" | "catches" | "lifts" | "carries");
+        let relevant = match holding {
+            Some(_) => handles,
+            None => predicate == "catches" && *action == "caught"
+                || predicate == "holds" && *action == "held"
+                || predicate.strip_suffix('s').zip(action.strip_suffix("ed"))
+                    .is_some_and(|(a, b)| a == b),
+        };
+        let head = clause.take_while(|w| {
+            (!connective(w) || matches!(*w, "a" | "an" | "the"))
+                && !matches!(*w, "from" | "with" | "for" | "into" | "beside")
+        }).last();
+        let object_matches = head.is_some_and(|w| anchors.contains(w))
+            && rest.iter().filter(|w| key(w) && **w != "holding")
+                .all(|w| anchors.contains(w));
+        if holding.is_some() {
+            relevant && object_matches
+        } else {
+            anchors.len() >= 2 || relevant && object_matches
+        }
     });
     let fact = facts.next()?;
     if facts.next().is_some() || fact.contains([',', ':', ';', '\n']) {
@@ -2127,6 +2154,8 @@ pub(super) fn own_event(
     let verb = verb.to_lowercase();
     let past = match verb.as_str() {
         "catches" => "caught".to_string(),
+        "holds" => "held".to_string(),
+        "carries" => "carried".to_string(),
         "puts" | "sets" => verb.strip_suffix('s')?.to_owned(),
         _ if verb.ends_with("ed") => verb,
         _ => {

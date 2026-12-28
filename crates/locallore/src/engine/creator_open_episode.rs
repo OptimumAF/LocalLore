@@ -10,6 +10,37 @@ pub(in crate::engine) mod keeping;
 pub(in crate::engine) mod expression;
 
 const PREFIX: &str = "Open scene: ";
+
+impl Engine {
+    /// A first-person admission of uncertainty can contain an entire
+    /// third-person question. Only the embedded clause may repeat it.
+    /// Keep role reversals, quoted instructions and extra claims out.
+    pub fn qualified_identity_reply(original: &str, line: &str) -> bool {
+        let Some(question) = original.trim().strip_suffix('?') else { return false; };
+        let Some(reply) = line.strip_suffix('.') else { return false; };
+        let question = question.to_lowercase().replace('’', "'");
+        let reply = reply.to_lowercase().replace('’', "'");
+        let Some(prefix) = reply.strip_suffix(&question).and_then(|s| s.strip_suffix(' ')) else {
+            return false;
+        };
+        let mut terms = question.split_whitespace();
+        let activity = match terms.next() {
+            Some("who") if matches!(terms.next(), Some("is" | "are")) => terms.next(),
+            Some("who's") => terms.next(),
+            _ => None,
+        };
+        activity.is_some_and(|v| v.ends_with("ing"))
+            && terms.next().is_some()
+            && question.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\''))
+            && !question.split_whitespace().any(|w| matches!(w, "i" | "you" | "my" | "your" | "me" | "we" | "our"))
+            && matches!(prefix.split_whitespace().next(), Some("i" | "i'm"))
+            && prefix.split_whitespace().count() <= 6
+            && prefix.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '\''))
+            && (prefix.ends_with(" unsure") || prefix.ends_with(" uncertain")
+                || prefix.split_whitespace().any(|w| w == "not" || w.ends_with("n't"))
+                    && matches!(prefix.split_whitespace().last(), Some("sure" | "know" | "tell" | "confirm" | "certain")))
+    }
+}
 pub(in crate::engine) fn is_wire(text: &str) -> bool {
     text.starts_with("Open scene: {")
 }
@@ -2177,6 +2208,7 @@ pub(in crate::engine) fn accept(
         };
         let response = tokenize(reaction);
         if request.len() >= 4 && response.windows(request.len()).any(|span| span == request)
+            && !Engine::qualified_identity_reply(&p.original, line)
             || actor.name.split_whitespace().next().is_some_and(|name| {
                 line.starts_with(&format!("{name},")) || line.starts_with(&format!("{name} "))
             })

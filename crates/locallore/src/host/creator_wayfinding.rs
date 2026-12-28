@@ -1605,7 +1605,9 @@ impl Host {
                                         .iter()
                                         .any(|form| form == line)
                                 });
-                            if !own_role {
+                            if !own_role && !(wire["act"] == "respond"
+                                && Engine::qualified_identity_reply(original, line))
+                            {
                                 return None;
                             }
                         }

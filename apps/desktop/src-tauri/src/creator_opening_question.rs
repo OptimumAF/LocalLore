@@ -2714,7 +2714,9 @@ pub(super) fn review_answer(
         } else {
             format!("You are {}. The visitor asks {}. {} Include {}. One short sentence.",scene.speaker,json!(draft),direction,json!(anchor))
         },
-        format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)),
+        if known == "estimate" && subject.distance > 1 {
+            format!("You are {}. You need the time to update your estimate. Tell the visitor what you need in one short sentence. Start with I. No numbers.",scene.speaker)
+        } else {        format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)) },
         format!("{} Fact: {}. {} Reply in ten words or fewer. Include {}.",scene.speaker,json!(reply),direction,json!(anchor)),
         format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
         format!("{}: {}. {} Only a spoken line. Include the {}.",scene.speaker,json!(reply),direction,if known == "schedule" { "scheduled time" } else { "missing information" }),
@@ -4487,6 +4489,25 @@ fn spoken_source(
         }
         let wire = json!({"act":"respond","original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), "Recall a request"));
+    }
+    // Asking about the basis calls for attribution, not a second attempt
+    // to act out the quote. A brief account can omit the claim entirely.
+    if subject != draft {
+        for prompt in [
+            format!("You heard {} speaking. Someone asks how you know. Reply in three words, naming who you heard. Start with I heard. No quotation.",actor),
+            format!("The source of your information is {}. You heard the speaker yourself. Answer {} in the first person, focusing on hearing {}.",actor,json!(draft),actor),
+        ] {
+            let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else { continue };
+            let lower = line.to_lowercase();
+            let mut words = tokens(&lower);
+            if !line.contains('?') && words.next() == Some("i") && words.next() == Some("heard")
+                && words.next() == Some(name.as_str())
+                && words.all(|w| matches!(w, "speak" | "speaking" | "myself" | "directly"))
+            {
+                let wire = json!({"act":"respond","original":draft,"line":line});
+                return Some((format!("Open scene: {wire}"), "Recall a spoken claim"));
+            }
+        }
     }
     let prompt = if subject != draft {
         format!("You heard {} say {}. Answer {} in the first person. Start with I heard {} say and quote the exact words. Do not suggest you saw it.", actor,json!(claim),json!(draft),actor)

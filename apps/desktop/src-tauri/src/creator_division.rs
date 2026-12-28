@@ -2059,7 +2059,16 @@ pub(super) fn answer_record(
     let first = recipient.split_whitespace().next()?;
     let own = role.step == "choose" && role.speaker == scene.speaker && scene.speaker == recipient;
     let waiting = role.step == "carry" && role.helper == scene.speaker && role.speaker == role.helper;
-    if !(own && (has("you") || has("your")) || waiting && has(&first.to_lowercase())) {
+    // A standalone pronoun can refer to the sole recipient of the
+    // immediately preceding shared question. Do not cross an intervening
+    // turn or use an agreement that has not yet been carried.
+    let adjacent = waiting && scene.shared_previous_reply.as_deref() == Some(role.answer.as_str())
+        && matches!(query.iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
+            ["did", "you", "ask", "him" | "her" | "them", ..]
+            | ["have", "you", "asked", "him" | "her" | "them", ..]
+            | ["what", "did", "you", "ask", "him" | "her" | "them"])
+        && query.iter().skip(4).all(|w| matches!(w.as_str(), "yet" | "her" | "him" | "them"));
+    if !(own && (has("you") || has("your")) || waiting && has(&first.to_lowercase()) || adjacent) {
         return None;
     }
     let topic =
@@ -2134,7 +2143,7 @@ pub(super) fn answer_record(
     // different subject from a question about the recipient's decision.
     // A short name may be its only shared term. Use the witnessed role
     // rather than guessing from the length of the recipient's name.
-    let about_delivery = waiting && has("you") && (has("ask") || has("asked"))
+    let about_delivery = adjacent || waiting && has("you") && (has("ask") || has("asked"))
         && ask_model(format!("You are {}. You asked {} this exact question: {}. Their answer is pending. The player now says {}. Choose delivery for recalling your question, other for a different topic, a new request, or a claim the job is done.", scene.speaker, recipient, json!(role.answer), json!(draft)), "intent", &["delivery","other"], 14, &mut generate)
             .as_deref() == Some("delivery");
     if !explicit && !about_delivery {

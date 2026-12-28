@@ -2663,6 +2663,16 @@ pub(super) fn interval_question(
         && !words.iter().any(|w| matches!(*w, "if" | "and" | "or" | "instead" | "should" | "would"))
         && !question.contains([',', ':', '"']);
     let mut relevant = |note: &str| -> Option<bool> {
+        // The same event may have two distinct boundaries. Shared nouns
+        // don't make the opening time evidence for the closing time.
+        let edge = |s: &str| tokens(s).find_map(|w| match w {
+            "open" | "opens" | "start" | "starts" | "begin" | "begins" => Some(true),
+            "close" | "closes" | "end" | "ends" | "finish" | "finishes" => Some(false),
+            _ => None,
+        });
+        if edge(&question).zip(edge(&note.to_lowercase())).is_some_and(|(a,b)| a != b) {
+            return Some(false);
+        }
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!("The visitor asks: {}. The only time notice is: {}. Is the visitor asking about the event on that notice, even indirectly? An opening tells us when guests may enter, never when it closes or when unrelated things happen. Choose same event or different event.", json!(draft), json!(note)),
@@ -2737,12 +2747,18 @@ pub(super) fn interval_question(
             Some((event, amount, scale, anchor))
         });
     let cue = cues.next().filter(|_| cues.next().is_none())
-        .filter(|(event, _, _, subject)| interval || words.contains(&subject.to_lowercase().as_str())
-            || asks_when && relevant(event) == Some(true));
-    if asks_when && cue.is_none() && schedule.is_none() { return None; }
+        .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
+            || asks_when && relevant(&format!("{amount} {scale} until {event}")) == Some(true));
+    let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
+        && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
+        .then(|| words[1..].join(" ")));
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
-        format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
+        if asks_when {
+            format!("You previously estimated {}. Someone asks {}. Report the earlier estimate in one sentence starting with I said. Keep the event and the original amount together. No new estimate.", json!(note), json!(draft))
+        } else {
+            format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
+        }
     } else if let Some(event) = &schedule {
         // Leave an actual clock reference for ordinary grounded recall.
         if scene.opening_evidence.iter().chain(scene.recent.iter()).any(|s|

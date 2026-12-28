@@ -388,6 +388,42 @@ pub(super) fn inspect_alone(
     // Don't change the historical parser. An accepted job must still
     // replay, even if the new director would ask for its target.
     if Engine::missing_inspection_target(task) {
+        // This chain has already been validated against the private
+        // audience. A later cue supplies no object, but the exclusion
+        // still matters. Do not mine earlier unrelated conversation.
+        let excluded = context.filter(|_| direct.is_none()).and_then(|(ask, _)| {
+            std::iter::once(draft)
+                .chain(scene.shared_cue_context.iter().map(String::as_str).take_while(|s| *s != ask))
+                .find_map(Engine::inspection_exclusion)
+        });
+        if let Some(ruled_out) = excluded {
+            let prompt = format!(
+                "You are {}. The player needs a visual check, but they ruled out {}. Ask them for an alternative in one question. Explicitly mention {} as the thing to skip. Do not pick a replacement yourself or promise anything.",
+                scene.speaker, json!(ruled_out), json!(ruled_out)
+            );
+            let generated = generate(Generation {
+                role: Role::Narrator, prompt, max_tokens: 58,
+                schema: Some(json!({"type":"object","additionalProperties":false,
+                    "properties":{"reply":{"type":"string","pattern":r"^(What |Which )[^.!?:;\n]{6,110}[?]$"}},
+                    "required":["reply"]})),
+            });
+            if let Ok(raw) = generated {
+                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+                    if let Some(line) = v["reply"].as_str() {
+                        let lower = line.to_lowercase();
+                        if lower.contains(&ruled_out)
+                            && ["instead of ", "other than ", "apart from ", "besides ", "except "]
+                                .iter().any(|p| lower.contains(&format!("{p}{ruled_out}")))
+                            && scene.unsupported_object(&ruled_out, line).is_none()
+                            && !scene.assigns_self_as_other(line)
+                        {
+                            let wire = json!({"act":"respond","original":draft,"line":line});
+                            return Some((format!("Open scene: {wire}"), "Scene conversation"));
+                        }
+                    }
+                }
+            }
+        }
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: if let Some((ask, reply)) = context.filter(|_| direct.is_none()) {

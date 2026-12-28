@@ -179,3 +179,5 @@ You can follow an audience vote and add a gesture in the same message. Describe 
 ### Checking an answer
 
 You can ask the same person privately to double-check an opening time. They may know the scheduled time or need a clock to update an estimate. Asking again spends no time and authorizes no inspection. If you name a different object, the person can take that as a new request. Someone who missed the exchange will need their own explanation.
+
+After a partner agrees to a job, you can ask them to wait for you. A private question can interrupt the conversation without releasing them. Give them the floor when you are ready, then ask what they did.

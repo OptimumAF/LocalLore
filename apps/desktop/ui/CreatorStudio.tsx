@@ -1,5 +1,5 @@
 import { creatorStarters } from "./creator-starters";
-import { ListingMetadata, titleWithEdition } from "./ListingMetadata";
+import { copyReference, ListingMetadata, titleWithEdition } from "./ListingMetadata";
 import {
     castRoles,
     DuplicateStatNameError,
@@ -1511,6 +1511,7 @@ export function CreatorStudio({
     const pendingPublications = pendingCreatorPublications(catalog);
     const pendingPublication = pendingPublications.some(entry => entry.title.id === draft.id);
     const otherPublications = pendingPublications.filter(entry => entry.title.id !== draft.id);
+    const retryCopies = otherPublications.map(entry => entry.title);
     const lockedPendingIds = useSyncExternalStore(creatorLibrary.subscribe, () =>
         pendingCreatorPublications(creatorLibrary.get()).filter(entry => creatorDraftLocked(entry.title.id))
             .map(entry => entry.title.id).join("\n"));
@@ -1908,9 +1909,9 @@ export function CreatorStudio({
                     <p>These earlier title creations are still waiting for confirmation. You can keep working on this draft or retry an earlier request.</p>
                     {otherPublications.map(({ title, creationId }) => (
                         <div key={creationId} className="creator-actions">
-                            <strong>{titleWithEdition(title)} · Copy {title.id.slice(-8)}{title.rehearsalFor && " · Private playtest"}</strong>
+                            <strong>{titleWithEdition(title)} · Copy {copyReference(title.id, retryCopies)}{title.rehearsalFor && " · Private playtest"}</strong>
                             <button type="button" className="creator-button"
-                                aria-label={`${title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"} · ${titleWithEdition(title)} · Copy ${title.id.slice(-8)}`}
+                                aria-label={`${title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"} · ${titleWithEdition(title)} · Copy ${copyReference(title.id, retryCopies)}`}
                                 disabled={busy || draftLocked || lockedPendingIds.split("\n").includes(title.id)}
                                 onClick={() => void retryPublication(title.id)}>
                                 {title.rehearsalFor ? "Retry private playtest" : "Retry earlier publication"}

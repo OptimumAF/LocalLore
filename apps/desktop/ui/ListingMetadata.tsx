@@ -17,15 +17,25 @@ export function sharesListingName(title: LocalListing, other: LocalListing) {
         && other.title.trim().toLowerCase() === title.title.trim().toLowerCase();
 }
 
+// The short label is a display aid, never the stored identity. Reveal
+// extra digits only for copies whose ordinary suffix is ambiguous.
+export function copyReference(id: string, others: readonly { id: string }[]) {
+    let width = 8;
+    while (width < id.length && others.some(other =>
+        other.id !== id && other.id.slice(-width) === id.slice(-width)
+    )) width += 4;
+    return id.slice(-width);
+}
+
 export function titleCopyLabel(title: LocalListing, catalog: readonly LocalListing[]) {
     if (title.id.startsWith("cast-") || title.rehearsalFor) return undefined;
     // A legacy listing has no edition number. Keep its local copy label
     // searchable even when all other titles with this name are numbered.
-    const needsCopy = catalog.some((other) =>
+    const peers = catalog.filter((other) =>
         sharesListingName(title, other) &&
         (!title.publication || other.publication?.edition === title.publication.edition)
     );
-    return needsCopy ? "Copy " + title.id.slice(-8) : undefined;
+    return peers.length ? "Copy " + copyReference(title.id, peers) : undefined;
 }
 
 export function titleWithCopy(title: LocalListing, catalog: readonly LocalListing[]) {

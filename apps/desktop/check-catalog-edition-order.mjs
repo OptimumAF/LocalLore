@@ -28,6 +28,10 @@ const renderer = await build({
                     credits: index === 3 ? "Illustrations by Zoë" : "Map by Nia",
                 },
             }));
+            window.collide = () => {
+                titles[1].id = "1".repeat(24) + "deadbeef";
+                titles[3].id = "2".repeat(24) + "deadbeef";
+            };
             window.installSources = async () => {
                 titles[2].title = "Compass 1984";
                 titles[2].description = "Workshop item 81 Local title reference: story-22222222 Package title ID: " + "b".repeat(32);
@@ -191,6 +195,27 @@ try {
                 library,
             );
             assert.equal(await cards.count(), 4);
+        }
+        await page.evaluate(() => window.collide());
+        for (const library of [false, true]) {
+            await page.evaluate(
+                (library) => window.browse(library, true, "Compass Edition 10 Copy deadbeef"),
+                library,
+            );
+            assert.equal(await cards.count(), 0);
+            if (library) assert.equal(await page.locator(".shell-session-title").count(), 0);
+            for (const digit of ["1", "2"]) {
+                const label = "Compass · Edition 10 · Copy " + digit.repeat(4) + "deadbeef";
+                await page.evaluate(
+                    ([library, label]) => window.browse(library, true, label),
+                    [library, label],
+                );
+                assert.deepEqual(
+                    await cards.evaluateAll((nodes) => nodes.map((n) => n.id)),
+                    ["catalog-title-" + digit.repeat(24) + "deadbeef"],
+                );
+                if (library) assert.deepEqual(await page.locator(".shell-session-title").allTextContents(), [label]);
+            }
         }
         assert.deepEqual(errors, []);
         await page.close();

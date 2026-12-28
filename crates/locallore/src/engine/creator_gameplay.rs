@@ -3178,7 +3178,7 @@ impl Engine {
             .flat_map(|creator| &creator.notes)
             .filter(|note| !recipe.first() && witnessed_notes.contains(note.id.as_str()))
             .flat_map(|note| [note.title.as_str(), note.note.as_str()]);
-        let local_pickup_facts = recipe.guidance().then(|| {
+        let local_facts = || {
             speaker_facts
                 .keys()
                 .filter_map(|id| {
@@ -3200,7 +3200,8 @@ impl Engine {
                     shared(id)
                 })
                 .collect()
-        });
+        };
+        let local_pickup_facts = recipe.guidance().then(local_facts);
         let remote_fixtures = if recipe.contained_custody() {
             let mut anchored = BTreeSet::new();
             for (index, location) in origin.accepted.locations.iter().enumerate() {
@@ -3739,7 +3740,25 @@ impl Engine {
                 }
                 return Ok(turn);
             }
-            if let Some(action) = parse_action(&action_words, &world, reference.as_ref(), recipe) {
+            // A Studio world can have a local lock without enabling the
+        // inventory system. Consult the same shared constraints for
+        // resistance only. Don't grant tools or introduce new work.
+        if recipe.scoped_exclusions() && !recipe.physical_access() {
+            if let Some((verb, args)) = direct_tokens(&action_words).split_first() {
+                if barriers::verb(verb) == Some(Work::Open) {
+                    let local = SharedWorld { local_pickup_facts: Some(local_facts()), ..world };
+                    if let Some(reason) = barriers::action(Work::Open, args, &local, reference.as_ref())
+                        .and_then(|a| barriers::resistance(state, &names, &local, &a))
+                    {
+                        turn.social_reply = true;
+                        turn.setback(&reason, source);
+                        return Ok(turn);
+                    }
+                    world = local;
+                }
+            }
+        }
+        if let Some(action) = parse_action(&action_words, &world, reference.as_ref(), recipe) {
                 if loan
                     .as_ref()
                     .is_none_or(|loan| loan.guard_action(state, &names, &action, &mut turn, source))

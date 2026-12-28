@@ -4490,25 +4490,6 @@ fn spoken_source(
         let wire = json!({"act":"respond","original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), "Recall a request"));
     }
-    // Asking about the basis calls for attribution, not a second attempt
-    // to act out the quote. A brief account can omit the claim entirely.
-    if subject != draft {
-        for prompt in [
-            format!("You heard {} speaking. Someone asks how you know. Reply in three words, naming who you heard. Start with I heard. No quotation.",actor),
-            format!("The source of your information is {}. You heard the speaker yourself. Answer {} in the first person, focusing on hearing {}.",actor,json!(draft),actor),
-        ] {
-            let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else { continue };
-            let lower = line.to_lowercase();
-            let mut words = tokens(&lower);
-            if !line.contains('?') && words.next() == Some("i") && words.next() == Some("heard")
-                && words.next() == Some(name.as_str())
-                && words.all(|w| matches!(w, "speak" | "speaking" | "myself" | "directly"))
-            {
-                let wire = json!({"act":"respond","original":draft,"line":line});
-                return Some((format!("Open scene: {wire}"), "Recall a spoken claim"));
-            }
-        }
-    }
     let prompt = if subject != draft {
         format!("You heard {} say {}. Answer {} in the first person. Start with I heard {} say and quote the exact words. Do not suggest you saw it.", actor,json!(claim),json!(draft),actor)
     } else { format!(
@@ -4517,6 +4498,15 @@ fn spoken_source(
         scene.speaker, json!(draft), actor, json!(claim), actor
     ) };
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+    // A model may append the visitor's question after quoting a witness.
+    // Drop only a verbatim trailing echo separated from a complete answer.
+    // Keep the entire attribution subject to the checks below.
+    let line = line.strip_suffix(draft.trim()).and_then(|prefix| {
+        let body = prefix.trim_end();
+        (prefix.len() > body.len() && draft.trim_end().ends_with('?')
+            && body.trim_end_matches(['\x27', '"', '”', '’']).ends_with(['.', '!']))
+            .then_some(body)
+    }).unwrap_or(&line);
     let lower = line.to_lowercase();
     let mut words = tokens(&lower);
     let speech = lower.split_once(&name)?.1;

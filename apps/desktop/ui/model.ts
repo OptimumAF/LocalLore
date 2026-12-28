@@ -263,6 +263,7 @@ export const categories = new Set([
     "ModelLoaded",
     "ModelExists",
     "WorkerUnavailable",
+    "Avx2Unavailable",
     "Protocol",
     "Runtime",
     "Cleanup",

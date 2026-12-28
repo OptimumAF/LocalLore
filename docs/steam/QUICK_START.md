@@ -1,8 +1,30 @@
-Open **LocalLore Desktop.exe** from the extracted Windows folder. In Discover choose **The Last Seat Under Saturn → Story details → Start story**.
+# LocalLore for Windows
+
+## Check your PC
+
+The [Steam listing](https://store.steampowered.com/app/5780070/LocalLore/) lists these Windows requirements. This review build still needs a clean install test at the published minimum.
+
+- **Windows 11 24H2 (64-bit)** and **4 GB RAM** (4096 MB). Check **Settings → System → About** for your version, processor and memory.
+- **Dual-core x86-64 processor with AVX2**. Check the processor manufacturer's specifications for AVX2. The included CPU model needs no dedicated graphics card.
+- **2 GB of free space** (2048 MB). Leave extra room for backups. You'll also need a keyboard and mouse.
+
+## Open the game
+
+**Standalone ZIP.** Extract the whole ZIP to a writable folder and open **LocalLore Desktop.exe**. Keep the runtime folder beside it. You can play without a Steam account.
+
+**Steam.** For a Steam copy, install online and select **Play** in your Steam library. To find the game folder, choose **Properties → Installed Files → Browse**.
+
+## Your first turn
+
+In Discover choose **The Last Seat Under Saturn → Story details → Start story**.
 
 A child has drawn Saturn with a bite missing. Ten minutes before the next show, Cleo needs to decide what the family can be promised. Ask her a question in your own words. Open **With** to talk to Bo or choose who else hears the exchange. You can refuse work, propose a check, or ask what a witness could actually see.
 
-**Local dialogue.** This edition includes the Qwen3-0.6B Q8_0 CPU model (639,446,688 bytes). The local worker starts on your machine. Type while the model starts. When **Local dialogue ready** appears, choose **Send**. If loading stops, choose **Retry local dialogue** or **Start local dialogue** in the composer. If your first turn was saved but its reply did not finish, choose **Retry local reply** to continue that same turn. Your wording stays in the draft. If the retry still fails, **Use the story’s response** finishes the saved turn with an authored reply. **Tools → Play with story rules only** lets you choose model-free play. No account, model download or API key is required. In Settings you can unload the model, turn off startup loading, or manually choose a verified copy of the same GGUF. Keep the runtime folder with the game. For a damaged ZIP, re-extract the original package. A Steam installation can use Verify integrity of game files.
+**Local dialogue.** This edition includes the Qwen3-0.6B Q8_0 CPU model (639,446,688 bytes). You can type while it loads. When **Local dialogue ready** appears, choose **Send**. The bundled model works without an API key.
+
+- **Loading stopped.** Choose **Retry local dialogue** or **Start local dialogue** in the composer. If the model cannot load, choose **Tools → Play with story rules only**.
+- **Your turn was saved but the reply stopped.** Choose **Retry local reply** to continue the same turn. Your wording stays in the draft. If the retry still fails, **Use the story’s response** finishes the saved turn with an authored reply.
+- **Model settings.** In Settings you can unload the model, turn off startup loading or manually choose a verified copy of the same GGUF.
 
 **Playing offline.** Dialogue runs on your PC with the included model. When Windows is online, the WebView2 reader can also open external connections. For Steam play away from a connection, install the game and play a first turn while online. Close LocalLore before switching Steam to Offline Mode.
 
@@ -12,6 +34,10 @@ A child has drawn Saturn with a bite missing. Ten minutes before the next show, 
 
 **Keep your story.** On standalone Windows the folder **Player Data** next to the executable contains your campaigns. Extract to a writable location. Quit before replacing program files and keep a backup of Player Data. Steam uses per-user application data outside its installation. To share the authored beginning, open its title details and choose **Export title file**. To transfer a played adventure, open the same title details, choose the episode to open on import if you have several, and select **Export saved adventure**. The Story Lab prompt acknowledges that this path can expose spoilers. Select **I understand; reveal spoilers**, then **Review saved adventure**. Keep the checkbox clear until you are ready to export the full private story. Choose the save folder after confirming. This file includes the story’s other timelines, accepted dialogue, and hidden facts. Unsent drafts remain in Player Data. The recipient uses **Settings → Save archives → Choose archive file…** and reviews it before importing.
 
-**Windows prerequisites.** Use 64-bit Windows and the full package. If no reader opens, install Microsoft's [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). For a worker startup error, check the runtime folder and install the current [Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist). On a managed PC the administrator may need to provision these. Earlier private builds have been installed through Steam. Check the release notes for the specific build and machine that were exercised.
+## Startup help
+
+- **No window opens.** Install or repair Microsoft Edge [WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/) (x64).
+- **The game opens but local dialogue cannot start.** Check that the runtime folder is intact. Install or repair the Microsoft [Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) for Visual Studio 2022, including OpenMP. On a managed PC, ask your administrator to provide the missing runtime.
+- **Missing game files.** In Steam use **Properties → Installed Files → Verify integrity of game files**. For the standalone ZIP, close the game and extract the complete package to a new writable folder. Keep the original folder and your **Player Data** backup.
 
 For help, include the source commit from distribution-manifest.json (or build-manifest.json for an unbundled developer build), the visible error and the steps that led to it. Keep your save, player dialogue and model files private unless you specifically choose to share them.

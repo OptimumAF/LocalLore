@@ -2748,36 +2748,19 @@ pub(super) fn interval_question(
         });
     let cue = cues.next().filter(|_| cues.next().is_none())
         .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
-            || asks_when && relevant(&format!("{amount} {scale} until {event}")) == Some(true));
+            || asks_when && {
+                let name = event.strip_prefix("we ").map_or_else(|| event.clone(), |v| {
+                    format!("{}ing", v.trim_end_matches('e'))
+                });
+                relevant(&format!("{name} in {amount} {scale}")) == Some(true)
+            });
     let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
         && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
         .then(|| words[1..].join(" ")));
-    // A direct recall may include the exact old estimate. Even if
-    // the original speaker is present, don't imply it still holds.
-    if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
-        let estimate = format!("{amount} {scale} until {event}").to_lowercase();
-        if estimate.chars().all(|c| c.is_alphanumeric() || c == ' ') {
-            let prompt = format!("Report this as an earlier estimate in one sentence, past tense. Do not update it. Keep these exact words at the end: {}.", json!(estimate));
-            let pattern = format!(r"^[A-Z][a-z ]{{0,31}} (was|were|had|heard) {estimate}[.]$");
-            let raw = generate(Generation {
-                role: Role::Narrator, prompt,
-                schema: Some(json!({"type":"object","additionalProperties":false,
-                    "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
-                max_tokens: 58,
-            }).ok()?;
-            let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
-            let prefix = line.strip_suffix('.')?.strip_suffix(&estimate)?;
-            if tokens(&prefix.to_lowercase()).all(|s| matches!(s, "at" | "first" | "the" | "our"
-                | "estimate" | "original" | "earlier" | "there" | "it" | "we" | "was" | "were" | "had" | "heard")) {
-                let wire = json!({"act":"respond","original":draft,"line":line});
-                return Some((format!("Open scene: {wire}"), "Recall the earlier estimate"));
-            }
-        }
-    }
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         if asks_when {
-            format!("The earlier estimate was {}. Someone asks {}. Retell the estimate in one sentence in past tense without guessing who said it. Keep the event and the original amount together. No new estimate.", json!(note), json!(draft))
+            format!("Someone asks {}. Tell them about the earlier estimate. Use the past tense of 'we have'. Repeat the duration and the event from this note in order: {}. Do not calculate how much is left.", json!(draft), json!(note))
         } else {
             format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
         }

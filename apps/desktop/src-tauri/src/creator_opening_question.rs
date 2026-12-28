@@ -2640,9 +2640,6 @@ pub(super) fn nearby_actor(
     Some((format!("Open scene: {wire}"), "Ask who was there"))
 }
 
-/// A timing digression asks for information, not permission to advance
-/// the clock. A shared opening can supply an earlier estimate, never a live
-/// countdown. Keep this answer independent of a previous role or gesture.
 // Re-read what the two people actually said. Checking an earlier
 // answer does not establish that a clock has been consulted or that a
 // task was carried out. Let the normal planner take new concrete tasks.
@@ -2662,17 +2659,29 @@ pub(super) fn recheck_time(
     {
         return None;
     }
-    let focus = super::division::ask_model(format!(
-        "Two people are talking. Classify only the visitor's new sentence: {}. verify means asking to recheck a previous answer or its source without naming a new object. task means a physical task, a signal or a new target. other means anything else. Which is it?",
-        json!(draft)), "focus", &["task", "other", "verify"], 18, &mut generate)?;
-    if focus != "verify" { return None; }
+    // The director tends to treat any imperative as physical work.
+    // Resolve an objectless check against the last shared answer first.
+    let request = words.strip_suffix(&["for", "me"]).unwrap_or(&words);
+    if let Some(pos) = request.iter().position(|w| *w == "check") {
+        if !request[..pos].iter().all(|w| matches!(*w,
+            "could" | "would" | "can" | "will" | "you" | "please" | "double"))
+            || !locallore::engine::Engine::missing_inspection_target(&request[pos..].join(" "))
+        {
+            return None;
+        }
+    } else {
+        let focus = super::division::ask_model(format!(
+            "Visitor asked {}. You answered {}. The visitor now says {}. Are they asking you to verify the timing of that answer? Choose timing for a question about its reliability or source. Choose other for a new topic, object, action or greeting.",
+            json!(ask), json!(reply), json!(draft)), "focus", &["other", "timing"], 18, &mut generate)?;
+        if focus != "timing" { return None; }
+    }
     let posted = kind == "Recall the posted time"
         && opening_sentences(scene.opening_evidence.as_deref()?).any(|fact| fact == reply);
     let estimate = kind == "Recall a time estimate";
     let guidance = if posted {
         "The supporting source is the posted schedule. Describe what that source gives us. No further confirmation."
     } else if estimate {
-        "That was an estimate only. Tell the visitor why you need a current time to check how long remains."
+        "That was an estimate only. Explain that you need the current time to update the estimate. Do not repeat a duration."
     } else {
         "No verified time is available. Tell the visitor what information you need to check the time."
     };
@@ -2704,6 +2713,10 @@ pub(super) fn recheck_time(
     None
 }
 
+
+/// A timing digression asks for information, not permission to advance
+/// the clock. A shared opening can supply an earlier estimate, never a live
+/// countdown. Keep this answer independent of a previous role or gesture.
 pub(super) fn interval_question(
     scene: &WayfindingScene,
     draft: &str,

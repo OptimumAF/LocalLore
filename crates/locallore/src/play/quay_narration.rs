@@ -34,6 +34,23 @@ fn scene<'a>(engine: &'a Engine, location: &str) -> Option<Place<'a>> {
     Some(Place { name, props })
 }
 
+/// Ambient colour belongs to narration. Only visible, public landmarks
+/// are appropriate for a listener answering a question about their view.
+pub(super) fn view_here(engine: &Engine, listener: &str) -> Option<String> {
+    if engine.seed().id != lantern_adventure::SEED_ID {
+        return None;
+    }
+    let actors = &engine.state().actors;
+    let person = actors.get(listener)?;
+    if !person.alive || person.location != actors.get(&engine.seed().player)?.location {
+        return None;
+    }
+    let here = scene(engine, &person.location)?;
+    let visible = here.props.split(", ").filter(|s| !matches!(*s, "" | "wind"))
+        .collect::<Vec<_>>().join(", ");
+    (!visible.is_empty()).then_some(visible)
+}
+
 pub(super) fn place_name<'a>(engine: &'a Engine, location: &str) -> Option<&'a str> {
     scene(engine, location).map(|place| place.name)
 }

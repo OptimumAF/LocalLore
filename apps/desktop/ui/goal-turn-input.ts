@@ -261,7 +261,20 @@ export function resolveGoalTurn(
             ) &&
             (!text.includes(",") ||
                 text.split(",")[0].toLowerCase() === witness);
-        if (picture || recall)
+        // Keep sightlines about this spot with the sole listener. A question
+        // about a specific object or destination still uses normal resolution.
+        const view =
+            /^(?:([\w-]+),\s*)?what (?:(?:can|do) you (?:see|notice)|is visible)(?: here| around you| (?:at|from) (?:the )?([\w -]+))?\?$/i.exec(
+                text,
+            );
+        const place = view?.[2]?.toLowerCase().replaceAll(" ", "-");
+        const localView =
+            view &&
+            (!view[1] || view[1].toLowerCase() === witness) &&
+            (!place ||
+                place === "here" ||
+                place === play.player.self_state.location);
+        if (picture || recall || localView)
             return {
                 intent: {
                     kind: "dialogue",

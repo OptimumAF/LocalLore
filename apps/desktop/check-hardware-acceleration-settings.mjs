@@ -81,7 +81,7 @@ try {
 
     const mode = page.getByRole("combobox", { name: "Hardware acceleration" });
     const retry = page.getByRole("button", { name: "Retry acceleration" });
-    const status = page.getByRole("status");
+    const status = page.locator(".player-model-status");
     const recovery = page.getByText(
         "The included model is still available as a fallback.",
     );
@@ -197,6 +197,23 @@ try {
         0,
         "no fallback offer on failed import",
     );
+    for (const picker of [true, false]) {
+        await publish({
+            bundled: true,
+            phase: "failed",
+            error: "Avx2Unavailable",
+            import_failure_stage: undefined,
+            file_picker_available: picker,
+        });
+        const issue = page.getByRole("alert").filter({ hasText: "AVX2" });
+        await issue.waitFor();
+        assert.match(await issue.innerText(), /Tools and choose Play with story rules only/);
+        assert.doesNotMatch(await issue.innerText(), /Steam|ZIP|OpenMP|Redistributable/);
+    }
+    await publish({ error: "WorkerUnavailable" });
+    await page.getByRole("alert").filter({ hasText: "OpenMP" }).waitFor();
+    assert.equal(await page.getByText(/AVX2/).count(), 0);
+    assert.equal(await page.evaluate(() => window.fixture.draft()), "Preserve this unsent line.");
     assert.deepEqual(pageErrors, []);
     console.log(
         "PASS: hardware settings, active backend, retry, recovery visibility, and retained draft.",

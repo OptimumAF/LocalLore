@@ -1075,6 +1075,11 @@ impl ModelManager {
         let started = if let Some(hash) = vulkan_hash {
             LocalRuntime::spawn_packaged_vulkan(&self.resource, path, hash, cancel)
         } else {
+            // CPU is also the mandatory baseline before comparing optional acceleration.
+            #[cfg(all(windows, target_arch = "x86_64"))]
+            if !std::is_x86_feature_detected!("avx2") {
+                return Err("Avx2Unavailable".into());
+            }
             LocalRuntime::spawn_packaged_owned_expected_cancelled(
                 &self.resource,
                 path,

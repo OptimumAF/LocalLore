@@ -32,6 +32,8 @@ function modelIssue(model: ModelState | null, visibleError: string | null) {
     if (!model?.error || model.loaded) return;
     if (model.resident)
         return "Unload the model to finish stopping it before loading it again.";
+    if (model.error === "Avx2Unavailable")
+        return "This PC does not expose AVX2, which the included dialogue engine needs. In your story, open Tools and choose Play with story rules only. To use local dialogue, use a PC with AVX2.";
     if (model.file_picker_available === false) {
         if (model.error === "WorkerUnavailable")
             return `The dialogue engine could not start. ${modelPackageRecovery} Check that the Microsoft Visual C++ x64 runtime with OpenMP is installed.`;

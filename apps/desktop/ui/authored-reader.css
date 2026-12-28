@@ -428,6 +428,15 @@
     margin: 0 0.15rem 0.38rem auto;
 }
 
+/* Keep room for the transcript when enlarged cast names wrap above a
+   pending reply. The composer can use 52% of the same reader box. */
+@media (min-width: 651px) {
+    .shell:is(.text-150, .text-200) .authored-reader .reader-header {
+        max-height: 28%;
+        overflow-y: auto;
+    }
+}
+
 @media (max-width: 650px) {
     .shell:is(.text-150, .text-200) .authored-reader .reader-header {
         /* Keep the audience and transcript in reach. Long titles and open

@@ -30,6 +30,7 @@ export class ArchiveController {
         status: null as ArchiveStatus | null,
         result: null as ArchiveResult | null,
         error: null as string | null,
+        unconfirmedImport: false,
         notice: "",
     };
     private listeners = new Set<() => void>();
@@ -72,6 +73,7 @@ export class ArchiveController {
             shown: false,
             busy: false,
             preview: null,
+            unconfirmedImport: false,
             status: null,
             result: null,
             consent: false,
@@ -135,6 +137,7 @@ export class ArchiveController {
         const epoch = ++this.epoch;
         this.patch({
             busy: true,
+            unconfirmedImport: false,
             ...(isPreview ? { preview: null, consent: false } : {}),
             error: null,
             status: null,
@@ -287,12 +290,32 @@ export class ArchiveController {
                 }
             }
         } catch (e) {
-            if (epoch === this.epoch)
+            if (epoch === this.epoch) {
+                const error = this.errorCode(e);
+                // A commit can survive a lost receipt. Only the consented
+                // preview identifies which story may now have stale dialogue.
+                const unconfirmedImport =
+                    command === "archive_import" &&
+                    preview?.kind === "import" &&
+                    [
+                        "ArchiveAcknowledgementUnavailable",
+                        "Transport",
+                        "Wire",
+                        "UnknownArchiveOperation",
+                        "Closed",
+                        "ArchiveInternal",
+                    ].includes(error);
+                if (unconfirmedImport)
+                    this.unreadStories.add(preview.preview.story_id);
                 this.patch({
                     ...(isPreview ? {} : { preview: null, consent: false }),
-                    error: this.errorCode(e),
-                    notice: "No automatic retry. If acknowledgement was lost, check saved stories before trying this identity again.",
+                    error,
+                    unconfirmedImport,
+                    notice: unconfirmedImport
+                        ? "LocalLore could not confirm the import. Restart LocalLore and check Library for this story before trying again."
+                        : "No automatic retry. If acknowledgement was lost, check saved stories before trying this identity again.",
                 });
+            }
         } finally {
             if (epoch === this.epoch) this.patch({ busy: false });
         }

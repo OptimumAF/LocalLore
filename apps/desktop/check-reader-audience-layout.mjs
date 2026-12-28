@@ -248,6 +248,33 @@ try {
                 await summary.evaluate((e) => e === document.activeElement),
             );
         }
+        if (width === 1280) {
+            // River can reopen on a committed first turn awaiting its reply.
+            await page.setViewportSize({ width: 800, height: 600 });
+            await page.locator(".reader-model-line").evaluate((line) => {
+                const recovery = document.createElement("div");
+                recovery.className = "reader-status authored-turn-recovery";
+                recovery.innerHTML = `<span>Your turn is saved. The local reply is pending.</span>
+                    <button>Retry local reply</button><button>Use the story response</button>`;
+                line.after(recovery);
+            });
+            await page.keyboard.press("Shift+Tab");
+            await page.keyboard.press("Tab");
+            const transcript = page.locator(".reader-history");
+            assert.ok(
+                (await transcript.evaluate((el) => el.clientHeight)) >= 100,
+                "keep the conversation readable at 200% during reply recovery",
+            );
+            assert.ok(
+                await summary.evaluate((el) => {
+                    const banner = el.closest(".reader-header").getBoundingClientRect();
+                    const box = el.getBoundingClientRect();
+                    return document.activeElement === el &&
+                        box.top >= banner.top && box.bottom <= banner.bottom;
+                }),
+                "keyboard focus reveals the private audience",
+            );
+        }
         await page.close();
     }
 } finally {

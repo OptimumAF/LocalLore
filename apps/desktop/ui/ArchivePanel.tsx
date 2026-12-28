@@ -467,7 +467,7 @@ export function ArchivePanel({
             {s.error && (
                 <p className="error" role="alert">
                     {player ? (
-                        playerArchiveError(s.error)
+                        s.unconfirmedImport ? s.notice : playerArchiveError(s.error)
                     ) : (
                         <>
                             Archive error: {s.error}.{" "}

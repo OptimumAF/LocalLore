@@ -27,6 +27,8 @@ With player consent, preserve the affected installation and save separately. Rep
 
 ### When a transfer succeeds but Library does not refresh
 
+If LocalLore cannot confirm an import, keep the archive and restart the game. Check **Library** for the story before importing again. The save and its dialogue may already be on disk even if the confirmation never arrived.
+
 If the confirmation says the adventure was imported or restored, keep the original archive and avoid transferring it twice. Choose **Open restored adventure** or **Open imported story** when available or restart LocalLore to refresh Library. If the message also mentions saved dialogue, restart before continuing. A restored adventure may require a restart to load its saved reader preferences.
 
 ### Verify an existing standalone installation

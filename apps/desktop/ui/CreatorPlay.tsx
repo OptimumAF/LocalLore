@@ -1929,6 +1929,9 @@ function CreatorConversation({
         if (feed.current) rememberScroll(feed.current);
         sending.current = true;
         if (traveling) setToolsOpen(false);
+        // Recovery buttons unmount while sending. Like Send, move focus
+        // to the draft now so later navigation wins when the reply arrives.
+        if (pending) composer.current?.focus();
         setBusy(true);
         onSending(true);
         setError("");

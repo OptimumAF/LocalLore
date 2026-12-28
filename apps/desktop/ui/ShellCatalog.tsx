@@ -165,7 +165,7 @@ function searchWords(query: string) {
     if (field) return [field[1].toLowerCase() + ":", field[2]];
     const text = catalogSearchText(query);
     // Keep displayed edition and copy labels together so they match identity.
-    return text.match(/(?<!\S)(?:edition [0-9]+|copy [0-9a-f]{8})(?!\S)|\S+/g) ?? [];
+    return text.match(/(?<!\S)(?:edition [0-9]+|copy [0-9a-f]{8,32})(?!\S)|\S+/g) ?? [];
 }
 
 function matchesSearch(

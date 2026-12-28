@@ -2678,32 +2678,34 @@ pub(super) fn recheck_time(
     let posted = kind == "Recall the posted time"
         && opening_sentences(scene.opening_evidence.as_deref()?).any(|fact| fact == reply);
     let estimate = kind == "Recall a time estimate";
+    let previous = scene.shared_previous_reply.as_deref().unwrap_or(reply);
     let guidance = if posted {
-        "The supporting source is the posted schedule. Describe what that source gives us. No further confirmation."
+        "Tell me your only source for the opening time is the posted schedule."
     } else if estimate {
-        "That was an estimate only. Explain that you need the current time to update the estimate. Do not repeat a duration."
+        "You gave a rough estimate earlier. Ask the visitor for the current time before you update it."
     } else {
-        "No verified time is available. Tell the visitor what information you need to check the time."
+        "Tell the visitor what information you need to check the time."
     };
     let prompts = [
-        format!("You are {}. {} Visitor asked {}. You replied {}. They now say {}. {} Use one short spoken sentence in your own words. No new action or clock value.", scene.speaker,scene.disposition,json!(ask),json!(reply),json!(draft),guidance),
-        format!("In your own voice answer about timing. {} One short first-person sentence. Mention the {}. No numbers, no promises.",guidance, if posted {"schedule"} else if estimate {"estimate"} else {"time"}),
+        format!("{} Speak as {}. You just said {}. They ask {}. Answer in a short sentence about {}. No numbers.", guidance, scene.speaker, json!(previous), json!(draft), json!(ask)),
+        format!("{} Say this in your own words using I. Mention the {}. No numbers, no promises.", guidance, if posted {"schedule"} else if estimate {"current time"} else {"time"}),
+        format!("Your only evidence: {}. {} In one sentence, say what you {}.",json!(reply),guidance,if posted {"know from the notice"} else {"still need to know about the time"}),
     ];
     for prompt in prompts {
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
-        if terms.len() > 30 || scene.assigns_self_as_other(&line)
+        if terms.len() > 21 || previous.eq_ignore_ascii_case(&line) || scene.assigns_self_as_other(&line)
             || super::spoken_question::names_another_place(scene, draft, &line)
             || scene.unsupported_object(draft, &line).is_some()
             || line.chars().any(char::is_numeric)
-            || terms.iter().any(|w|matches!(*w,"at"|"noon"|"midnight"|"minute"|"minutes"|"hour"|"hours"|"confirmed"|"checked"|"will"|"ll"|"promised"))
+            || terms.iter().any(|w|matches!(*w,"timeline"|"noon"|"midnight"|"minute"|"minutes"|"hour"|"hours"|"confirmed"|"checked"|"will"|"ll"|"promised"))
         {continue;}
         let relevant = if posted {
             terms.iter().any(|w|matches!(*w,"posted"|"schedule"|"notice"|"opening"))
         } else {
             terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
-                && terms.iter().any(|w|matches!(*w,"need"|"estimate"|"estimated"|"unsure"|"would"|"without"|"not"|"t"|"could"))
+                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown")))
         };
         if relevant {
             let wire = json!({"act":"respond","original":draft,"line":line});

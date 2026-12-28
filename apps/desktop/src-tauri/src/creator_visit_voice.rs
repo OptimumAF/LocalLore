@@ -19,7 +19,7 @@ pub(super) fn speak(
     };
     let prompts = [
         format!("You're {speaker}. {}. Your friend asks: {invitation}. {choice} Give your short answer in one first-person sentence. No travel yet and no other action.", brief["persona"]),
-        format!("Answer as {speaker}. Your friend asks: {invitation}? {choice} Speak in the first person with an intention, using ten words or less. Mention the topic. No other action."),
+        format!("Answer as {speaker}. Your friend asks: {invitation}? {choice} Speak directly to the person inviting you. Use I for {speaker} and you for the visitor. Use fewer than ten words. No other action."),
         {
             let request = invitation.as_str().unwrap_or_default().trim_end_matches('?');
             let answer = if comes_along {
@@ -85,7 +85,12 @@ fn bounded_decision(text: &str, comes_along: bool) -> bool {
             "if", "unless", "already", "arrived", "twice", "every", "always", "visits",
         ])
         && if comes_along {
-            !has(&["not", "stay", "never", "won", "t", "went", "came", "was"])
+            // The first-person subject is the invited speaker. Don't
+            // let quotation of the invitation reverse the companion.
+            !lower.split_whitespace().zip(lower.split_whitespace().skip(1))
+                .any(|(verb, object)| matches!(verb, "with" | "join" | "follow" | "accompany")
+                    && object.trim_end_matches(',') == "me")
+                && !has(&["not", "stay", "never", "won", "t", "went", "came", "was"])
                 && has(&[
                     "come",
                     "go",

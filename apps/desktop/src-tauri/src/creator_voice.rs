@@ -1141,8 +1141,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && (target_reply || scene.inquiry.is_none() && scene.report_reply.is_none())
                     && listeners.is_empty()
                 {
-                    if let Some((text, title)) = division::inspect_alone(&scene, &draft, |r| attempt.generate(r)) {
-                        let label = "Ask for an inspection";
+                    // A named object alone neither assigns a task nor asks
+                    // for testimony. Resolve an existing private question
+                    // first, otherwise ask for the missing action.
+                    let object_only = !target_reply && scene.unresolved_inspection.is_none()
+                        && locallore::engine::Engine::object_request(&draft).is_some();
+                    let proposal = if object_only {
+                        wayfinding::ask_about_object(&scene, &draft, &mut |r| attempt.generate(r)).map(|line| {
+                            let wire = json!({"act":"respond","original":draft,"line":line});
+                            (format!("Open scene: {wire}"), "Scene conversation")
+                        })
+                    } else {
+                        division::inspect_alone(&scene, &draft, |r| attempt.generate(r))
+                    };
+                    if let Some((text, title)) = proposal {
+                        let label = if object_only { "Ask about the object" } else { "Ask for an inspection" };
                         let reading = locallore::contracts::DialogueInterpretation {
                             original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                         };

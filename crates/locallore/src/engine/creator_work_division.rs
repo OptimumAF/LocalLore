@@ -1987,9 +1987,37 @@ impl Engine {
             | "there" | "again" | "now" | "please" | "more" | "once"))
     }
 
+    /// A polite request naming an object supplies no permission or action.
+    pub fn object_request(draft: &str) -> Option<String> {
+        let lower = normalized(draft.trim().trim_end_matches(['.', '!']));
+        let head = lower.strip_prefix("please ").unwrap_or(&lower);
+        if head == lower && !lower.ends_with(" please") { return None; }
+        Self::inspection_object(head).map(str::to_owned)
+    }
+
+    /// Resolve a private question in the reverse order too. Both the
+    /// object and the action must come from the player, in adjacent turns.
+    pub fn object_question(request: &str, reply: &str) -> Option<String> {
+        let object = Self::object_request(request)?;
+        let question = reply.trim().strip_suffix('?')?;
+        let parts = words(&object).skip(1).collect::<Vec<_>>();
+        (!question.contains(['.', '?', '!', ';'])
+            && matches!(words(question).next()?.as_str(), "what" | "which")
+            && words(question).collect::<Vec<_>>().windows(parts.len()).any(|c| c == parts))
+            .then_some(object)
+    }
+
     /// A reply naming only the object may fill an empty slot. Neither
     /// the model nor another speaker may supply a different task.
     pub fn clarified_inspection(request: &str, reply: &str, answer: &str) -> Option<String> {
+        if let Some(object) = Self::object_question(request, reply) {
+            let task = Self::individual_inspection(answer)?;
+            let mut terms = words(task);
+            let verb = terms.next()?;
+            let target = terms.filter(|w| w != "at").collect::<Vec<_>>();
+            return (target.len() == 1 && matches!(target[0].as_str(), "it" | "them"))
+                .then(|| format!("{verb}{} {object}", if verb == "look" { " at" } else { "" }));
+        }
         let task = Self::individual_inspection(request)?;
         let question = reply.trim().strip_suffix('?')?;
         if !Self::missing_inspection_target(task)
@@ -2065,6 +2093,9 @@ impl Engine {
                 || !matches!(words(&reply.text).next()?.as_str(), "what" | "which")
             {
                 return None;
+            }
+            if follow_ups.is_empty() && Self::object_question(&request.text, &reply.text).is_some() {
+                return Some((request.text.clone(), reply.text.clone()));
             }
             if let Some(task) = Self::individual_inspection(&request.text) {
                 if !Self::missing_inspection_target(task)

@@ -2670,10 +2670,7 @@ pub(super) fn recheck_time(
             return None;
         }
     } else {
-        let focus = super::division::ask_model(format!(
-            "Visitor asked {}. You answered {}. The visitor now says {}. Are they asking you to verify the timing of that answer? Choose timing for a question about its reliability or source. Choose other for a new topic, object, action or greeting.",
-            json!(ask), json!(reply), json!(draft)), "focus", &["other", "timing"], 18, &mut generate)?;
-        if focus != "timing" { return None; }
+        return None;
     }
     let posted = kind == "Recall the posted time"
         && opening_sentences(scene.opening_evidence.as_deref()?).any(|fact| fact == reply);
@@ -2687,6 +2684,11 @@ pub(super) fn recheck_time(
         "Tell the visitor what information you need to check the time."
     };
     let prompts = [
+        if posted {
+            "Someone wants confirmation. In one short spoken sentence, tell them you only know the opening time from the posted schedule. Leave out the actual time.".to_owned()
+        } else {
+            format!("You are {}. Tell me you need the {} before you can be sure. One short sentence, first person.", scene.speaker, if estimate { "current time" } else { "start time" })
+        },
         format!("{} Speak as {}. You just said {}. They ask {}. Answer in a short sentence about {}. No numbers.", guidance, scene.speaker, json!(previous), json!(draft), json!(ask)),
         format!("{} Say this in your own words using I. Mention the {}. No numbers, no promises.", guidance, if posted {"schedule"} else if estimate {"current time"} else {"time"}),
         format!("Your only evidence: {}. {} In one sentence, say what you {}.",json!(reply),guidance,if posted {"know from the notice"} else {"still need to know about the time"}),
@@ -2695,7 +2697,7 @@ pub(super) fn recheck_time(
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
-        if terms.len() > 21 || previous.eq_ignore_ascii_case(&line) || scene.assigns_self_as_other(&line)
+        if line.eq_ignore_ascii_case(ask) || terms.len() > 21 || previous.eq_ignore_ascii_case(&line) || scene.assigns_self_as_other(&line)
             || super::spoken_question::names_another_place(scene, draft, &line)
             || scene.unsupported_object(draft, &line).is_some()
             || line.chars().any(char::is_numeric)

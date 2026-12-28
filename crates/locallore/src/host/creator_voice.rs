@@ -576,7 +576,13 @@ impl CreatorVoiceContext {
     }
 
     pub fn preserves_reply(&self) -> bool {
-        !self.comparison_intro && self.protected && self.accepted_reply.is_some()
+        // A generic inspection invitation would ask the same question
+        // twice. Keep concrete findings and limits with the model's voice.
+        let invitation = self.attempt_detail().is_some()
+            && self.completed_action()
+            && self.accepted_reply.as_deref().is_some_and(|line|
+                line.starts_with("We can examine the ") && line.ends_with(" from here. What are you looking for?"));
+        !invitation && !self.comparison_intro && self.protected && self.accepted_reply.is_some()
     }
 
     fn named_reply_topics(&self, question: &[String]) -> Vec<String> {

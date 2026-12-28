@@ -841,6 +841,19 @@ pub(crate) async fn creator_turn_voice_for_player(
                             r"^I (feel|am|still feel) {} [^.!?\n]{{7,106}}[.]$", history.stance
                         ));
                     }
+                } else if let Some(deed) = context.witnessed_result().and_then(|result| {
+                    result.detail.strip_prefix(context.speaker())?.strip_prefix(" witnessed ")?;
+                    result.demonstration.as_deref().filter(|line| use_dialogue_retry
+                        && line.chars().all(|c| c.is_alphabetic() || c == ' '))
+                }) {
+                    // Retry with the visible deed alone. Keep its actor and
+                    // object verbatim without prescribing the witness's words.
+                    request.prompt = format!("You watched a visitor act. Tell them what you saw. Start in first person and include the exact words {}. Only one spoken sentence. JSON text.", json!(deed));
+                    request.schema = Some(json!({
+                        "type":"object","additionalProperties":false,
+                        "properties":{"text":{"type":"string","pattern":format!(r"^I [a-z ]{{3,24}} {deed}[.]$")}},
+                        "required":["text"]
+                    }));
                 } else if let Some(account) = context.witnessed_result().filter(|result|
                     use_dialogue_retry && result.player_account && context.observation_gap().is_none()
                 ) {

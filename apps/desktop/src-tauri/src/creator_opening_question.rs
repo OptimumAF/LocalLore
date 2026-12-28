@@ -2687,10 +2687,14 @@ pub(super) fn interval_question(
             let parsed = serde_json::from_str::<Value>(&raw).ok()?;
             let activity = parsed["activity"].as_str()?;
             let opening = tokens(&note.to_lowercase()).any(|w| matches!(w, "opens" | "open" | "opening"));
-            if opening && activity != "access" {
+            if opening && activity != "access"
+                && matches!(words.last().copied(), Some("in" | "inside"))
+            {
                 // An arrival can be described from the visitor's side rather
                 // than as a venue opening. Do not show the classifier a
                 // clock value or any part of the outstanding assignment.
+                // Only reconsider a directional complement. An unconstrained
+                // yes/no check also assigned entry times to unrelated breaks.
                 let arrival = generate(Generation {
                     role: Role::Narrator,
                     prompt: format!("Is the speaker asking when people can enter a place? A break or activity inside is unrelated. Choose entering only for physical entry. Question: {}", json!(draft)),

@@ -393,6 +393,67 @@ check(
     /disabled=""[^>]*>Retired timeline parent/.test(markup),
     "retired-resume-control-disabled",
 );
+const lab = context({ view: "lab" });
+const review = new TimelineController(
+    {
+        async call() {
+            return {
+                ...catalog(),
+                branches: [
+                    row("main", null, null, 4),
+                    row("alternate", "main", 1, 2),
+                    row("child", "alternate", 1, 3),
+                ],
+            };
+        },
+    },
+    async () => {},
+    async ({ op, target }) => {
+        assert.equal(op, "preview");
+        return {
+            token: "removal-token",
+            preview: {
+                version: 2,
+                scope: target.scope,
+                title: "Timeline review",
+                root_branch: "main",
+                expected_revision: target.expected_revision,
+                retained_descendants: { child: 3 },
+                retained_heads: { alternate: 1 },
+                removed_branches: [],
+                removed_rows: { turns: 1 },
+                removed_committed_turns: 1,
+                removed_noncommitted_turns: 0,
+                privacy_warning: "Exported files and OS backups remain.",
+            },
+        };
+    },
+);
+review.contextChanged(lab);
+await review.show();
+await review.previewRetirement("alternate");
+const removal = renderToStaticMarkup(
+    createElement(TimelinePanel, { timeline: review, context: lab }),
+).split('aria-labelledby="timeline-retirement-title"')[1];
+check(
+    removal?.includes("Saved turns to remove: 1") &&
+        removal.includes("Uncommitted requests to remove: 0") &&
+        removal.includes(
+            "Reader drafts, reading positions and custom timeline names",
+        ) &&
+        removal.includes("stay on this computer") &&
+        removal.indexOf("Reader drafts") < removal.indexOf('type="checkbox"'),
+    "lab-zero-uncommitted-requests-still-discloses-local-reader-data",
+);
+check(
+    removal.includes("Exported files and OS backups remain.") &&
+        removal.includes("<code>child</code> at revision 3") &&
+        removal.includes("<code>alternate</code> through revision 1") &&
+        removal.includes(
+            '<button disabled="">Remove reviewed timeline</button>',
+        ),
+    "lab-removal-preserves-native-warning-survivors-and-consent-gate",
+);
 const playerTimelines = (names) =>
     renderToStaticMarkup(
         createElement(PlayerTimelines, {

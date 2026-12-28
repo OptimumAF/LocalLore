@@ -2749,11 +2749,33 @@ pub(super) fn interval_question(
     let cue = cues.next().filter(|_| cues.next().is_none())
         .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
             || asks_when && {
-                let name = event.strip_prefix("we ").map_or_else(|| event.clone(), |v| {
-                    format!("{}ing", v.trim_end_matches('e'))
-                });
-                relevant(&format!("{name} in {amount} {scale}")) == Some(true)
+                relevant(&format!("{event} in {amount} {scale}")) == Some(true)
             });
+    if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
+        // Generate a short retrospective clause separately. A free
+        // retelling can update a duration that was only ever an estimate.
+        let estimate = format!("{amount} {scale} until {event}").to_lowercase();
+        if estimate.chars().all(|c| c.is_alphanumeric() || c == ' ') {
+            let prompt = format!("You are {}. Someone asks {}. Describe how much time there was at the start. Report this estimate in past tense: {}. One brief sentence.",scene.speaker, json!(draft),json!(estimate));
+            let pattern = format!(r"^[A-Z][a-z]{{0,10}}( [a-z]{{1,10}}){{0,2}} (was|were|had) {estimate}[.]$");
+            if let Ok(raw) = generate(Generation {
+                role: Role::Narrator, prompt,
+                schema: Some(json!({"type":"object","additionalProperties":false,
+                    "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+                max_tokens: 58,
+            }) {
+                let value: Value = serde_json::from_str(&raw).ok()?;
+                let line = value["text"].as_str()?;
+                let prefix = line.strip_suffix('.')?.strip_suffix(&estimate)?;
+                if matches!(prefix.split_whitespace().last(), Some("was" | "were" | "had"))
+                    && !tokens(&prefix.to_lowercase()).any(|w| w == "not" || estimate.split_whitespace().take(2).any(|part| part == w))
+                    && !scene.assigns_self_as_other(line) && scene.unsupported_object(draft, line).is_none() {
+                    let wire = json!({"act":"respond","original":draft,"line":line});
+                    return Some((format!("Open scene: {wire}"), "Recall a time estimate"));
+                }
+            }
+        }
+    }
     let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
         && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
         .then(|| words[1..].join(" ")));

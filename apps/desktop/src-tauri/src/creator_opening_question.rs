@@ -2666,16 +2666,32 @@ pub(super) fn interval_question(
         // The same event may have two distinct boundaries. Shared nouns
         // don't make the opening time evidence for the closing time.
         let edge = |s: &str| tokens(s).find_map(|w| match w {
-            "open" | "opens" | "start" | "starts" | "begin" | "begins" => Some(true),
+            "open" | "opens" | "opening" | "start" | "starts" | "begin" | "begins" => Some(true),
             "close" | "closes" | "end" | "ends" | "finish" | "finishes" => Some(false),
             _ => None,
         });
         if edge(&question).zip(edge(&note.to_lowercase())).is_some_and(|(a,b)| a != b) {
             return Some(false);
         }
+        // For opening notices classify the question on its own. Showing
+        // the model the only available answer here can bias it toward
+        // treating unrelated activities as another way of asking for entry.
+        if edge(&note.to_lowercase()) == Some(true) {
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt: format!("Classify the timing question by the activity whose time is requested. access means the venue opens or visitors are allowed inside. start means an event itself begins. other means a separate activity, a personal arrangement, finishing or anything else. Which activity is this person asking about? {}", json!(draft)),
+                schema: Some(json!({"type":"object","additionalProperties":false,
+                    "properties":{"activity":{"enum":["other","access","start"]}},"required":["activity"]})),
+                max_tokens: 18,
+            }).ok()?;
+            let parsed = serde_json::from_str::<Value>(&raw).ok()?;
+            let activity = parsed["activity"].as_str()?;
+            let opening = tokens(&note.to_lowercase()).any(|w| matches!(w, "opens" | "open" | "opening"));
+            return Some(activity == if opening { "access" } else { "start" });
+        }
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Time notice: {}. Question: {}. Does the notice actually answer WHEN this particular activity happens? Two things at the same place can have completely different schedules. Personal plans are independent of public opening times. Only classify as same event if the question asks about this event itself, including indirect wording such as visitors coming in. Otherwise classify as different event.", json!(note), json!(draft)),
+            prompt: format!("The visitor asks: {}. The only time notice is: {}. Is the visitor asking about the event on that notice, even indirectly? An opening tells us when guests may enter, never when it closes or when unrelated things happen. Choose same event or different event.", json!(draft), json!(note)),
             schema: Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"event":{"enum":["different event","same event"]}},"required":["event"]})),
             max_tokens: 18,

@@ -2675,13 +2675,14 @@ pub(super) fn interval_question(
         }
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("The visitor asks: {}. The only time notice is: {}. Is the visitor asking about the event on that notice, even indirectly? An opening tells us when guests may enter, never when it closes or when unrelated things happen. Choose same event or different event.", json!(draft), json!(note)),
+            prompt: format!("Time notice: {}. Question: {}. Does the notice actually answer WHEN this particular activity happens? Two things at the same place can have completely different schedules. Personal plans are independent of public opening times. Only classify as same event if the question asks about this event itself, including indirect wording such as visitors coming in. Otherwise classify as different event.", json!(note), json!(draft)),
             schema: Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"event":{"enum":["different event","same event"]}},"required":["event"]})),
             max_tokens: 18,
         }).ok()?;
         Some(serde_json::from_str::<Value>(&raw).ok()?["event"] == "same event")
     };
+    let mut unrelated_notice = false;
     if asks_when {
         let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
             let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
@@ -2693,9 +2694,17 @@ pub(super) fn interval_question(
                         && m.len() == 2 && m.parse::<u8>().is_ok_and(|n| n < 60)))
         });
         if let Some(note) = notices.next() {
-            if notices.next().is_some() || !relevant(note)? { return None; }
-            let wire = json!({"act":"respond","original":draft,"basis":note,"line":note});
-            return Some((format!("Open scene: {wire}"), "Recall the posted time"));
+            if notices.next().is_some() {
+                return None;
+            }
+            if relevant(note)? {
+                let wire = json!({"act":"respond","original":draft,"basis":note,"line":note});
+                return Some((format!("Open scene: {wire}"), "Recall the posted time"));
+            }
+            // A positive mismatch still leaves a question about the new
+            // activity. Do not let the old notice supply its time or turn
+            // this into a generic personal conversation.
+            unrelated_notice = true;
         }
     }
     let duration = matches!(
@@ -2754,7 +2763,9 @@ pub(super) fn interval_question(
                 } else {
                     format!("{event} in {amount} {scale}")
                 };
-                relevant(&timing) == Some(true)
+                let answer = relevant(&timing);
+                unrelated_notice |= answer == Some(false);
+                answer == Some(true)
             });
     if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
         // Generate a short retrospective clause separately. A free
@@ -2780,9 +2791,13 @@ pub(super) fn interval_question(
             }
         }
     }
+    let topic: Vec<_> = words.iter().copied().filter(|w| {
+        w.len() > 2 && !connective(w) && !unit(w)
+            && !matches!(*w, "when" | "what" | "time" | "can" | "will" | "does"
+                | "this" | "that" | "they" | "you" | "our" | "your" | "there" | "here")
+    }).collect();
     let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
-        && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
-        .then(|| words[1..].join(" ")));
+        && !topic.is_empty()).then(|| words[1..].join(" ")));
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         if asks_when {
@@ -2791,14 +2806,17 @@ pub(super) fn interval_question(
             format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
         }
     } else if let Some(event) = &schedule {
-        // Leave an actual clock reference for ordinary grounded recall.
-        if scene.opening_evidence.iter().chain(scene.recent.iter()).any(|s|
-            s.chars().any(char::is_numeric) || tokens(&s.to_lowercase())
-                .any(|w| matches!(w, "noon" | "midnight" | "clock")))
+        // Leave clock references which could answer this question for
+        // grounded recall. An unrelated opening notice is not one.
+        let clock = |s: &str| s.chars().any(char::is_numeric)
+            || tokens(&s.to_lowercase()).any(|w| matches!(w, "noon" | "midnight" | "clock"));
+        if topic.is_empty() || clock(&question)
+            || scene.recent.iter().any(|s| clock(s) && tokens(&s.to_lowercase()).any(|w| topic.contains(&w)))
+            || !unrelated_notice && scene.opening_evidence.as_deref().is_some_and(clock)
         {
             return None;
         }
-        format!("Speak as {}. The visitor asks for the start time of {}. Answer in first person. Mention the event and make clear that only its exact time is unknown to you. One short sentence.", scene.speaker, json!(event))
+        format!("You are {}. They ask {}. You don't know the timing of that activity. Respond directly in your own voice in one short sentence. Name the activity from {} and express uncertainty about when. No guesses or commitments.", scene.speaker, json!(draft), json!(event))
     } else {
         let target = words
             .iter()
@@ -2832,9 +2850,10 @@ pub(super) fn interval_question(
         {
             return None;
         }
-    } else if reply
-        .iter()
-        .any(|w| unit(w) || w.chars().any(char::is_numeric))
+    } else if schedule.is_some() && (unrelated_notice && !reply.iter().any(|w| topic.contains(w))
+        || reply.iter().any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
+        || reply.windows(2).any(|w| w[0] == "at" && !words.contains(&w[1])))
+        || reply.iter().any(|w| unit(w) || w.chars().any(char::is_numeric))
         || !reply
             .iter()
             .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))

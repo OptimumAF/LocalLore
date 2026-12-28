@@ -19,8 +19,12 @@ pub(super) fn tokens(s: &str) -> Vec<String> {
 /// A free reading before the structured choice gives the small model room to
 /// identify who is being asked to act. It cannot mutate the story.
 pub(super) fn meaning(draft: &str) -> Generation {
+    interpret(draft, "")
+}
+
+pub(super) fn interpret(draft: &str, context: &str) -> Generation {
     Generation { role:Role::Director, max_tokens:56, schema:None,
-        prompt:format!("A visitor speaks to a coworker: {}. In one short sentence, what does the visitor want from their coworker or for themselves? Describe the main request without answering it.",json!(draft))}
+        prompt:format!("{context}A visitor speaks to a coworker: {}. In one short sentence, what does the visitor want from their coworker or for themselves? Describe the main request without answering it.",json!(draft))}
 }
 
 /// A turn made entirely of questions offers options without declaring that
@@ -52,12 +56,20 @@ pub(super) fn conversation(scene: &WayfindingScene, draft: &str) -> String {
     let mut evidence = Vec::new();
     if let Some(pair) = &scene.focus.subject {
         if short {
-            evidence.push(json!({"last question":pair.question, "said in reply":pair.answer}));
+            let heard = scene.shared_previous_reply.as_deref().unwrap_or(&pair.answer);
+            evidence.push(json!({"original question":pair.question, "answer":pair.answer,
+                "last words":heard}));
         }
     }
     if let Some(pair) = &scene.focus.related {
         if pair.relevance >= 2 || evidence.is_empty() {
             evidence.push(json!({"earlier words":pair.question, "reply":pair.answer}));
+        }
+    }
+    if short {
+        if let Some(role) = &scene.division {
+            evidence.push(json!({"stage":role.step, "helper":role.helper,
+                "their role":role.helper_task, "player role":role.player_task}));
         }
     }
     if evidence.is_empty() { return String::new(); }

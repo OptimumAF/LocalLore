@@ -2679,8 +2679,8 @@ pub(super) fn recheck_time(
             || locallore::engine::Engine::individual_inspection(draft).is_some()
         { return None; }
         let tag = super::division::ask_model(format!(
-            "{context} Decide what the visitor means by {}. source: asking how you know, what is still needed, or whether you are certain about that answer. other: changing the topic or giving a new direction.",
-            json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
+            "{context} Your last answer: {:?}. Decide what the visitor means by {}. source: asking how you know, what is still needed, or whether you are certain about that answer. other: changing the topic or giving a new direction.",
+            scene.shared_previous_reply, json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
         if tag != "source" { return None; }
     }
     let previous = scene.shared_previous_reply.as_deref().unwrap_or(reply);
@@ -2699,6 +2699,13 @@ pub(super) fn recheck_time(
         _ => ("Ask who knows the start time. You have no confirmed time.", "start time"),
     };
     let prompts = [
+        if known == "estimate" && !followup {
+            format!("You are {}. Ask the visitor for the current time before you update your estimate. Ask one direct question, without numbers.",scene.speaker)
+        } else if known == "estimate" {
+            format!("{} cannot see a clock. First person: explain in a short sentence why you need the current time for your estimate. No numbers.",scene.speaker)
+        } else {
+            format!("You are {}. The visitor asks {}. {} Include {}. One short sentence.",scene.speaker,json!(draft),direction,json!(anchor))
+        },
         format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)),
         format!("{} Fact: {}. {} Reply in ten words or fewer. Include {}.",scene.speaker,json!(reply),direction,json!(anchor)),
         format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
@@ -2718,7 +2725,7 @@ pub(super) fn recheck_time(
             || matches!(w,"one"|"two"|"three"|"four"|"five"|"six"|"seven"|"eight"|"nine"|"ten"|"eleven"|"twelve"|"noon"|"midnight");
         let relevant = if known == "schedule" {
             terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
-                && !line.ends_with('?') && low.contains(anchor)
+                && !line.ends_with('?') && !low.contains("check") && low.contains(anchor)
                 && !terms.iter().any(|w| matches!(*w,"not"|"unknown"|"unsure"|"t"|"no"|"pm"|"am"|"morning"|"evening")
                     || numbers(w) && !tokens(anchor).any(|source| source == *w))
         } else {

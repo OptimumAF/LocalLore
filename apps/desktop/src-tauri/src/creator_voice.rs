@@ -3618,7 +3618,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            let meaning = attempt.generate(wayfinding::meaning(&draft)).unwrap_or_default();
+            let meaning = attempt.generate(wayfinding::interpret(&draft, &wayfinding::conversation(&scene, &draft))).unwrap_or_default();
             let open_candidate = (!invites_companion).then(|| open_scene::propose(&scene,&draft,&profile,
                 |request| attempt.generate(request),
                 |text,original,label,profile| host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,text,

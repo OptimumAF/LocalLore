@@ -5279,6 +5279,22 @@ fn interpret_plan(
     } else if let Some(r) = record {
         let choices = match r.step.as_str() {
             "counter" => vec!["ordinary", "negotiate", "recall"],
+            // A request for information is not a cue to address someone
+            // else. Explicit instructions (including indirect ones) have
+            // already been considered above. Keep the third party out of
+            // guesses by the late conversation classifier.
+            "accept" if r.recipient.is_some()
+                && super::opening_question::question_for_speaker(&scene.speaker, draft)
+                    .is_some_and(|q| {
+                        let lower = q.to_lowercase();
+                        let mut parts = lower.split_whitespace();
+                        matches!(parts.next(), Some("when" | "who" | "where" | "why" | "which" | "what" | "how"))
+                            && !lower.contains([',', ':', '"'])
+                            && !parts.any(|w| matches!(w, "and" | "then"))
+                    }) =>
+            {
+                vec!["ordinary", "recall"]
+            }
             "accept" => vec![
                 "ordinary",
                 if r.recipient.is_some() {

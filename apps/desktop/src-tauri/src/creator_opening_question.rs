@@ -2666,12 +2666,46 @@ pub(super) fn interval_question(
         // The same event may have two distinct boundaries. Shared nouns
         // don't make the opening time evidence for the closing time.
         let edge = |s: &str| tokens(s).find_map(|w| match w {
-            "open" | "opens" | "start" | "starts" | "begin" | "begins" => Some(true),
+            "open" | "opens" | "opening" | "start" | "starts" | "begin" | "begins" => Some(true),
             "close" | "closes" | "end" | "ends" | "finish" | "finishes" => Some(false),
             _ => None,
         });
         if edge(&question).zip(edge(&note.to_lowercase())).is_some_and(|(a,b)| a != b) {
             return Some(false);
+        }
+        // For opening notices classify the question on its own. Showing
+        // the model the only available answer here can bias it toward
+        // treating unrelated activities as another way of asking for entry.
+        if edge(&note.to_lowercase()) == Some(true) {
+            let raw = generate(Generation {
+                role: Role::Narrator,
+                prompt: format!("Classify the timing question by the activity whose time is requested. access means the venue opens or visitors are allowed inside. start means an event itself begins. other means a separate activity, a personal arrangement, finishing or anything else. Which activity is this person asking about? {}", json!(draft)),
+                schema: Some(json!({"type":"object","additionalProperties":false,
+                    "properties":{"activity":{"enum":["other","access","start"]}},"required":["activity"]})),
+                max_tokens: 18,
+            }).ok()?;
+            let parsed = serde_json::from_str::<Value>(&raw).ok()?;
+            let activity = parsed["activity"].as_str()?;
+            let opening = tokens(&note.to_lowercase()).any(|w| matches!(w, "opens" | "open" | "opening"));
+            if opening && activity != "access"
+                && matches!(words.last().copied(), Some("in" | "inside"))
+            {
+                // An arrival can be described from the visitor's side rather
+                // than as a venue opening. Do not show the classifier a
+                // clock value or any part of the outstanding assignment.
+                // Only reconsider a directional complement. An unconstrained
+                // yes/no check also assigned entry times to unrelated breaks.
+                let arrival = generate(Generation {
+                    role: Role::Narrator,
+                    prompt: format!("Is the speaker asking when people can enter a place? A break or activity inside is unrelated. Choose entering only for physical entry. Question: {}", json!(draft)),
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"topic":{"enum":["unrelated","entering"]}},"required":["topic"]})),
+                    max_tokens: 18,
+                }).ok()?;
+                let intent = serde_json::from_str::<Value>(&arrival).ok()?;
+                return Some(intent["topic"] == "entering");
+            }
+            return Some(activity == if opening { "access" } else { "start" });
         }
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -2682,6 +2716,7 @@ pub(super) fn interval_question(
         }).ok()?;
         Some(serde_json::from_str::<Value>(&raw).ok()?["event"] == "same event")
     };
+    let mut unrelated_notice = false;
     if asks_when {
         let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
             let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
@@ -2693,9 +2728,17 @@ pub(super) fn interval_question(
                         && m.len() == 2 && m.parse::<u8>().is_ok_and(|n| n < 60)))
         });
         if let Some(note) = notices.next() {
-            if notices.next().is_some() || !relevant(note)? { return None; }
-            let wire = json!({"act":"respond","original":draft,"basis":note,"line":note});
-            return Some((format!("Open scene: {wire}"), "Recall the posted time"));
+            if notices.next().is_some() {
+                return None;
+            }
+            if relevant(note)? {
+                let wire = json!({"act":"respond","original":draft,"basis":note,"line":note});
+                return Some((format!("Open scene: {wire}"), "Recall the posted time"));
+            }
+            // A positive mismatch still leaves a question about the new
+            // activity. Do not let the old notice supply its time or turn
+            // this into a generic personal conversation.
+            unrelated_notice = true;
         }
     }
     let duration = matches!(
@@ -2754,7 +2797,9 @@ pub(super) fn interval_question(
                 } else {
                     format!("{event} in {amount} {scale}")
                 };
-                relevant(&timing) == Some(true)
+                let answer = relevant(&timing);
+                unrelated_notice |= answer == Some(false);
+                answer == Some(true)
             });
     if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
         // Generate a short retrospective clause separately. A free
@@ -2780,9 +2825,13 @@ pub(super) fn interval_question(
             }
         }
     }
+    let topic: Vec<_> = words.iter().copied().filter(|w| {
+        w.len() > 2 && !connective(w) && !unit(w)
+            && !matches!(*w, "when" | "what" | "time" | "can" | "will" | "does"
+                | "this" | "that" | "they" | "you" | "our" | "your" | "there" | "here")
+    }).collect();
     let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
-        && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
-        .then(|| words[1..].join(" ")));
+        && !topic.is_empty()).then(|| words[1..].join(" ")));
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         if asks_when {
@@ -2791,14 +2840,21 @@ pub(super) fn interval_question(
             format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
         }
     } else if let Some(event) = &schedule {
-        // Leave an actual clock reference for ordinary grounded recall.
-        if scene.opening_evidence.iter().chain(scene.recent.iter()).any(|s|
-            s.chars().any(char::is_numeric) || tokens(&s.to_lowercase())
-                .any(|w| matches!(w, "noon" | "midnight" | "clock")))
+        // Leave clock references which could answer this question for
+        // grounded recall. An unrelated opening notice is not one.
+        let clock = |s: &str| s.chars().any(char::is_numeric)
+            || tokens(&s.to_lowercase()).any(|w| matches!(w, "noon" | "midnight" | "clock"));
+        if topic.is_empty() || clock(&question)
+            || scene.recent.iter().any(|s| clock(s) && tokens(&s.to_lowercase()).any(|w| topic.contains(&w)))
+            || !unrelated_notice && scene.opening_evidence.as_deref().is_some_and(clock)
         {
             return None;
         }
-        format!("Speak as {}. The visitor asks for the start time of {}. Answer in first person. Mention the event and make clear that only its exact time is unknown to you. One short sentence.", scene.speaker, json!(event))
+        if words.first() == Some(&"what") {
+            format!("Speak as {}. The visitor asks for the start time of {}. Answer in first person. Mention the event and make clear that only its exact time is unknown to you. One short sentence.", scene.speaker, json!(event))
+        } else {
+            format!("You are {}. They ask {}. You don't know the timing of that activity. Respond directly in your own voice in one short sentence. Name the activity from {} and express uncertainty about when. No guesses or commitments.", scene.speaker, json!(draft), json!(event))
+        }
     } else {
         let target = words
             .iter()
@@ -2807,47 +2863,60 @@ pub(super) fn interval_question(
             .unwrap_or_else(|| "the next event".to_owned());
         format!("Speak as {}. The visitor wants to know the time left before {}. Say that you are unsure when it will happen. One short sentence about the timing only.",scene.speaker,json!(target))
     };
-    let raw = generate(Generation {
-        role: Role::Narrator,
-        prompt,
-        schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^,;.!?\n]{8,86}[.]$"}},"required":["text"],"additionalProperties":false})),
-        max_tokens: 68,
-    }).ok()?;
-    let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
-    let lower = line.to_lowercase();
-    let reply: Vec<_> = tokens(&lower).collect();
-    if super::spoken_question::names_another_place(scene, draft, &line) {
-        return None;
-    }
-    if let Some((_, amount, scale, subject)) = cue {
-        if !reply.windows(2).any(|pair| {
-            (pair[0].eq_ignore_ascii_case(amount)
-                || matches!(amount, "a" | "an") && pair[0] == "one")
-                && pair[1].eq_ignore_ascii_case(scale)
-        }) || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
+    let mut answer = |prompt: String| -> Option<String> {
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(json!({"type":"object","properties":{"text":{"type":"string","pattern":r"^[^,;.!?\n]{8,86}[.]$"}},"required":["text"],"additionalProperties":false})),
+            max_tokens: 68,
+        }).ok()?;
+        let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+        let lower = line.to_lowercase();
+        let reply: Vec<_> = tokens(&lower).collect();
+        if super::spoken_question::names_another_place(scene, draft, &line) {
+            return None;
+        }
+        if let Some((_, amount, scale, subject)) = cue {
+            if !reply.windows(2).any(|pair| {
+                (pair[0].eq_ignore_ascii_case(amount)
+                    || matches!(amount, "a" | "an") && pair[0] == "one")
+                    && pair[1].eq_ignore_ascii_case(scale)
+            }) || !reply.iter().any(|w| w.starts_with(&subject.to_lowercase()))
+                || !reply
+                    .iter()
+                    .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
+                || reply.iter().filter(|w| unit(w)).count() != 1
+            {
+                return None;
+            }
+        } else if schedule.is_some() && (unrelated_notice && !reply.iter().any(|w| topic.contains(w))
+            || line.contains(['—', '–'])
+            || reply.iter().any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
+            || reply.windows(2).any(|w| w[0] == "at" && !words.contains(&w[1])))
+            || reply.iter().any(|w| unit(w) || w.chars().any(char::is_numeric))
             || !reply
                 .iter()
-                .any(|w| matches!(*w, "was" | "were" | "had" | "said" | "earlier" | "heard"))
-            || reply.iter().filter(|w| unit(w)).count() != 1
+                .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))
+                && !reply
+                    .windows(2)
+                    .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
+            || !reply.iter().any(|w| {
+                matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
+                    || schedule.is_none() && w.len() >= 4 && words.contains(w)
+            })
         {
             return None;
         }
-    } else if reply
-        .iter()
-        .any(|w| unit(w) || w.chars().any(char::is_numeric))
-        || !reply
-            .iter()
-            .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))
-            && !reply
-                .windows(2)
-                .any(|p| p[1] == "t" && matches!(p[0], "don" | "can" | "haven"))
-        || !reply.iter().any(|w| {
-            matches!(*w, "time" | "long" | "when" | "timing" | "countdown")
-                || schedule.is_none() && w.len() >= 4 && words.contains(w)
-        })
-    {
-        return None;
-    }
+        Some(line)
+    };
+    // Retry an incomplete or echoed answer with just the subject of
+    // the actual question. No time value is supplied or silently guessed.
+    let line = answer(prompt).or_else(|| {
+        if cue.is_some() || schedule.is_none() {
+            return None;
+        }
+        answer(format!("Speak as {}. The only thing you do not know is the time. The activity is {}. Say so in first person using that subject and the word time or when. A single brief sentence. Do not add a second thought.", scene.speaker, json!(topic.join(" "))))
+    })?;
     let wire = json!({"act":"respond","original":draft,"line":line});
     Some((format!("Open scene: {wire}"), "Ask about time remaining"))
 }

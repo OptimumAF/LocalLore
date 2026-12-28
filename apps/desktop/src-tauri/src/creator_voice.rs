@@ -1141,8 +1141,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && (target_reply || scene.inquiry.is_none() && scene.report_reply.is_none())
                     && listeners.is_empty()
                 {
-                    if let Some((text, title)) = division::inspect_alone(&scene, &draft, |r| attempt.generate(r)) {
-                        let label = "Ask for an inspection";
+                    // A named object alone neither assigns a task nor asks
+                    // for testimony. Resolve an existing private question
+                    // first, otherwise ask for the missing action.
+                    let object_only = !target_reply && scene.unresolved_inspection.is_none()
+                        && locallore::engine::Engine::object_request(&draft).is_some();
+                    let proposal = if object_only {
+                        wayfinding::ask_about_object(&scene, &draft, &mut |r| attempt.generate(r)).map(|line| {
+                            let wire = json!({"act":"respond","original":draft,"line":line});
+                            (format!("Open scene: {wire}"), "Scene conversation")
+                        })
+                    } else {
+                        division::inspect_alone(&scene, &draft, |r| attempt.generate(r))
+                    };
+                    if let Some((text, title)) = proposal {
+                        let label = if object_only { "Ask about the object" } else { "Ask for an inspection" };
                         let reading = locallore::contracts::DialogueInterpretation {
                             original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                         };
@@ -3594,21 +3607,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     let route = serde_json::from_str::<wayfinding::Route>(&raw).ok();
                     let reading = route.and_then(|route| {
                         let intent=wayfinding::grounded_route(&scene,&draft,&meaning,route.intent);
-                        // Asking about a thing gives nobody a role. A live
-                        // private clarification has already had first refusal.
-                        if intent == locallore::host::creator_voice::WayfindingIntent::Recruit
-                            && !invites_companion && speech_only && direct.is_none()
-                            && locallore::engine::Engine::object_request(&draft).is_some()
-                        {
-                            let line = wayfinding::ask_about_object(&scene, &draft, &mut |r| attempt.generate(r))?;
-                            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
-                            let label = "Ask about the object";
-                            return (checked_work(&text, label).as_deref() == Some("Scene conversation"))
-                                .then(|| CreatorInterpretation::LocalModel {
-                                    candidate: CreatorActionCandidate { text, label: label.into() },
-                                    model_profile: profile.clone(),
-                                });
-                        }
                         // A plural subject alone doesn't give the listener a job.
                         // Resolve a disputed route from the complete message before
                         // generating commitment terms. A direct invitation still wins.

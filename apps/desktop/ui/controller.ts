@@ -58,6 +58,7 @@ import type {
     DialogueModelCatalog,
     HardwareAcceleration,
 } from "./model";
+export const sessionLimit = 4;
 const terminalTurnPhases = ["committed", "cancelled", "failed", "stale"];
 const adventureSeed = "lantern-quay-adventure-v1";
 
@@ -812,7 +813,7 @@ export class Controller {
             await this.switchSession(existing.id);
             return;
         }
-        if (this.state.sessions.length >= 4) {
+        if (this.state.sessions.length >= sessionLimit) {
             this.fail("SessionLimit");
             return;
         }

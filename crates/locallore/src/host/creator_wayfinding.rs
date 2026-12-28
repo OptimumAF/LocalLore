@@ -14,6 +14,77 @@ pub struct CreatorDialoguePreview {
     pub opening_voice_eligible: bool,
 }
 
+/// A complete, directly shared exchange, selected before generation. A
+/// reference to speech is not evidence that a proposed action took place.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DialogueReference {
+    pub turn: WitnessedTurn,
+    pub question: String,
+    pub answer: String,
+    pub interpretation: String,
+    pub relevance: usize,
+    pub distance: usize,
+}
+
+/// Separate a conversational referent from older related speech. Never
+/// serialize these into the general world projection or storage.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct DialogueFocus {
+    pub subject: Option<DialogueReference>,
+    pub related: Option<DialogueReference>,
+}
+
+impl DialogueFocus {
+    fn select(engine: &Engine, speaker: &str, draft: &str) -> Self {
+        let player = &engine.seed().player;
+        let query: BTreeSet<_> = words(draft).filter(|w| voice_keyword(w)).collect();
+        let mut focus = Self::default();
+        let mut adjacent = true;
+        for (distance, receipt) in engine.receipts().iter().rev().take(48).enumerate() {
+            // A missing or different audience breaks implicit pronouns.
+            // Deliberate topic matches can still reach earlier shared speech.
+            let contiguous = adjacent;
+            adjacent = false;
+            let Intent::Dialogue { interpretation: Some(i), .. } = &receipt.request().intent
+            else { continue };
+            let [ask, _, answer] = receipt.events() else { continue };
+            if !receipt.events().iter().all(|e| e.witnesses().contains(player)
+                && e.witnesses().contains(speaker)) { continue; }
+            let (Effect::Said(input), Effect::Said(reply)) = (ask.outcome(), answer.outcome())
+            else { continue };
+            if &input.speaker != player || reply.speaker != speaker
+                || !input.audience.contains(speaker) || !reply.audience.contains(player)
+                || input.audience.len() != 1 || reply.audience.len() != 1
+                || i.model_profile.is_none() || input.text != i.original
+                || input.text.len() > 360 || reply.text.len() > 300
+                || stock_prompt(&reply.text) { continue; }
+            if matches!(i.label.as_str(), "Review timing evidence" | "Review spoken evidence") {
+                adjacent = contiguous;
+                continue;
+            }
+            let relevance = if contiguous { 0 } else {
+                let hits: BTreeSet<_> = words(&input.text).chain(words(&reply.text))
+                    .filter(|t| query.contains(t)).collect();
+                if hits.is_empty() || focus.related.as_ref().is_some_and(
+                    |earlier| earlier.relevance >= hits.len()) { continue; }
+                hits.len()
+            };
+            let pair = DialogueReference {
+                turn: WitnessedTurn {
+                    original: receipt.request().scope.clone(), player: player.clone(),
+                    turn: receipt.request().turn.clone(), before: receipt.request().expected_revision,
+                    after: answer.sequence(),
+                },
+                question: input.text.clone(), answer: reply.text.clone(),
+                interpretation: i.label.clone(), relevance, distance,
+            };
+            if contiguous { focus.subject = Some(pair); }
+            else { focus.related = Some(pair); }
+        }
+        focus
+    }
+}
+
 #[derive(Serialize, Clone, PartialEq, Eq)]
 pub struct WayfindingScene {
     #[serde(skip)]
@@ -56,6 +127,8 @@ pub struct WayfindingScene {
     /// Same receipt as the latest cue. Never join separate turns by their text.
     #[serde(skip)]
     pub shared_previous_reply: Option<String>,
+    #[serde(skip)]
+    pub focus: DialogueFocus,
     /// Private context for resolving the missing target of an inspection.
     #[serde(skip)]
     pub unresolved_inspection: Option<(String, String)>,
@@ -1332,6 +1405,8 @@ impl Host {
                     Some((bounded(action, 180), others(e)?))
                 })
             }),
+            focus: if listeners.is_empty() { DialogueFocus::select(engine, speaker, draft) }
+                else { DialogueFocus::default() },
             shared_previous_reply: engine.receipts().last().and_then(|r| {
                 r.events().iter().rev().find_map(|event| {
                     let Effect::Said(line) = event.outcome() else { return None; };

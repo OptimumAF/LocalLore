@@ -2640,6 +2640,143 @@ pub(super) fn nearby_actor(
     Some((format!("Open scene: {wire}"), "Ask who was there"))
 }
 
+// Never promote a reminder to a new clock reading or an inspection.
+// Supply the source and the most recent wording separately.
+pub(super) fn review_answer(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let subject = scene.focus.subject.as_ref()?;
+    let ask = &subject.question;
+    let reply = &subject.answer;
+    let known = match subject.interpretation.as_str() {
+        "Recall the posted time" if opening_sentences(scene.opening_evidence.as_deref()?)
+            .any(|fact| fact == reply) => "schedule",
+        "Recall a spoken claim" => "reported",
+        "Recall a time estimate" => "estimate",
+        "Ask about time remaining" => "unknown",
+        _ => return None,
+    };
+    let text = draft.trim().trim_end_matches(['.', '!', '?']);
+    let lower = text.to_lowercase();
+    let words: Vec<_> = tokens(&lower).collect();
+    if words.is_empty() || words.len() > 10 || text.contains([',',';', '.', '?', '"','\n'])
+        || words.iter().any(|w| matches!(*w,"and" | "instead" | "then" | "not" | "if" | "while"))
+        || words.windows(2).any(|w| w == ["don","t"])
+    { return None; }
+
+    let context = super::wayfinding::conversation(scene, draft);
+    let request = words.strip_suffix(&["for", "me"]).unwrap_or(&words);
+    if let Some(pos) = request.iter().position(|w| *w == "check") {
+        if !request[..pos].iter().all(|w| matches!(*w,
+            "could" | "would" | "can" | "will" | "you" | "please" | "double"))
+            || !locallore::engine::Engine::missing_inspection_target(&request[pos..].join(" "))
+        { return None; }
+    } else {
+        // Give a named object, fresh question or new action its normal route.
+        if !draft.trim_end().ends_with('?') || words.iter().any(|w| matches!(*w,
+            "a" | "an" | "the" | "your" | "my" | "we" | "i" | "they"))
+            || locallore::engine::Engine::individual_inspection(draft).is_some()
+        { return None; }
+        let tag = super::division::ask_model(format!(
+            "{context} Your last answer: {:?}. Decide what the visitor means by {}. source: asking how you know, what is still needed, or whether you are certain about that answer. other: changing the topic or giving a new direction.",
+            scene.shared_previous_reply, json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
+        if tag != "source" { return None; }
+    }
+    if known == "reported" {
+        return spoken_source(scene, ask, draft, &mut generate).map(|(text, _)| text);
+    }
+    let previous = scene.shared_previous_reply.as_deref().unwrap_or(reply);
+    let followup = subject.distance > 0;
+    let (direction, anchor) = match known {
+        "schedule" => (
+            if followup { "Explain how you know: it is the scheduled opening time. Use first person and cite the schedule." }
+            else { "Remind the visitor of the scheduled time. Mention the schedule." },
+            reply.trim_end_matches('.').rsplit_once(" at ")?.1,
+        ),
+        "estimate" => (
+            if followup { "You need the current time to update your estimate. Tell the visitor why in a statement." }
+            else { "Ask the visitor what time it is now so you can update your estimate." },
+            "time",
+        ),
+        _ => ("Ask who knows the start time. You have no confirmed time.", "start time"),
+    };
+    let prompts = [
+        if known == "estimate" && !followup {
+            format!("You are {}. Ask the visitor for the current time before you update your estimate. Ask one direct question, without numbers.",scene.speaker)
+        } else if known == "estimate" && subject.distance > 1 {
+            format!("You are {}. The visitor asks {}. You still need to know what time it is now. Explain what you lack in a few words. No numbers.", scene.speaker,json!(draft))
+        } else if known == "estimate" {
+            format!("You are {}. You need the time to update your estimate. Tell the visitor what you need in one short sentence. Start with I. No numbers.",scene.speaker)
+        } else if known == "schedule" {
+            format!("The schedule says: {}. {} Answer in one sentence. Use the word schedule and the time {}.",json!(reply),direction,json!(anchor))
+        } else {
+            format!("You are {}. The visitor asks {}. {} Include {}. One short sentence.",scene.speaker,json!(draft),direction,json!(anchor))
+        },
+        if known == "estimate" && subject.distance > 1 {
+            format!("You are {}. You need the time to update your estimate. Tell the visitor what you need in one short sentence. Start with I. No numbers.",scene.speaker)
+        } else {        format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)) },
+        format!("{} Fact: {}. {} Reply in ten words or fewer. Include {}.",scene.speaker,json!(reply),direction,json!(anchor)),
+        format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
+        format!("{}: {}. {} Only a spoken line. Include the {}.",scene.speaker,json!(reply),direction,if known == "schedule" { "scheduled time" } else { "missing information" }),
+    ];
+    let mut repeated = None;
+    for prompt in prompts {
+        let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
+        // Keep a complete answer if the narrator then starts proposing
+        // extra work. Never splice clauses or materialize the suggestion.
+        let line = line.trim();
+        let end = line.find(". ").or_else(|| line.find("? ")).or_else(|| line.find("! "));
+        let line = end.map_or(line, |pos| &line[..=pos]);
+        let low = line.to_lowercase();
+        let terms: Vec<_> = tokens(&low).collect();
+        if line.eq_ignore_ascii_case(ask) || terms.len() > 21
+            || scene.assigns_self_as_other(&line)
+            || super::spoken_question::names_another_place(scene, draft, &line)
+            || scene.unsupported_object(draft, &line).is_some()
+            || terms.iter().any(|w|matches!(*w,"timeline"|"confirmed"|"checked"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
+        {continue;}
+        // Future tense is appropriate for a schedule, but never make
+        // the speaker or someone else promise to carry out an action.
+        if terms.contains(&"will") {
+            let Some((event, _)) = reply.rsplit_once(" at ") else { continue };
+            let lower_event = event.to_lowercase();
+            let name: Vec<_> = tokens(&lower_event).filter(|w| !connective(w)).collect();
+            if known != "schedule" || name.len() < 2
+                || !name[..name.len()-1].iter().all(|word| terms.contains(word))
+                || !terms.windows(2).any(|p| p[0] == "will"
+                    && name.last().unwrap().trim_end_matches('s') == p[1]) { continue; }
+        }
+        // A second request can never improve an estimate by itself.
+        let numbers = |w: &str| w.chars().any(char::is_numeric)
+            || matches!(w,"one"|"two"|"three"|"four"|"five"|"six"|"seven"|"eight"|"nine"|"ten"|"eleven"|"twelve"|"noon"|"midnight");
+        let relevant = if known == "schedule" {
+            terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
+                && !line.ends_with('?') && !low.contains("check") && {
+                    let parts: Vec<_> = tokens(anchor).collect();
+                    !parts.is_empty() && terms.windows(parts.len()).any(|s| s == parts)
+                }
+                && !terms.iter().any(|w| matches!(*w,"not"|"unknown"|"unsure"|"t"|"no"|"pm"|"am"|"morning"|"evening")
+                    || numbers(w) && !tokens(anchor).any(|source| source == *w))
+        } else {
+            (!followup || !line.ends_with('?'))
+                && !terms.iter().any(|w|numbers(w))
+                && terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
+                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"cannot"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only")))
+        };
+        if relevant {
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            let response = format!("Open scene: {wire}");
+            if !previous.eq_ignore_ascii_case(line) { return Some(response); }
+            // A repeated question can warrant the same verified answer.
+            // Prefer a fresh rendering if available, never an unrelated one.
+            repeated = Some(response);
+        }
+    }
+    repeated
+}
+
 /// A timing digression asks for information, not permission to advance
 /// the clock. A shared opening can supply an earlier estimate, never a live
 /// countdown. Keep this answer independent of a previous role or gesture.
@@ -2720,6 +2857,13 @@ pub(super) fn interval_question(
     if asks_when {
         let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
             let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
+            // Recognize the clock component without dropping its day. The
+            // entire source sentence, including the qualifier, remains bound.
+            let time = match time.split_once(' ') {
+                None => time,
+                Some((clock, "today" | "tonight" | "tomorrow")) => clock,
+                Some(_) => return false,
+            };
             event.split_whitespace().count() >= 2 && !fact.contains([',', ';'])
                 && !tokens(&event.to_lowercase()).any(|w| matches!(w, "if" | "not" | "may" | "might"))
                 && (matches!(time, "one" | "two" | "three" | "four" | "five" | "six" | "seven"
@@ -4286,7 +4430,16 @@ pub(super) fn opening_claim(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    spoken_source(scene, draft, draft, &mut generate)
+}
+
+fn spoken_source(
+    scene: &WayfindingScene,
+    subject: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, subject)?.to_lowercase();
     let who = question.strip_prefix("who ")?;
     let who = who.strip_prefix("said they ").unwrap_or(who);
     let terms = tokens(who).collect::<Vec<_>>();
@@ -4337,12 +4490,23 @@ pub(super) fn opening_claim(
         let wire = json!({"act":"respond","original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), "Recall a request"));
     }
-    let prompt = format!(
+    let prompt = if subject != draft {
+        format!("You heard {} say {}. Answer {} in the first person. Start with I heard {} say and quote the exact words. Do not suggest you saw it.", actor,json!(claim),json!(draft),actor)
+    } else { format!(
         "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
          Report what {} said in one short sentence. Use their name. No other facts.",
         scene.speaker, json!(draft), actor, json!(claim), actor
-    );
+    ) };
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
+    // A model may append the visitor's question after quoting a witness.
+    // Drop only a verbatim trailing echo separated from a complete answer.
+    // Keep the entire attribution subject to the checks below.
+    let line = line.strip_suffix(draft.trim()).and_then(|prefix| {
+        let body = prefix.trim_end();
+        (prefix.len() > body.len() && draft.trim_end().ends_with('?')
+            && body.trim_end_matches(['\x27', '"', '”', '’']).ends_with(['.', '!']))
+            .then_some(body)
+    }).unwrap_or(&line);
     let lower = line.to_lowercase();
     let mut words = tokens(&lower);
     let speech = lower.split_once(&name)?.1;
@@ -4354,10 +4518,14 @@ pub(super) fn opening_claim(
         return None;
     }
     if line.contains('?') || !words.any(|w| w == name)
-        || !matches!(words.next()?, "said" | "says" | "claimed" | "told")
+        || !match words.next()? {
+            "say" | "saying" => lower.starts_with("i heard "),
+            "said" | "says" | "claimed" | "told" => true,
+            _ => false,
+        }
         || !terms.iter().all(|term| words.any(|w| w == *term))
         || tokens(&lower).any(|w| w != name && !terms.contains(&w)
-            && !matches!(w, "i" | "heard" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
+            && !matches!(w, "i" | "heard" | "say" | "saying" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
     {
         return None;
     }

@@ -973,11 +973,37 @@ pub(crate) async fn creator_turn_interpret_for_player(
     let model = model.clone();
     let permits = permits.clone();
     let listeners = listeners.unwrap_or_default();
+    let preferences = workspace.path.with_file_name(crate::selected_story_preference::FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
         if let Some(profile) = attempt.profile() {
             let Ok(mut scene) = host.creator_wayfinding_scene(&session, &scope, revision, &speaker, &draft, &listeners)
                 else { return fallback(Fallback::Stale); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
+            // Match the line the reader selected to the accepted, witnessed
+            // turn. Reactions do not replace the underlying claim.
+            if let Some(pair) = &scene.focus.subject {
+                if pair.distance == 0 {
+                    if let Some((heard, false)) = Connection::open_with_flags(
+                        &preferences, OpenFlags::SQLITE_OPEN_READ_ONLY
+                    ).ok().and_then(|db| read_heard_wording(&db, &scope, &pair.turn))
+                        .filter(|(s, _)| !s.chars().any(char::is_control))
+                    {
+                        scene.shared_previous_reply = Some(heard);
+                    }
+                }
+            }
+            #[cfg(feature = "dev-harness")]
+            if synthetic_trace() {
+                let describe = |pair: &locallore::host::creator_voice::DialogueReference| {
+                    json!({"sequence":pair.turn.after,"adjacent":pair.distance == 0,
+                           "distance":pair.distance,"distinct_matches":pair.relevance})
+                };
+                eprintln!("{}",json!({"stage":"conversation","revision":revision,
+                    "subject":scene.focus.subject.as_ref().map(describe),
+                    "related":scene.focus.related.as_ref().map(describe),
+                    "private":listeners.is_empty(),"receipt_limit":48,
+                    "brief": draft.split_whitespace().count() <= 12}));
+            }
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
@@ -1132,6 +1158,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial
                 && p.last_effect.is_none())
             {
+                // An objectless recheck may itself end in a question. A
+                // reply asking for a clock is not a missing physical target.
+                if listeners.is_empty()
+                    && (scene.unresolved_inspection.is_none()
+                        || scene.focus.subject.as_ref().is_some_and(|pair| pair.distance > 0))
+                    && scene.inquiry.is_none() && scene.report_reply.is_none()
+                    && (scene.division.is_none() && scene.open_responsibility.is_none()
+                        || scene.focus.subject.as_ref().is_some_and(|p| p.interpretation == "Recall a spoken claim"))
+                {
+                    if let Some(text) = opening_question::review_answer(&scene, &draft, |r| attempt.generate(r)) {
+                        let label = if scene.focus.subject.as_ref().is_some_and(|p| p.interpretation == "Recall a spoken claim") { "Review spoken evidence" } else { "Review timing evidence" };
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                            &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate:CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                            };
+                        }
+                    }
+                }
                 let target_reply = scene.unresolved_inspection.as_ref().is_some_and(|(ask, reply)| {
                     division::withdraws_inspection(&draft)
                         || locallore::engine::Engine::target_still_missing(ask, reply, &draft)
@@ -3587,7 +3635,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            let meaning = attempt.generate(wayfinding::meaning(&draft)).unwrap_or_default();
+            let meaning = attempt.generate(wayfinding::interpret(&draft, &wayfinding::conversation(&scene, &draft))).unwrap_or_default();
             let open_candidate = (!invites_companion).then(|| open_scene::propose(&scene,&draft,&profile,
                 |request| attempt.generate(request),
                 |text,original,label,profile| host.creator_checked_dialogue_effect(&session,&scope,revision,&speaker,&listeners,text,
@@ -3920,6 +3968,13 @@ struct CreatorAttempt<'a> {
     epoch: u64,
 }
 
+// Only the development harness can opt into synthetic diagnostic metadata.
+// Only sizes and source indices on stderr. Never emit prompt or story text.
+#[cfg(feature = "dev-harness")]
+fn synthetic_trace() -> bool {
+    std::env::var("LOCALLORE_SYNTHETIC_TRACE").as_deref() == Ok("1")
+}
+
 impl CreatorAttempt<'_> {
     fn profile(&self) -> Option<String> {
         self.runtime.as_ref().map(|(_, profile)| profile.clone())
@@ -3943,6 +3998,11 @@ impl CreatorAttempt<'_> {
             Err(TryLockError::WouldBlock) => return Err(Fallback::Busy),
             Err(TryLockError::Poisoned(_)) => return Err(Fallback::ModelUnavailable),
         };
+        #[cfg(feature = "dev-harness")]
+        if synthetic_trace() {
+            eprintln!("{}",json!({"stage":"generation","prompt_bytes":request.prompt.len(),
+                "max_tokens":request.max_tokens, "structured":request.schema.is_some()}));
+        }
         let started = Instant::now();
         let result = runtime.generate(request, || {
             !self.current() || started.elapsed() >= Duration::from_secs(25)

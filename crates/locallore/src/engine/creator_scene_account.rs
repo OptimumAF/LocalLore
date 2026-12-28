@@ -46,8 +46,31 @@ fn topic_word(w: &str) -> bool {
         )
 }
 
-fn evidence_lines(text: &str) -> impl Iterator<Item = &str> {
+fn evidence_lines(text: &str, scoped: bool) -> impl Iterator<Item = &str> {
+    let mut quote = None;
     text.split_inclusive(['.', '!', '?', '\n'])
+        .filter(move |part| {
+            if !scoped { return true; }
+            let mut quoted = quote.is_some();
+            for (at, ch) in part.char_indices() {
+                if quote == Some(ch) {
+                    if matches!(ch, '’' | '\'') && part[at+ch.len_utf8()..].starts_with(char::is_alphanumeric) {
+                        continue; // contraction
+                    }
+                    quote = None;
+                } else if quote.is_none() {
+                    quote = match ch {
+                        '“' => Some('”'),
+                        '‘' => Some('’'),
+                        '"' => Some('"'),
+                        '\'' if !part[..at].ends_with(char::is_alphanumeric) => Some(ch),
+                        _ => None,
+                    };
+                    quoted |= quote.is_some();
+                }
+            }
+            !quoted
+        })
         .map(str::trim)
         .filter(|line| {
             !line.ends_with('?')
@@ -135,7 +158,7 @@ pub(super) fn answer<'a>(
         subject.iter().filter(|w| matches(w)).count() * 2
             + usize::from(subject.last().is_some_and(|w| matches(w)))
     };
-    let facts: Vec<_> = public.flat_map(evidence_lines).collect();
+    let facts: Vec<_> = public.flat_map(|line| evidence_lines(line, recipe.scoped_scene_prose())).collect();
     let viewpoint = query.iter().position(|w| w == "from").and_then(|i| {
         query[i + 1..]
             .iter()
@@ -160,10 +183,15 @@ pub(super) fn answer<'a>(
         return Some(sentence(limit));
     }
     let eligible = |line: &&str| rank(line) > 0 || subject.is_empty();
-    let best_scene = evidence_lines(scene).filter(eligible).filter(|line| {
+    let best_scene = evidence_lines(scene, recipe.scoped_scene_prose()).filter(eligible).filter(|line| {
         let w: Vec<_> = words(line).collect();
         !any(&w, "wants needs believes knows hopes tomorrow yesterday last promised thinks would might")
-    }).max_by_key(|line| rank(line));
+    }).enumerate().max_by_key(|(index, line)| {
+        // In a general view prefer the first landmark over a later aside.
+        (rank(line), if recipe.scoped_scene_prose() && subject.is_empty() && viewpoint.is_none() {
+            usize::MAX - index
+        } else { *index })
+    }).map(|(_, line)| line);
     if let Some(line) = best_scene {
         let w: Vec<_> = words(line).collect();
         if any(&w, "said says told heard reports reported claims claimed") {

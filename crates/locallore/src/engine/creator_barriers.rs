@@ -271,6 +271,25 @@ fn barriers(world: &SharedWorld<'_>) -> Vec<Barrier> {
             key,
         });
     }
+    // A local access requirement establishes a barrier, but does not
+    // put the required key in anyone's hands. Explicit state wins.
+    if world.scoped_exclusions {
+        for line in &clauses {
+            let Some(i) = line.windows(4).position(|w| w == ["cannot", "be", "opened", "without"]) else {
+                continue;
+            };
+            let Some(subject) = name(&line[..i]) else { continue };
+            if matches!(&line[i + 4..], [key] if key == "key")
+                || matches!(&line[i + 4..], [det, key] if matches!(det.as_str(), "its" | "a" | "the") && key == "key")
+            {
+                found.entry(subject.clone()).or_insert(Barrier {
+                    name: subject,
+                    initial: Work::Lock,
+                    key: None,
+                });
+            }
+        }
+    }
     for line in &clauses {
         let Some(index) = line.iter().position(|term| term == "unlocks") else {
             continue;
@@ -343,7 +362,7 @@ pub(super) fn action(
     let end = args
         .iter()
         .position(|word| {
-            matches!(
+            (world.scoped_exclusions && word == "without") || matches!(
                 word.as_str(),
                 "with" | "using" | "so" | "before" | "then" | "and"
             )
@@ -356,7 +375,9 @@ pub(super) fn action(
     };
     let mut found = barriers(world)
         .into_iter()
-        .filter(|b| same_name(&b.name, &target));
+        .filter(|b| same_name(&b.name, &target)
+            || world.scoped_exclusions && b.initial == Work::Lock
+                && target.strip_prefix("locked ").is_some_and(|noun| same_name(&b.name, noun)));
     let barrier = found.next()?;
     if found.next().is_some() {
         return None;

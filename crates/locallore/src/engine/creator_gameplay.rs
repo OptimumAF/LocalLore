@@ -325,6 +325,7 @@ impl Action {
 }
 
 struct SharedWorld<'a> {
+    scoped_exclusions: bool,
     contained_custody: bool,
     remote_fixtures: BTreeSet<String>,
     facts: Vec<&'a str>,
@@ -588,6 +589,9 @@ fn parse_action(
         .iter()
         .map(String::as_str)
         .take_while(|word| {
+            if recipe.scoped_exclusions() && *word == "without" {
+                return false;
+            }
             !matches!(
                 *word,
                 "if" | "unless"
@@ -3221,6 +3225,7 @@ impl Engine {
             BTreeSet::new()
         };
         let mut world = SharedWorld {
+            scoped_exclusions: recipe.scoped_exclusions(),
             contained_custody: recipe.contained_custody(),
             remote_fixtures,
             facts: facts

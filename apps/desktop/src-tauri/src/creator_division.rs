@@ -375,7 +375,7 @@ pub(super) fn inspect_alone(
         return Some((format!("Open scene: {wire}"), "Scene conversation"));
     }
     let clarified = context.and_then(|(ask, reply)| Engine::clarified_inspection(ask, reply, draft));
-    let direct = Engine::individual_inspection(draft).or(clarified.as_deref());
+    let direct = clarified.as_deref().or_else(|| Engine::individual_inspection(draft));
     let task = direct.or_else(|| {
         let (ask, reply) = context?;
         if !Engine::target_still_missing(ask, reply, draft) { return None; }

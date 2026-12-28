@@ -2640,74 +2640,76 @@ pub(super) fn nearby_actor(
     Some((format!("Open scene: {wire}"), "Ask who was there"))
 }
 
-// Re-read what the two people actually said. Checking an earlier
-// answer does not establish that a clock has been consulted or that a
-// task was carried out. Let the normal planner take new concrete tasks.
+// Never promote a reminder to a new clock reading or an inspection.
+// Supply the source and the most recent wording separately.
 pub(super) fn recheck_time(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (kind, ask, reply) = scene.timing_exchange.as_ref()?;
-    let lower = draft.to_lowercase();
+    let subject = scene.focus.subject.as_ref()?;
+    let ask = &subject.question;
+    let reply = &subject.answer;
+    let known = match subject.interpretation.as_str() {
+        "Recall the posted time" if opening_sentences(scene.opening_evidence.as_deref()?)
+            .any(|fact| fact == reply) => "schedule",
+        "Recall a time estimate" => "estimate",
+        "Ask about time remaining" => "unknown",
+        _ => return None,
+    };
+    let text = draft.trim().trim_end_matches(['.', '!', '?']);
+    let lower = text.to_lowercase();
     let words: Vec<_> = tokens(&lower).collect();
-    if words.is_empty() || words.len() > 10 || draft.trim_end_matches(['.', '!', '?']).contains([',', ';', '.', '?', '"', '\n'])
-        || words.iter().any(|w| matches!(*w,"and" | "instead" | "then" | "not" | "if" | "when" | "while"))
+    if words.is_empty() || words.len() > 10 || text.contains([',',';', '.', '?', '"','\n'])
+        || words.iter().any(|w| matches!(*w,"and" | "instead" | "then" | "not" | "if" | "while"))
         || words.windows(2).any(|w| w == ["don","t"])
-        || locallore::engine::Engine::individual_inspection(draft).is_some_and(|task|
-            !locallore::engine::Engine::missing_inspection_target(task))
-    {
-        return None;
-    }
-    // The director tends to treat any imperative as physical work.
-    // Resolve an objectless check against the last shared answer first.
+    { return None; }
+
+    let context = super::wayfinding::conversation(scene, draft);
     let request = words.strip_suffix(&["for", "me"]).unwrap_or(&words);
     if let Some(pos) = request.iter().position(|w| *w == "check") {
         if !request[..pos].iter().all(|w| matches!(*w,
             "could" | "would" | "can" | "will" | "you" | "please" | "double"))
             || !locallore::engine::Engine::missing_inspection_target(&request[pos..].join(" "))
-        {
-            return None;
-        }
+        { return None; }
     } else {
-        return None;
+        // Give a named object, fresh question or new action its normal route.
+        if !draft.trim_end().ends_with('?') || words.iter().any(|w| matches!(*w,
+            "a" | "an" | "the" | "your" | "my" | "we" | "i" | "they"))
+            || locallore::engine::Engine::individual_inspection(draft).is_some()
+        { return None; }
+        let tag = super::division::ask_model(format!(
+            "{context} Decide what the visitor means by {}. source: asking how you know or whether you are certain about that answer. other: changing the topic or giving a new direction.",
+            json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
+        if tag != "source" { return None; }
     }
-    let posted = kind == "Recall the posted time"
-        && opening_sentences(scene.opening_evidence.as_deref()?).any(|fact| fact == reply);
-    let estimate = kind == "Recall a time estimate";
     let previous = scene.shared_previous_reply.as_deref().unwrap_or(reply);
-    let guidance = if posted {
-        "Tell me your only source for the opening time is the posted schedule."
-    } else if estimate {
-        "You gave a rough estimate earlier. Ask the visitor for the current time before you update it."
-    } else {
-        "Tell the visitor what information you need to check the time."
+    let direction = match known {
+        "schedule" => "Only the scheduled opening time is known. Cite the schedule, without inventing a physical sign or an eyewitness.",
+        "estimate" => "Your earlier time was an estimate. You cannot calculate how much remains. Ask for the current time.",
+        _ => "No verified start time. Ask where to find the start time.",
     };
     let prompts = [
-        if posted {
-            "Someone wants confirmation. In one short spoken sentence, tell them you only know the opening time from the posted schedule. Leave out the actual time.".to_owned()
-        } else {
-            format!("You are {}. Tell me you need the {} before you can be sure. One short sentence, first person.", scene.speaker, if estimate { "current time" } else { "start time" })
-        },
-        format!("{} Speak as {}. You just said {}. They ask {}. Answer in a short sentence about {}. No numbers.", guidance, scene.speaker, json!(previous), json!(draft), json!(ask)),
-        format!("{} Say this in your own words using I. Mention the {}. No numbers, no promises.", guidance, if posted {"schedule"} else if estimate {"current time"} else {"time"}),
-        format!("Your only evidence: {}. {} In one sentence, say what you {}.",json!(reply),guidance,if posted {"know from the notice"} else {"still need to know about the time"}),
+        format!("{context} As {} answer {}. {} One short spoken sentence. No numbers or new promises.", scene.speaker, json!(draft), direction),
+        format!("{direction} One short sentence. Mention the {}. No numbers.", if known == "estimate" {"estimate"} else if known == "schedule" {"schedule"} else {"start time"}),
+        format!("You are {}. {} Say what you {} in your own words. No numbers.",scene.speaker,direction, if known == "schedule" {"know from the schedule"} else {"need to know"}),
     ];
     for prompt in prompts {
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
-        if line.eq_ignore_ascii_case(ask) || terms.len() > 21 || previous.eq_ignore_ascii_case(&line) || scene.assigns_self_as_other(&line)
+        if line.eq_ignore_ascii_case(ask) || terms.len() > 24 || previous.eq_ignore_ascii_case(&line)
+            || scene.assigns_self_as_other(&line)
             || super::spoken_question::names_another_place(scene, draft, &line)
             || scene.unsupported_object(draft, &line).is_some()
             || line.chars().any(char::is_numeric)
-            || terms.iter().any(|w|matches!(*w,"timeline"|"noon"|"midnight"|"minute"|"minutes"|"hour"|"hours"|"confirmed"|"checked"|"will"|"ll"|"promised"))
+            || terms.iter().any(|w|matches!(*w,"timeline"|"noon"|"midnight"|"minute"|"minutes"|"hour"|"hours"|"confirmed"|"checked"|"will"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
         {continue;}
-        let relevant = if posted {
-            terms.iter().any(|w|matches!(*w,"posted"|"schedule"|"notice"|"opening"))
-        } else {
-            terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
-                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown")))
+        let relevant = match known {
+            "schedule" => terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
+                && !line.ends_with('?'),
+            _ => terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
+                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only"))),
         };
         if relevant {
             let wire = json!({"act":"respond","original":draft,"line":line});
@@ -2716,7 +2718,6 @@ pub(super) fn recheck_time(
     }
     None
 }
-
 
 /// A timing digression asks for information, not permission to advance
 /// the clock. A shared opening can supply an earlier estimate, never a live

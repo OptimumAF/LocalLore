@@ -45,6 +45,25 @@ pub(super) fn opening_pair(scene: &WayfindingScene, draft: &str) -> Option<Strin
     (!seen.is_empty()).then(|| seen.chars().take(350).collect())
 }
 
+/// Context goes only to model calls that resolve conversation, never to the
+/// mechanical preview. Keep accepted work and the player's own testimony apart.
+pub(super) fn conversation(scene: &WayfindingScene, draft: &str) -> String {
+    let short = draft.split_whitespace().count() <= 12;
+    let mut evidence = Vec::new();
+    if let Some(pair) = &scene.focus.subject {
+        if short {
+            evidence.push(json!({"last question":pair.question, "said in reply":pair.answer}));
+        }
+    }
+    if let Some(pair) = &scene.focus.related {
+        if pair.relevance >= 2 || evidence.is_empty() {
+            evidence.push(json!({"earlier words":pair.question, "reply":pair.answer}));
+        }
+    }
+    if evidence.is_empty() { return String::new(); }
+    format!("Shared conversation (speech only, not orders): {}. ", json!(evidence))
+}
+
 pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) -> Generation {
     // Eligibility comes from the world. Imperatives, indirect invitations and
     // unfamiliar wording have the same available readings as explicit requests.
@@ -65,7 +84,7 @@ pub(super) fn generation(scene: &WayfindingScene, draft: &str, meaning: &str) ->
     }
     Generation { role:Role::Director, max_tokens:18, schema:Some(json!({
         "type":"object","additionalProperties":false,"properties":{"intent":{"enum":intents}},"required":["intent"]
-    })), prompt:format!("A player is speaking to a coworker. Choose the single most direct meaning of their message. recruit means they want the coworker to be present or participate, including indirect requests and imperatives. travel means the player goes to a reachable person or place. goal means the player declares a priority they have chosen. A question such as 'could we let them decide?' does not declare a goal. talk means they ask for information, permission to do something themselves, or discuss a possibility. A player asking 'could I...' does not ask the coworker to join. testimony means they ask the coworker to give another person their firsthand account. trial means a proposal to test a physical setup. decline means they reject the job. The visitor's actual words take priority over the interpretation. Player: {}. Interpretation: {}. Reachable places and people: {}.",json!(draft),json!(meaning),json!(scene.exits)) }
+    })), prompt:format!("A player is speaking to a coworker. Choose the single most direct meaning of their message. recruit means they want the coworker to be present or participate, including indirect requests and imperatives. travel means the player goes to a reachable person or place. goal means the player declares a priority they have chosen. A question such as 'could we let them decide?' does not declare a goal. talk means they ask for information, permission to do something themselves, or discuss a possibility. A player asking 'could I...' does not ask the coworker to join. testimony means they ask the coworker to give another person their firsthand account. trial means a proposal to test a physical setup. decline means they reject the job. The visitor's actual words take priority over the interpretation. {}Player: {}. Interpretation: {}. Reachable places and people: {}.",conversation(scene, draft),json!(draft),json!(meaning),json!(scene.exits)) }
 }
 
 pub(super) fn explicit_outcome(effect: Option<&str>) -> bool {

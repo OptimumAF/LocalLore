@@ -2679,37 +2679,53 @@ pub(super) fn recheck_time(
             || locallore::engine::Engine::individual_inspection(draft).is_some()
         { return None; }
         let tag = super::division::ask_model(format!(
-            "{context} Decide what the visitor means by {}. source: asking how you know or whether you are certain about that answer. other: changing the topic or giving a new direction.",
+            "{context} Decide what the visitor means by {}. source: asking how you know, what is still needed, or whether you are certain about that answer. other: changing the topic or giving a new direction.",
             json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
         if tag != "source" { return None; }
     }
     let previous = scene.shared_previous_reply.as_deref().unwrap_or(reply);
-    let direction = match known {
-        "schedule" => "Only the scheduled opening time is known. Cite the schedule, without inventing a physical sign or an eyewitness.",
-        "estimate" => "Your earlier time was an estimate. You cannot calculate how much remains. Ask for the current time.",
-        _ => "No verified start time. Ask where to find the start time.",
+    let followup = subject.distance > 0;
+    let (direction, anchor) = match known {
+        "schedule" => (
+            if followup { "Explain how you know: it is the scheduled opening time. Use first person and cite the schedule." }
+            else { "Remind the visitor of the scheduled time. Mention the schedule." },
+            reply.trim_end_matches('.').rsplit_once(" at ")?.1,
+        ),
+        "estimate" => (
+            if followup { "You need the current time to update your estimate. Tell the visitor why in a statement." }
+            else { "Ask the visitor what time it is now so you can update your estimate." },
+            "time",
+        ),
+        _ => ("Ask who knows the start time. You have no confirmed time.", "start time"),
     };
     let prompts = [
-        format!("{context} As {} answer {}. {} One short spoken sentence. No numbers or new promises.", scene.speaker, json!(draft), direction),
-        format!("{direction} One short sentence. Mention the {}. No numbers.", if known == "estimate" {"estimate"} else if known == "schedule" {"schedule"} else {"start time"}),
-        format!("You are {}. {} Say what you {} in your own words. No numbers.",scene.speaker,direction, if known == "schedule" {"know from the schedule"} else {"need to know"}),
+        format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)),
+        format!("{} Fact: {}. {} Reply in ten words or fewer. Include {}.",scene.speaker,json!(reply),direction,json!(anchor)),
+        format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
     ];
     for prompt in prompts {
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
-        if line.eq_ignore_ascii_case(ask) || terms.len() > 24 || previous.eq_ignore_ascii_case(&line)
+        if line.eq_ignore_ascii_case(ask) || terms.len() > 21 || previous.eq_ignore_ascii_case(&line)
             || scene.assigns_self_as_other(&line)
             || super::spoken_question::names_another_place(scene, draft, &line)
             || scene.unsupported_object(draft, &line).is_some()
-            || line.chars().any(char::is_numeric)
-            || terms.iter().any(|w|matches!(*w,"timeline"|"noon"|"midnight"|"minute"|"minutes"|"hour"|"hours"|"confirmed"|"checked"|"will"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
+            || terms.iter().any(|w|matches!(*w,"timeline"|"confirmed"|"checked"|"will"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
         {continue;}
-        let relevant = match known {
-            "schedule" => terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
-                && !line.ends_with('?'),
-            _ => terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
-                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only"))),
+        // A second request can never improve an estimate by itself.
+        let numbers = |w: &str| w.chars().any(char::is_numeric)
+            || matches!(w,"one"|"two"|"three"|"four"|"five"|"six"|"seven"|"eight"|"nine"|"ten"|"eleven"|"twelve"|"noon"|"midnight");
+        let relevant = if known == "schedule" {
+            terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
+                && !line.ends_with('?') && low.contains(anchor)
+                && !terms.iter().any(|w| matches!(*w,"not"|"unknown"|"unsure"|"t"|"no"|"pm"|"am"|"morning"|"evening")
+                    || numbers(w) && !tokens(anchor).any(|source| source == *w))
+        } else {
+            (!followup || !line.ends_with('?'))
+                && !terms.iter().any(|w|numbers(w))
+                && terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
+                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only")))
         };
         if relevant {
             let wire = json!({"act":"respond","original":draft,"line":line});

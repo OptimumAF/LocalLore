@@ -980,19 +980,19 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 else { return fallback(Fallback::Stale); };
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy); };
             // Match the line the reader selected to the accepted, witnessed
-        // turn. Reactions do not replace the underlying claim.
-        if let Some(pair) = &scene.focus.subject {
-            if pair.distance == 0 {
-                if let Some((heard, false)) = Connection::open_with_flags(
-                    &preferences, OpenFlags::SQLITE_OPEN_READ_ONLY
-                ).ok().and_then(|db| read_heard_wording(&db, &scope, &pair.turn))
-                    .filter(|(s, _)| !s.chars().any(char::is_control))
-                {
-                    scene.shared_previous_reply = Some(heard);
+            // turn. Reactions do not replace the underlying claim.
+            if let Some(pair) = &scene.focus.subject {
+                if pair.distance == 0 {
+                    if let Some((heard, false)) = Connection::open_with_flags(
+                        &preferences, OpenFlags::SQLITE_OPEN_READ_ONLY
+                    ).ok().and_then(|db| read_heard_wording(&db, &scope, &pair.turn))
+                        .filter(|(s, _)| !s.chars().any(char::is_control))
+                    {
+                        scene.shared_previous_reply = Some(heard);
+                    }
                 }
             }
-        }
-        let current = || attempt.current();
+            let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
             if scene.last_imitation.is_some() && original.as_ref().is_some_and(|p|

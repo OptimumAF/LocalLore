@@ -681,7 +681,7 @@ pub(super) fn ask_about_object(
     let object = Engine::object_request(draft)?;
     let prompts = [
         format!("You are {}. A visitor says: {}. You need their instructions. Ask the visitor directly what they want you to do. Include the full object name {} in your question. No guesses or promises.", scene.speaker, json!(draft), json!(object)),
-        format!("Ask your friend for instructions about {object}. Address them as you. The object is {object}. Use all of its descriptive words. Just one question."),
+        format!("A friend points at {object}. Ask them directly what you should do with {object}. Mention {object} at the end of your question."),
     ];
     prompts.into_iter().find_map(|prompt| {
         let raw = generate(Generation {

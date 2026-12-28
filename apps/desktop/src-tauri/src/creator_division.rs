@@ -401,26 +401,27 @@ pub(super) fn inspect_alone(
                 "You are {}. The player needs a visual check, but they ruled out {}. Ask them for an alternative in one question. Explicitly mention {} as the thing to skip. Do not pick a replacement yourself or promise anything.",
                 scene.speaker, json!(ruled_out), json!(ruled_out)
             );
+            let prompt = if scene.shared_previous_reply.as_deref()
+                .is_some_and(|line| line.to_lowercase().contains(&ruled_out)) {
+                format!("You are {}. Your last question was {}. The player wants you to proceed, but you cannot start without the item's name. Ask a different question about exactly what they want you to examine instead of {}. Include the original inspection verb: {}.",
+                    scene.speaker, json!(scene.shared_previous_reply), json!(ruled_out), json!(words[0]))
+            } else { prompt };
             let generated = generate(Generation {
                 role: Role::Narrator, prompt, max_tokens: 58,
                 schema: Some(json!({"type":"object","additionalProperties":false,
                     "properties":{"reply":{"type":"string","pattern":r"^(What |Which )[^.!?:;\n]{6,110}[?]$"}},
                     "required":["reply"]})),
             });
-            if let Ok(raw) = generated {
-                if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-                    if let Some(line) = v["reply"].as_str() {
-                        let lower = line.to_lowercase();
-                        if lower.contains(&ruled_out)
-                            && ["instead of ", "other than ", "apart from ", "besides ", "except "]
-                                .iter().any(|p| lower.contains(&format!("{p}{ruled_out}")))
-                            && scene.unsupported_object(&ruled_out, line).is_none()
-                            && !scene.assigns_self_as_other(line)
-                        {
-                            let wire = json!({"act":"respond","original":draft,"line":line});
-                            return Some((format!("Open scene: {wire}"), "Scene conversation"));
-                        }
-                    }
+            let value = generated.ok().and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+            if let Some(line) = value.as_ref().and_then(|v| v["reply"].as_str()) {
+                let lower = line.to_lowercase();
+                let contrast = ["instead of ", "other than ", "apart from ", "besides ", "except "]
+                    .iter().any(|p| lower.contains(&format!("{p}{ruled_out}")));
+                if contrast && scene.unsupported_object(&ruled_out, line).is_none()
+                    && !scene.assigns_self_as_other(line)
+                {
+                    let wire = json!({"act":"respond","original":draft,"line":line});
+                    return Some((format!("Open scene: {wire}"), "Scene conversation"));
                 }
             }
         }

@@ -783,7 +783,22 @@ pub(crate) async fn creator_turn_voice_for_player(
                 let opening_prompt = opening_narration
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
-                if let Some(topic) = context.missing_action_subject().filter(|_| use_dialogue_retry && !context.shared_audience()) {
+                if let Some(detail) = context.attempt_detail().filter(|_| next_move.is_none()) {
+                    let focus = if context.completed_action() {
+                        "The visitor already did this. Ask them what they noticed or what they make of it. Do not ask them to do it again."
+                    } else {
+                        "The attempt failed. Ask how they might overcome this obstacle. Do not presume success or possession."
+                    };
+                    request.prompt = format!(
+                        "Speak as {}. {} The record addresses the visitor as you: {}. {focus} Ask one short question naming the object in the record. No claims, permission or narration.",
+                        context.speaker(), context.speaking_style(), json!(detail)
+                    );
+                    request.schema = Some(json!({
+                        "type":"object", "additionalProperties":false,
+                        "properties":{"text":{"type":"string","pattern":r"^[^?!.\n]{8,140}[?]$"}},
+                        "required":["text"]
+                    }));
+                } else if let Some(topic) = context.missing_action_subject().filter(|_| use_dialogue_retry && !context.shared_audience()) {
                     // The question supplies a topic, never the missing event.
                     // Keep the actor explicit even on the second wording attempt.
                     request.prompt = if context.missing_account() {

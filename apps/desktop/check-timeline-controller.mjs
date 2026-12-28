@@ -13,7 +13,7 @@ await mkdir(directory, { recursive: true });
 const compiled = await build({
     stdin: {
         contents:
-            'export { TimelineController, timelineContext, resumeTimeline } from "./ui/timeline-controller"; export { decodeBranchCatalog } from "./ui/timeline-model"; export { TimelinePanel } from "./ui/TimelinePanel"; export { Controller } from "./ui/controller"; export { playView } from "./ui/model"; export { createElement } from "react"; export { renderToStaticMarkup } from "react-dom/server";',
+            'export { TimelineController, timelineContext, resumeTimeline } from "./ui/timeline-controller"; export { decodeBranchCatalog } from "./ui/timeline-model"; export { TimelinePanel } from "./ui/TimelinePanel"; export { PlayerTimelines } from "./ui/PlayerTimelines"; export { scopeKey } from "./ui/shell-catalog"; export { Controller } from "./ui/controller"; export { playView } from "./ui/model"; export { createElement } from "react"; export { renderToStaticMarkup } from "react-dom/server";',
         resolveDir: fileURLToPath(new URL(".", import.meta.url)),
         loader: "ts",
     },
@@ -34,6 +34,8 @@ const {
     resumeTimeline,
     decodeBranchCatalog,
     TimelinePanel,
+    PlayerTimelines,
+    scopeKey,
     Controller,
     playView,
     createElement,
@@ -390,6 +392,33 @@ check(
 check(
     /disabled=""[^>]*>Retired timeline parent/.test(markup),
     "retired-resume-control-disabled",
+);
+const playerTimelines = (names) =>
+    renderToStaticMarkup(
+        createElement(PlayerTimelines, {
+            timeline: t,
+            context: context(),
+            names,
+        }),
+    );
+const unnamed = playerTimelines(new Map());
+check(
+    unnamed.includes(
+        "Forked from Original timeline at progress 2 → Alternate timeline 2 (retired) at progress 3",
+    ) && unnamed.includes("Forked from Original timeline at progress 1"),
+    "player-shows-each-fork-through-retired-parent",
+);
+const player = playerTimelines(
+    new Map([[scopeKey(scope("main")), "Alternate timeline 2"]]),
+);
+check(
+    player.includes(
+        "Forked from Alternate timeline 2 at progress 2 → Alternate timeline 3 (retired) at progress 3",
+    ) &&
+        player.includes('aria-label="Resume Alternate timeline"') &&
+        player.includes('aria-label="Resume Alternate timeline 4"') &&
+        (player.match(/<button/g) ?? []).length === 2,
+    "player-reserves-renamed-root-and-only-offers-distinct-playable-alternates",
 );
 check(
     !markup.includes(">Fork timeline<") &&

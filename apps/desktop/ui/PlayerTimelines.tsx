@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import { sameScope } from "./model";
 import { defaultTimelineName, scopeKey } from "./shell-catalog";
 import type { TimelineController } from "./timeline-controller";
-import type { TimelineBranch, TimelineContext } from "./timeline-model";
+import { timelineAncestry, type TimelineContext } from "./timeline-model";
 
 export function PlayerTimelines({
     timeline,
@@ -38,11 +38,27 @@ export function PlayerTimelines({
                 Number(!!left.parent_branch) - Number(!!right.parent_branch),
         );
     const branches = new Map(all.map((row) => [row.scope.branch, row]));
-    const name = (row: TimelineBranch) =>
-        names.get(scopeKey(row.scope)) ??
-        (row.parent_branch === null
-            ? "Original timeline"
-            : defaultTimelineName({ scope: row.scope, alternate: true }));
+    // Include retired ancestors when naming forks. Reserve player names
+    // before numbering duplicates so an existing "Alternate timeline 2" wins.
+    const labels = new Map(
+        all.map(({ scope, parent_branch }) => [
+            scope.branch,
+            names.get(scopeKey(scope)) ??
+                (parent_branch === null
+                    ? "Original timeline"
+                    : defaultTimelineName({ scope, alternate: true })),
+        ]),
+    );
+    const reserved = new Set(labels.values());
+    const counts = new Map<string, number>();
+    for (const [branch, label] of labels) {
+        let count = (counts.get(label) ?? 0) + 1;
+        if (count > 1) {
+            while (reserved.has(`${label} ${count}`)) count++;
+            labels.set(branch, `${label} ${count}`);
+        }
+        counts.set(label, count);
+    }
 
     return (
         <>
@@ -70,25 +86,29 @@ export function PlayerTimelines({
                     )}
                 </div>
             )}
-            {rows.length ? (
+            {catalog && rows.length ? (
                 <ul
                     className="shell-timeline-list"
                     aria-label="Story timelines"
                 >
                     {rows.map((row) => {
                         const current = sameScope(row.scope, context.scope);
-                        const parent = row.parent_branch
-                            ? branches.get(row.parent_branch)
-                            : undefined;
-                        const title = name(row);
+                        const title = labels.get(row.scope.branch);
+                        const path = timelineAncestry(catalog, row);
+                        const forks = path.slice(1).map((child, index) => {
+                            const parent = path[index];
+                            const retired = branches.get(parent)?.retired
+                                ? " (retired)"
+                                : "";
+                            return `${labels.get(parent)}${retired} at progress ${branches.get(child)?.fork_revision}`;
+                        });
                         return (
                             <li key={scopeKey(row.scope)}>
                                 <div>
                                     <strong>{title}</strong>
-                                    {parent ? (
+                                    {forks.length ? (
                                         <small>
-                                            Forked from {name(parent)} at
-                                            progress {row.fork_revision}
+                                            Forked from {forks.join(" → ")}
                                         </small>
                                     ) : (
                                         names.has(scopeKey(row.scope)) && (

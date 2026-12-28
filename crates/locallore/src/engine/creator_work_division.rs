@@ -754,9 +754,15 @@ impl Engine {
     fn player_signal(text: &str) -> Option<&str> {
         let text = text.trim().trim_end_matches(['.', '!']);
         let text = text.strip_prefix("please ").unwrap_or(text);
-        let (verb, rest) = text.split_once(" for my ")?;
-        (matches!(verb, "wait" | "pause" | "hold off") && matches!(rest, "cue" | "signal"))
-            .then_some(rest)
+        let (verb, subject) = text.split_once(" for ")?;
+        if !matches!(verb, "wait" | "pause" | "hold off") { return None; }
+        // Sequence and politeness don't introduce another participant.
+        // Preserve the whole complement so another person's name, a
+        // condition, or a second action cannot authorize this pause.
+        let subject = subject.strip_suffix(" please").unwrap_or(subject);
+        let subject = subject.strip_suffix(" first").unwrap_or(subject);
+        if subject == "me" { return Some(subject); }
+        subject.strip_prefix("my ").filter(|s| matches!(*s, "cue" | "signal"))
     }
 
     pub fn pauses_agreed_task(role: &WorkDivisionView, draft: &str) -> bool {
@@ -3888,7 +3894,7 @@ impl Engine {
         // Longer explanations still need the named terms in source order.
         if let Some(signal) = Self::player_signal(&normalized(draft)) {
             return tokens.clone().next().is_none() || tokens.clone().eq(["for", "you"])
-                || tokens.eq(["for", "your", signal]);
+                || signal != "me" && tokens.eq(["for", "your", signal]);
         }
         if tokens.clone().eq(["for", "you"]) {
             return true;

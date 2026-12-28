@@ -179,8 +179,15 @@ export function TimelinePanel({
                         revision {s.retirement.target.expected_revision}
                     </p>
                     <p>
-                        Removes {s.retirement.removedCommitted} saved turns and{" "}
-                        {s.retirement.removedDrafts} uncommitted requests.
+                        Saved turns to remove: {s.retirement.removedCommitted}
+                        <br />
+                        Uncommitted requests to remove:{" "}
+                        {s.retirement.removedDrafts}
+                    </p>
+                    <p>
+                        Reader drafts, reading positions and custom timeline
+                        names saved separately for this timeline stay on this
+                        computer.
                     </p>
                     {Object.entries(s.retirement.retainedDescendants).length >
                         0 && (

@@ -97,12 +97,26 @@ pub struct WitnessedResult {
 }
 
 impl WitnessedResult {
+    /// This is a witnessed deed, not a quotation or a second actor's
+    /// performance. A substring match alone could let the speaker claim
+    /// they also did the work.
+    pub fn witnessed_deed(&self) -> Option<&str> {
+        let deed = self.demonstration.as_deref()?;
+        let (_, action) = self.detail.rsplit_once(" witnessed ")?;
+        (deed.starts_with("you ") && action.strip_suffix('.') == Some(deed)).then_some(deed)
+    }
+
     pub fn grounded_fallback(&self) -> String {
         if self.player_account { format!("You said, “{}”", self.detail) } else { self.detail.clone() }
     }
 
     pub fn supports(&self, answer: &str) -> bool {
         if self.player_account { return super::action_account::supports(&self.detail, answer); }
+        if let Some(deed) = self.witnessed_deed() {
+            let attribution = answer.trim_end_matches(['.', '!']).strip_suffix(deed);
+            return matches!(attribution, Some("I saw " | "I watched " | "I noticed "
+                | "I remember seeing " | "I remember watching "));
+        }
         let topic: Vec<_> = words(answer).collect();
         let source = self.detail.to_lowercase();
         let line = answer.to_lowercase().replace('’', "'");

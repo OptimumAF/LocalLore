@@ -576,7 +576,13 @@ impl CreatorVoiceContext {
     }
 
     pub fn preserves_reply(&self) -> bool {
-        !self.comparison_intro && self.protected && self.accepted_reply.is_some()
+        // A generic inspection invitation would ask the same question
+        // twice. Keep concrete findings and limits with the model's voice.
+        let invitation = self.attempt_detail().is_some()
+            && self.completed_action()
+            && self.accepted_reply.as_deref().is_some_and(|line|
+                line.starts_with("We can examine the ") && line.ends_with(" from here. What are you looking for?"));
+        !invitation && !self.comparison_intro && self.protected && self.accepted_reply.is_some()
     }
 
     fn named_reply_topics(&self, question: &[String]) -> Vec<String> {
@@ -748,6 +754,14 @@ impl CreatorVoiceContext {
                 CreatorGameplayKind::Learned | CreatorGameplayKind::Applied
             )
         })
+    }
+
+    /// Only a plain witnessed deed or resistance. A reward, transfer or
+    /// commitment needs its own account, even if it also involved a deed.
+    pub fn attempt_detail(&self) -> Option<&str> {
+        let [outcome] = self.accepted_outcomes.as_slice() else { return None };
+        (self.protected && outcome.simple_attempt && !self.fixed_gameplay_reply)
+            .then_some(outcome.detail.as_str())
     }
 
     pub fn completed_action(&self) -> bool {
@@ -1071,6 +1085,13 @@ impl CreatorVoiceContext {
             })
         {
             return false;
+        }
+        if self.attempt_detail().is_some_and(|detail| reply.ends_with('?')
+            && voice_relevance(&topic, detail) > 0)
+        {
+            // A question about what the visitor found or wants to try
+            // next need not begin with an expression of relief.
+            return self.blocks_proposal(reply).is_none();
         }
         if self.completed_action() {
             // This extra line is dispensable; the receipt already records the
@@ -1650,6 +1671,8 @@ fn voice_relevance(topic: &[String], text: &str) -> usize {
 
 #[derive(Serialize)]
 struct VoiceOutcome {
+    #[serde(skip)]
+    simple_attempt: bool,
     kind: CreatorGameplayKind,
     detail: String,
 }
@@ -3070,6 +3093,7 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     .iter()
                     .any(|effect| effect.kind != CreatorGameplayKind::Lead);
             accepted_outcomes.extend(effects.gameplay.iter().take(4).map(|effect| VoiceOutcome {
+                simple_attempt: matches!(effect.title.as_str(), "Action witnessed" | "Work still open"),
                 kind: effect.kind,
                 detail: bounded(&effect.detail, 160),
             }));
@@ -3517,6 +3541,27 @@ fn shared_character_context(
             for event in prior.events().iter().filter(|event| visible(event)) {
                 let Effect::CreatorDialogue(effects) = event.outcome() else { continue; };
                 for effect in effects.gameplay.iter().filter(|effect| effect.source == event.sequence()) {
+                    // For an objectless question the immediately preceding
+                    // receipt is the whole search space. A verified deed is
+                    // stronger than the player's account, but only a direct
+                    // witness can supply it. Never lift the proposed method
+                    // or an excluded instrument out of the raw message.
+                    if question.immediate() && effects.gameplay.len() == 1
+                        && effect.kind == CreatorGameplayKind::Performed
+                        && effect.title == "Action witnessed"
+                    {
+                        let deed = effect.detail.strip_prefix(&actor.name)?
+                            .strip_prefix(" witnessed ")?.strip_suffix('.')?;
+                        if deed.starts_with("you ") && deed.len() <= 140 {
+                            return Some(WitnessedResult {
+                                source: event.sequence(),
+                                detail: effect.detail.clone(),
+                                practical: false,
+                                demonstration: Some(deed.to_string()),
+                                player_account: false,
+                            });
+                        }
+                    }
                     observed |= effect.kind == CreatorGameplayKind::Lead
                         && matches!(effect.title.as_str(), "Shared observation" | "Player claim");
                     discussion |= effect.kind == CreatorGameplayKind::Lead && effect.title == "Scene conversation";

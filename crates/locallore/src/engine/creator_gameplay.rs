@@ -325,6 +325,7 @@ impl Action {
 }
 
 struct SharedWorld<'a> {
+    scoped_exclusions: bool,
     contained_custody: bool,
     remote_fixtures: BTreeSet<String>,
     facts: Vec<&'a str>,
@@ -588,6 +589,9 @@ fn parse_action(
         .iter()
         .map(String::as_str)
         .take_while(|word| {
+            if recipe.scoped_exclusions() && *word == "without" {
+                return false;
+            }
             !matches!(
                 *word,
                 "if" | "unless"
@@ -3174,7 +3178,7 @@ impl Engine {
             .flat_map(|creator| &creator.notes)
             .filter(|note| !recipe.first() && witnessed_notes.contains(note.id.as_str()))
             .flat_map(|note| [note.title.as_str(), note.note.as_str()]);
-        let local_pickup_facts = recipe.guidance().then(|| {
+        let local_facts = || {
             speaker_facts
                 .keys()
                 .filter_map(|id| {
@@ -3196,7 +3200,8 @@ impl Engine {
                     shared(id)
                 })
                 .collect()
-        });
+        };
+        let local_pickup_facts = recipe.guidance().then(local_facts);
         let remote_fixtures = if recipe.contained_custody() {
             let mut anchored = BTreeSet::new();
             for (index, location) in origin.accepted.locations.iter().enumerate() {
@@ -3221,6 +3226,7 @@ impl Engine {
             BTreeSet::new()
         };
         let mut world = SharedWorld {
+            scoped_exclusions: recipe.scoped_exclusions(),
             contained_custody: recipe.contained_custody(),
             remote_fixtures,
             facts: facts
@@ -3733,6 +3739,23 @@ impl Engine {
                     );
                 }
                 return Ok(turn);
+            }
+            // A Studio world can have a local lock without enabling the
+            // inventory system. Consult the same shared constraints for
+            // resistance only. Don't grant tools or introduce new work.
+            if recipe.scoped_exclusions() && !recipe.physical_access() {
+                if let Some((verb, args)) = direct_tokens(&action_words).split_first() {
+                    if barriers::verb(verb) == Some(Work::Open) {
+                        world.local_pickup_facts.get_or_insert_with(local_facts);
+                        if let Some(reason) = barriers::action(Work::Open, args, &world, reference.as_ref())
+                            .and_then(|a| barriers::resistance(state, &names, &world, &a))
+                        {
+                            turn.social_reply = true;
+                            turn.setback(&reason, source);
+                            return Ok(turn);
+                        }
+                    }
+                }
             }
             if let Some(action) = parse_action(&action_words, &world, reference.as_ref(), recipe) {
                 if loan

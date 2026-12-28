@@ -58,7 +58,7 @@ impl DialogueFocus {
                 || i.model_profile.is_none() || input.text != i.original
                 || input.text.len() > 360 || reply.text.len() > 300
                 || stock_prompt(&reply.text) { continue; }
-            if i.label == "Review timing evidence" {
+            if matches!(i.label.as_str(), "Review timing evidence" | "Review spoken evidence") {
                 adjacent = contiguous;
                 continue;
             }

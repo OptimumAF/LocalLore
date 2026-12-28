@@ -2705,6 +2705,8 @@ pub(super) fn review_answer(
     let prompts = [
         if known == "estimate" && !followup {
             format!("You are {}. Ask the visitor for the current time before you update your estimate. Ask one direct question, without numbers.",scene.speaker)
+        } else if known == "estimate" && subject.distance > 1 {
+            format!("You are {}. The visitor asks {}. You still need to know what time it is now. Explain what you lack in a few words. No numbers.", scene.speaker,json!(draft))
         } else if known == "estimate" {
             format!("You are {}. You need the time to update your estimate. Tell the visitor what you need in one short sentence. Start with I. No numbers.",scene.speaker)
         } else if known == "schedule" {
@@ -2717,25 +2719,42 @@ pub(super) fn review_answer(
         format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
         format!("{}: {}. {} Only a spoken line. Include the {}.",scene.speaker,json!(reply),direction,if known == "schedule" { "scheduled time" } else { "missing information" }),
     ];
+    let mut repeated = None;
     for prompt in prompts {
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
         // Keep a complete answer if the narrator then starts proposing
         // extra work. Never splice clauses or materialize the suggestion.
-        let line = line.split_inclusive(['.', '!', '?']).next()?.trim();
+        let line = line.trim();
+        let end = line.find(". ").or_else(|| line.find("? ")).or_else(|| line.find("! "));
+        let line = end.map_or(line, |pos| &line[..=pos]);
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
-        if line.eq_ignore_ascii_case(ask) || terms.len() > 21 || previous.eq_ignore_ascii_case(&line)
+        if line.eq_ignore_ascii_case(ask) || terms.len() > 21
             || scene.assigns_self_as_other(&line)
             || super::spoken_question::names_another_place(scene, draft, &line)
             || scene.unsupported_object(draft, &line).is_some()
-            || terms.iter().any(|w|matches!(*w,"timeline"|"confirmed"|"checked"|"will"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
+            || terms.iter().any(|w|matches!(*w,"timeline"|"confirmed"|"checked"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
         {continue;}
+        // Future tense is appropriate for a schedule, but never make
+        // the speaker or someone else promise to carry out an action.
+        if terms.contains(&"will") {
+            let Some((event, _)) = reply.rsplit_once(" at ") else { continue };
+            let lower_event = event.to_lowercase();
+            let name: Vec<_> = tokens(&lower_event).filter(|w| !connective(w)).collect();
+            if known != "schedule" || name.len() < 2
+                || !name[..name.len()-1].iter().all(|word| terms.contains(word))
+                || !terms.windows(2).any(|p| p[0] == "will"
+                    && name.last().unwrap().trim_end_matches('s') == p[1]) { continue; }
+        }
         // A second request can never improve an estimate by itself.
         let numbers = |w: &str| w.chars().any(char::is_numeric)
             || matches!(w,"one"|"two"|"three"|"four"|"five"|"six"|"seven"|"eight"|"nine"|"ten"|"eleven"|"twelve"|"noon"|"midnight");
         let relevant = if known == "schedule" {
             terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
-                && !line.ends_with('?') && !low.contains("check") && low.contains(anchor)
+                && !line.ends_with('?') && !low.contains("check") && {
+                    let parts: Vec<_> = tokens(anchor).collect();
+                    !parts.is_empty() && terms.windows(parts.len()).any(|s| s == parts)
+                }
                 && !terms.iter().any(|w| matches!(*w,"not"|"unknown"|"unsure"|"t"|"no"|"pm"|"am"|"morning"|"evening")
                     || numbers(w) && !tokens(anchor).any(|source| source == *w))
         } else {
@@ -2746,10 +2765,14 @@ pub(super) fn review_answer(
         };
         if relevant {
             let wire = json!({"act":"respond","original":draft,"line":line});
-            return Some(format!("Open scene: {wire}"));
+            let response = format!("Open scene: {wire}");
+            if !previous.eq_ignore_ascii_case(line) { return Some(response); }
+            // A repeated question can warrant the same verified answer.
+            // Prefer a fresh rendering if available, never an unrelated one.
+            repeated = Some(response);
         }
     }
-    None
+    repeated
 }
 
 /// A timing digression asks for information, not permission to advance
@@ -4466,7 +4489,7 @@ fn spoken_source(
         return Some((format!("Open scene: {wire}"), "Recall a request"));
     }
     let prompt = if subject != draft {
-        format!("The visitor asks {}. You heard {} say {}. Make clear your source is hearing someone say it. Begin with I heard and use their name. Report only the claim.", json!(draft),actor,json!(claim))
+        format!("You heard {} say {}. Answer {} in the first person. Start with I heard {} say and quote the exact words. Do not suggest you saw it.", actor,json!(claim),json!(draft),actor)
     } else { format!(
         "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
          Report what {} said in one short sentence. Use their name. No other facts.",
@@ -4484,10 +4507,14 @@ fn spoken_source(
         return None;
     }
     if line.contains('?') || !words.any(|w| w == name)
-        || !matches!(words.next()?, "said" | "says" | "claimed" | "told")
+        || !match words.next()? {
+            "say" | "saying" => lower.starts_with("i heard "),
+            "said" | "says" | "claimed" | "told" => true,
+            _ => false,
+        }
         || !terms.iter().all(|term| words.any(|w| w == *term))
         || tokens(&lower).any(|w| w != name && !terms.contains(&w)
-            && !matches!(w, "i" | "heard" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
+            && !matches!(w, "i" | "heard" | "say" | "saying" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
     {
         return None;
     }

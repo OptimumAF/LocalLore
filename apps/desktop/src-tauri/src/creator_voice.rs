@@ -3594,6 +3594,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     let route = serde_json::from_str::<wayfinding::Route>(&raw).ok();
                     let reading = route.and_then(|route| {
                         let intent=wayfinding::grounded_route(&scene,&draft,&meaning,route.intent);
+                        // Asking about a thing gives nobody a role. A live
+                        // private clarification has already had first refusal.
+                        if intent == locallore::host::creator_voice::WayfindingIntent::Recruit
+                            && !invites_companion && speech_only && direct.is_none()
+                            && locallore::engine::Engine::object_request(&draft).is_some()
+                        {
+                            let line = wayfinding::ask_about_object(&scene, &draft, &mut |r| attempt.generate(r))?;
+                            let text = format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line}));
+                            let label = "Ask about the object";
+                            return (checked_work(&text, label).as_deref() == Some("Scene conversation"))
+                                .then(|| CreatorInterpretation::LocalModel {
+                                    candidate: CreatorActionCandidate { text, label: label.into() },
+                                    model_profile: profile.clone(),
+                                });
+                        }
                         // A plural subject alone doesn't give the listener a job.
                         // Resolve a disputed route from the complete message before
                         // generating commitment terms. A direct invitation still wins.

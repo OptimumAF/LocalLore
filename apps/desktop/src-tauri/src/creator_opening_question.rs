@@ -2675,7 +2675,7 @@ pub(super) fn interval_question(
         }
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("Visitor: {}. A notice says: {}. Would the timing in the notice help answer the visitor? Even an earlier estimate about that event counts. An opening answers a question about admission. If it helps, select same event. Otherwise select different event.", json!(draft), json!(note)),
+            prompt: format!("The visitor asks: {}. The only time notice is: {}. Is the visitor asking about the event on that notice, even indirectly? An opening tells us when guests may enter, never when it closes or when unrelated things happen. Choose same event or different event.", json!(draft), json!(note)),
             schema: Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"event":{"enum":["different event","same event"]}},"required":["event"]})),
             max_tokens: 18,
@@ -2748,10 +2748,32 @@ pub(super) fn interval_question(
         });
     let cue = cues.next().filter(|_| cues.next().is_none())
         .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
-            || asks_when && relevant(&format!("Earlier estimate: {amount} {scale} until {event}")) == Some(true));
+            || asks_when && relevant(&format!("{amount} {scale} until {event}")) == Some(true));
     let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
         && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
         .then(|| words[1..].join(" ")));
+    // A direct recall may include the exact old estimate. Even if
+    // the original speaker is present, don't imply it still holds.
+    if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
+        let estimate = format!("{amount} {scale} until {event}").to_lowercase();
+        if estimate.chars().all(|c| c.is_alphanumeric() || c == ' ') {
+            let prompt = format!("Report this as an earlier estimate in one sentence, past tense. Do not update it. Keep these exact words at the end: {}.", json!(estimate));
+            let pattern = format!(r"^[A-Z][a-z ]{{0,31}} (was|were|had|heard) {estimate}[.]$");
+            let raw = generate(Generation {
+                role: Role::Narrator, prompt,
+                schema: Some(json!({"type":"object","additionalProperties":false,
+                    "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
+                max_tokens: 58,
+            }).ok()?;
+            let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
+            let prefix = line.strip_suffix('.')?.strip_suffix(&estimate)?;
+            if tokens(&prefix.to_lowercase()).all(|s| matches!(s, "at" | "first" | "the" | "our"
+                | "estimate" | "original" | "earlier" | "there" | "it" | "we" | "was" | "were" | "had" | "heard")) {
+                let wire = json!({"act":"respond","original":draft,"line":line});
+                return Some((format!("Open scene: {wire}"), "Recall the earlier estimate"));
+            }
+        }
+    }
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         if asks_when {

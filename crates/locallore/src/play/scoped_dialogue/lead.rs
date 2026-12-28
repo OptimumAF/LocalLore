@@ -497,7 +497,15 @@ fn grounded(text: &str, lead: &Lead<'_>) -> bool {
                     | "instructions"
             )
         })
-        && !words.iter().any(|w| matches!(w.as_str(), "i" | "we"))
+        // A witness can ask how to verify a detail without claiming
+        // to have verified it or making a commitment for the player.
+        && (!words.iter().any(|w| matches!(w.as_str(), "i" | "we"))
+            || (lead.view == View::Comparison
+                && matches!(words.as_slice(), [how, modal, who, ..]
+                    if how == "how" && matches!(modal.as_str(), "can" | "could")
+                    && matches!(who.as_str(), "i" | "we"))
+                && !words.iter().skip(3).any(|w| matches!(w.as_str(),
+                    "i" | "we" | "my" | "our" | "did" | "saw" | "found" | "confirmed"))))
 }
 
 #[cfg(feature = "host")]

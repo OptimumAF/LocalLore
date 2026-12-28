@@ -784,15 +784,17 @@ pub(crate) async fn creator_turn_voice_for_player(
                     .then(|| context.opening_retry_voice_prompt(direction.as_deref()))
                     .flatten();
                 if let Some(detail) = context.attempt_detail().filter(|_| next_move.is_none()) {
-                    let focus = if context.completed_action() {
-                        "The visitor already did this. Ask them what they noticed or what they make of it. Do not ask them to do it again."
+                    request.prompt = if let Some((_, task)) = detail.split_once(" witnessed you ") {
+                        format!(
+                            "After watching a friend {}, ask them what they noticed. Refer to that specific object. One short spoken question. JSON text only.",
+                            task.trim_end_matches('.')
+                        )
                     } else {
-                        "The attempt failed. Ask how they might overcome this obstacle. Do not presume success or possession."
+                        format!(
+                            "Speak as {}. {} The attempt failed: {}. Ask how the visitor might overcome this obstacle. Do not presume success or possession. One short question naming the object. JSON text only.",
+                            context.speaker(), context.speaking_style(), json!(detail)
+                        )
                     };
-                    request.prompt = format!(
-                        "Speak as {}. {} The record addresses the visitor as you: {}. {focus} Ask one short question naming the object in the record. No claims, permission or narration.",
-                        context.speaker(), context.speaking_style(), json!(detail)
-                    );
                     request.schema = Some(json!({
                         "type":"object", "additionalProperties":false,
                         "properties":{"text":{"type":"string","pattern":r"^[^?!.\n]{8,140}[?]$"}},
@@ -3182,6 +3184,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
             // An exact authored action or pledge has already supplied its own
             // permissions and consequences. Passing those words through a second
             // interpretation can turn a promise into an invitation or a goal.
+            // An explicit first-person inspection with an excluded tool is
+            // still a deed. Do not turn the tool into a new objective.
+            if raw_summary.as_ref().is_some_and(|(effect, _)| effect.title == "Action witnessed")
+                && draft.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("I"))
+                && draft.split_whitespace().any(|w| w.eq_ignore_ascii_case("without"))
+                && !draft.trim_end_matches(['.', '!']).contains(['?', '.', '!', ';', ',', '\n'])
+                && !draft.split_whitespace().any(|w| matches!(w.to_lowercase().as_str(), "and" | "then" | "while"))
+            {
+                return fallback(Fallback::Grounded);
+            }
             let explicit_wait = open_scene::ends_with_elapsed_interval(&draft);
             if raw_summary.as_ref().is_some_and(|(effect,checked)| {
                 *checked && effect.title != "Follow-up still open"

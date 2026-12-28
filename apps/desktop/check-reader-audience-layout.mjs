@@ -62,6 +62,94 @@ const bundle = await build({
 
 const browser = await chromium.launch(await ownedChromiumOptions(chromium));
 try {
+    // A fork creates a save before its reader session opens. Exercise the
+    // actual turn options and session controller with a synthetic saved turn.
+    const options = await build({
+        stdin: {
+            resolveDir: fileURLToPath(ui),
+            loader: "tsx",
+            contents: `
+                import { createRoot } from "react-dom/client";
+                import { Controller } from "./controller";
+                import { ForkController } from "./fork-controller";
+                import { timelineContext } from "./timeline-controller";
+                import { TurnTools } from "./TurnTools";
+                const controller = new Controller({});
+                const scope = {story: "reader", branch: "main"};
+                const receipt = {
+                    request: {scope, turn: "t1", expected_revision: 0, intent: {kind: "dialogue", value: {text: "Stay here."}}},
+                    events: [{scope, turn: "t1", sequence: 1}],
+                };
+                const play = {scope, revision: 1, player: {observer: "player"}, receipts: [receipt]};
+                const sessions = Array.from({length: 4}, (_, index) => ({
+                    id: "session-" + index, revision: 1,
+                    scope: index ? {...scope, branch: "other-" + index} : scope,
+                }));
+                Object.assign(controller.get(), {workspace: {persistent: true}, play, selectedId: sessions[0].id, sessions});
+                window.calls = [];
+                const fork = new ForkController(async (command, {input}) => {
+                    window.calls.push(command);
+                    if (command === "fork_boundaries") return {version: 2, scope, head: 1, boundaries: [0, 1]};
+                    // Stop at the dispatch boundary without writing any story.
+                    window.request = input;
+                    throw Error("Busy");
+                }, async () => {}, () => {});
+                fork.contextChanged(timelineContext(controller));
+                const root = createRoot(document.querySelector("main"));
+                window.showTurn = (count) => {
+                    controller.get().sessions = sessions.slice(0, count);
+                    root.render(<TurnTools controller={controller} fork={fork} receipt={receipt}
+                        play={play} disabled={false} narration="The boat stays." />);
+                };
+                window.showTurn(4);
+            `,
+        },
+        jsx: "automatic",
+        bundle: true,
+        write: false,
+    });
+    const reader = await browser.newPage();
+    await reader.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<main></main>" }),
+    );
+    await reader.goto("https://reader.invalid/");
+    await reader.addScriptTag({ content: options.outputFiles[0].text });
+    await reader.locator("summary").click();
+    const edit = reader.getByRole("button", { name: "Edit turn" });
+    const resume = reader.getByRole("button", { name: "Continue from here" });
+    await edit.waitFor();
+    assert.equal(
+        await edit.isDisabled(),
+        true,
+        "full reader must protect the unsent revision",
+    );
+    assert.equal(await resume.isDisabled(), true);
+    assert.match(
+        await reader.locator(".reader-turn-tools").innerText(),
+        /Settings.*Close session and keep save/s,
+    );
+    assert.deepEqual(await reader.evaluate(() => window.calls), []);
+    await reader.evaluate(() => window.showTurn(3));
+    await edit.click();
+    await reader.locator("textarea").fill("Check the rope.");
+    assert.equal(
+        await reader
+            .getByRole("button", { name: "Create timeline for edit" })
+            .isEnabled(),
+        true,
+    );
+    await resume.click();
+    const create = reader.getByRole("button", {
+        name: "Create alternate timeline",
+    });
+    await create.click();
+    await reader.waitForFunction(() => window.request);
+    assert.deepEqual(await reader.evaluate(() => window.calls), [
+        "fork_boundaries",
+        "fork_start",
+    ]);
+    assert.equal(await reader.evaluate(() => window.request.at_revision), 1);
+    await reader.close();
     for (const [width, height] of [
         [1280, 900],
         [390, 844],

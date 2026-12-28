@@ -7,7 +7,7 @@ import {
     useSyncExternalStore,
     type ReactNode,
 } from "react";
-import type { Controller } from "./controller";
+import { sessionLimit, type Controller } from "./controller";
 import {
     getPlayerPreferenceEdit,
     subscribePlayerPreferences,
@@ -342,6 +342,10 @@ function TurnForkOptions({
             (state.lookupOnly && state.status !== "not_found"));
     const unavailable = disabled || state.admissionBlocked || opening;
     const busy = state.busy || state.boundaryBusy;
+    // Creating a child commits it before resume can place the revised draft.
+    // Recovery can still look up a saved child or switch to an open session.
+    const atCapacity = () => controller.get().sessions.length >= sessionLimit;
+    const blocked = !result && !unresolved && !needsLookup && atCapacity();
     const editTooLong = mode === "edit" && inputTooLong(draft);
     const editBlank = mode === "edit" && !draft.trim();
     const editChanged =
@@ -419,7 +423,7 @@ function TurnForkOptions({
             if (current() && fork.get().result === saved) {
                 setProblem(
                     error instanceof Error && error.message === "SessionLimit"
-                        ? "Close an open session from the Story Library, then open this saved timeline."
+                        ? "Close a session in Settings, then open the saved timeline from the Library."
                         : "This timeline is saved. Try opening it again here or from the Story Library.",
                 );
             }
@@ -432,6 +436,7 @@ function TurnForkOptions({
     const create = async () => {
         if (
             !mode ||
+            atCapacity() ||
             unavailable ||
             busy ||
             unresolved ||
@@ -448,6 +453,7 @@ function TurnForkOptions({
         const refreshed = fork.get();
         if (
             !current() ||
+            atCapacity() ||
             refreshed.request !== prepared ||
             refreshed.busy ||
             refreshed.boundaryBusy
@@ -479,6 +485,7 @@ function TurnForkOptions({
         const ready = fork.get();
         if (
             !current() ||
+            atCapacity() ||
             ready.error ||
             !ready.request ||
             ready.status === "uncertain" ||
@@ -510,11 +517,18 @@ function TurnForkOptions({
             role="group"
             aria-label="Timeline options"
         >
+            {blocked && (
+                <p role="status">
+                    All {sessionLimit} sessions are open. Select another open
+                    session in the Library. In Settings, choose Close session
+                    and keep save. Then return to this timeline.
+                </p>
+            )}
             <div className="reader-turn-option-actions">
                 <button
                     type="button"
                     aria-expanded={mode === "edit"}
-                    disabled={unavailable || busy}
+                    disabled={unavailable || busy || blocked}
                     onClick={() => choose("edit")}
                 >
                     Edit turn
@@ -522,7 +536,7 @@ function TurnForkOptions({
                 <button
                     type="button"
                     aria-expanded={mode === "continue"}
-                    disabled={unavailable || busy}
+                    disabled={unavailable || busy || blocked}
                     onClick={() => choose("continue")}
                 >
                     Continue from here
@@ -548,7 +562,7 @@ function TurnForkOptions({
                             id={editId}
                             rows={3}
                             value={draft}
-                            disabled={unavailable || busy}
+                            disabled={unavailable || busy || blocked}
                             onChange={(event) => setDraft(event.target.value)}
                         />
                     </div>
@@ -580,6 +594,7 @@ function TurnForkOptions({
                     disabled={
                         unavailable ||
                         busy ||
+                        blocked ||
                         editTooLong ||
                         editBlank ||
                         !editChanged

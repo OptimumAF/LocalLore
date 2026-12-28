@@ -1124,6 +1124,44 @@ const reopenMarkup = renderToStaticMarkup(
 assert.match(reopenMarkup, /Adventure restored\. Close and reopen LocalLore/);
 assert.doesNotMatch(reopenMarkup, /Open (?:imported story|restored adventure)/);
 
+// A native import can commit before its final reply reaches the reader.
+for (const error of ["ArchiveAcknowledgementUnavailable", "Transport", "Conflict", "Cancelled"]) {
+    const uncertain = error !== "Conflict" && error !== "Cancelled";
+    let confirmations = 0;
+    const archive = new ArchiveController(async (command) => {
+        if (command === "archive_import_preview") return complete(70, preview);
+        if (command === "archive_import") {
+            confirmations++;
+            return running;
+        }
+        assert.equal(command, "archive_status");
+        if (error === "Transport") throw Error(error);
+        return { ...running, running: false, phase: "error", error };
+    }, async () => assert.fail("No confirmed receipt"));
+    archive.contextChanged(playerContext, true);
+    archive.show();
+    await archive.previewImport();
+    archive.consent(true);
+    await archive.confirm();
+    assert.equal(archive.get().error, error);
+    assert.equal(archive.get().result, null);
+    assert.equal(archive.needsReopen(scope.story), uncertain, error);
+    assert.equal(archive.needsReopen(scope.story + "-other"), false);
+    const render = (workspace) => renderToStaticMarkup(createElement(ArchivePanel, {
+        archive, controller: { get: () => ({ workspace }), selected: () => null },
+        context: playerContext, allowed: true,
+        onOpenImportedStory: () => {}, onOpenExistingStory: () => {},
+    }));
+    assert.equal(render().includes("Restart LocalLore"), uncertain);
+    archive.hide();
+    archive.show();
+    await archive.previewImport();
+    const collision = render({ stories: [{ scope }] });
+    assert.equal(collision.includes("Continue my local campaign"), !uncertain);
+    assert.equal(collision.includes("Restart LocalLore"), uncertain);
+    assert.equal(confirmations, 1);
+}
+
 for (const mode of ["loaded", "unavailable", "changed generation"]) {
     const preferences = deferred();
     const reading = deferred();

@@ -30,7 +30,7 @@ const renderer = await build({
             }));
             window.installSources = async () => {
                 titles[2].title = "Compass 1984";
-                titles[2].description = "Workshop item 81";
+                titles[2].description = "Workshop item 81 Local title reference: story-22222222 Package title ID: " + "b".repeat(32);
                 const workshopSources = [
                     { localId: titles[0].id, item: "810" },
                     { localId: titles[1].id, item: "81" },
@@ -133,6 +133,11 @@ try {
             for (const [query, expected] of [
                 ["Workshop item 81", [original[1], original[3]]],
                 ["Item 81", [original[1], original[3]]],
+                ["Package title ID: " + "a".repeat(32), sorted],
+                ["Package title ID: " + "b".repeat(32), []],
+                ["Local title reference: story-22222222", [original[1]]],
+                ["Local title reference: story-2222", []],
+                ["Public edition: 10", [original[1], original[3]]],
                 ["Item 18446744073709551615", [original[3]]],
                 ["810", [original[0]]],
                 ["Item 8", []],
@@ -151,7 +156,8 @@ try {
                 if (library) {
                     assert.deepEqual(
                         await page.locator(".shell-session-title").allTextContents(),
-                        expected.map((id) => sessionLabels.get(id)),
+                        // Session recency order is independent of the title shelf sort.
+                        original.filter((id) => expected.includes(id)).map((id) => sessionLabels.get(id)),
                         query,
                     );
                 }

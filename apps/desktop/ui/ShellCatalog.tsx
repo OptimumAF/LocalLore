@@ -154,11 +154,15 @@ function catalogSearchText(value: string) {
     // Fold Latin accents for search. Marks in other scripts can be letters or vowels.
     return value.normalize("NFD")
         .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
-        .normalize("NFC").toLocaleLowerCase()
+        .normalize("NFC").toLowerCase()
         .replace(/[\p{P}\p{Z}\s]+/gu, " ").trim();
 }
 
 function searchWords(query: string) {
+    // A pasted TitleReport field is an exact lookup. Preserve punctuation
+    // in local keys and keep the label separate from searchable prose.
+    const field = /^(package title id|public edition|local title reference):\s*(\S+)$/i.exec(query.trim());
+    if (field) return [field[1].toLowerCase() + ":", field[2]];
     const text = catalogSearchText(query);
     // Keep displayed edition and copy labels together so they match identity.
     return text.match(/(?<!\S)(?:edition [0-9]+|copy [0-9a-f]{8})(?!\S)|\S+/g) ?? [];
@@ -175,6 +179,18 @@ function matchesSearch(
     ...parts: (string | undefined)[]
 ) {
     if (!words.length) return true;
+    if (words[0].endsWith(":")) {
+        if (!source || source === "lantern") return false;
+        switch (words[0]) {
+            case "package title id:":
+                return source.publication?.titleId === words[1].toLowerCase();
+            case "local title reference:":
+                return source.id === words[1];
+            case "public edition:":
+                return edition !== undefined && String(edition) === words[1];
+        }
+        return false;
+    }
     // Match the badge itself against catalog identity. Longer queries can
     // still find "official" in an ordinary title, credit or saved exchange.
     if (words[0] === "official" &&

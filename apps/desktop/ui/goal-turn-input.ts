@@ -239,33 +239,27 @@ export function resolveGoalTurn(
             intent: { kind: "dialogue", value: { text, audience: [asked] } },
         };
     }
-    // A single sketch offered in response to a request to show an
-    // observation goes to that witness alone. The host checks the source.
-    if (
-        modelLoaded &&
-        asked &&
-        world.people.length === 1 &&
-        world.people[0].toLowerCase() === asked &&
-        last?.events.at(-1)?.sequence === play.revision &&
-        [
-            "returning-lead-question-v1",
-            "private-action-question-v1",
-            "scoped-reported-account-v1",
-        ].includes(last.play?.policy ?? "") &&
-        ((/^i (?:draw|sketch|trace|illustrate) [^?!;."“\n]+\.?$/i.test(text) &&
+    // A sketch needn't be an answer to an NPC prompt. Only offer it
+    // to the sole listener here. The host separates an ambiguous draw
+    // from an illustration and scopes recall to this pair's receipts.
+    if (modelLoaded && world.people.length === 1) {
+        const witness = world.people[0].toLowerCase();
+        const picture =
+            /^i (?:draw|sketch|trace|illustrate) [^?!;."“\n]+\.?$/i.test(text) &&
             !/\b(?:and|then|while|unless|if|not|never)\b/i.test(text) &&
+            (!/^i trace /i.test(text) || /\b(?:on|onto|in) /i.test(text) || asked === witness) &&
             Array.from(text.matchAll(/\bfor (\w+)/gi)).every(
-                (match) => match[1].toLowerCase() === asked,
-            )) ||
-            (/^(?:\w+, )?what did i (?:show|draw|sketch|trace|illustrate)\b[^?;]*\?$/i.test(
-                text,
-            ) &&
-                (!text.includes(",") ||
-                    text.split(",")[0].toLowerCase() === asked)))
-    )
-        return {
-            intent: { kind: "dialogue", value: { text, audience: [asked] } },
-        };
+                (match) => match[1].toLowerCase() === witness,
+            );
+        const recall =
+            /^(?:\w+, )?what did i (?:show|draw|sketch|trace|illustrate)(?: (?:you|here|earlier|before|again))*\?$/i.test(text) &&
+            (!text.includes(",") ||
+                text.split(",")[0].toLowerCase() === witness);
+        if (picture || recall)
+            return {
+                intent: { kind: "dialogue", value: { text, audience: [witness] } },
+            };
+    }
     if (
         last?.play?.policy === "returning-lead-question-v1" &&
         asked &&

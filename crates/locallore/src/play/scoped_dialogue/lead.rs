@@ -231,7 +231,18 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
         return None;
     };
     let player_text = addressed_body(text, speaker).unwrap_or(text);
-    if let Some((view, topic)) = sketch_topic(engine, speaker, player_text) {
+    // The player can show a new drawing before anyone asks for it.
+    // Prior testimony is needed to compare it with an original, never
+    // to notice the sketch itself. Keep ambiguous draws as inquiries.
+    let sketch = sketch_topic(engine, speaker, player_text).or_else(|| {
+        let subject = drawing_subject(player_text, speaker)?;
+        let action = prose_words(player_text);
+        if action[1] == "trace" && !action.iter().any(|w| matches!(w.as_str(), "on" | "onto" | "in")) {
+            return None;
+        }
+        Some((View::NewSketch, subject))
+    });
+    if let Some((view, topic)) = sketch {
         return Some(Lead {
             speaker,
             topic,

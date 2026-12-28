@@ -679,22 +679,29 @@ pub(super) fn ask_about_object(
 ) -> Option<String> {
     use locallore::engine::Engine;
     let object = Engine::object_request(draft)?;
-    let prompt = format!(
-        "You are {}. A visitor says: {draft} They named {object} but left out the action. Ask what they want you to do with {object}. Name the object in one short question. No guesses or promises.",
-        scene.speaker
-    );
-    let raw = generate(Generation {
-        role: Role::Narrator, prompt, max_tokens: 52,
-        schema: Some(json!({"type":"object","additionalProperties":false,
-            "properties":{"question":{"type":"string","pattern":r"^What [^.!?:;\n]{3,84}[?]$"}},
-            "required":["question"]})),
-    }).ok()?;
-    let value = serde_json::from_str::<Value>(&raw).ok()?;
-    let line = value["question"].as_str()?;
-    Engine::object_question(draft, line)?;
-    (!scene.assigns_self_as_other(line) && scene.unsupported_object(draft, line).is_none()
-        && super::spoken_question::displayable_speech(line, &scene.own_persona))
-        .then(|| line.to_owned())
+    let prompts = [
+        format!("You are {}. A visitor says: {}. You need their instructions. Ask the visitor directly what they want you to do. Include the full object name {} in your question. No guesses or promises.", scene.speaker, json!(draft), json!(object)),
+        format!("Ask your friend for instructions about {object}. Address them as you. The object is {object}. Use all of its descriptive words. Just one question."),
+    ];
+    prompts.into_iter().find_map(|prompt| {
+        let raw = generate(Generation {
+            role: Role::Narrator, prompt, max_tokens: 52,
+            schema: Some(json!({"type":"object","additionalProperties":false,
+                "properties":{"question":{"type":"string","pattern":r"^What [^.!?:;\n]{3,84}[?]$"}},
+                "required":["question"]})),
+        }).ok()?;
+        let value = serde_json::from_str::<Value>(&raw).ok()?;
+        let line = value["question"].as_str()?;
+        Engine::object_question(draft, line)?;
+        let words = tokens(line);
+        let topic = tokens(&object);
+        let noun = topic.get(1)?;
+        let at = words.iter().position(|word| word == noun)?;
+        (words[..at].iter().any(|word| matches!(word.as_str(), "you" | "i" | "we" | "your"))
+            && !scene.assigns_self_as_other(line) && scene.unsupported_object(draft, line).is_none()
+            && super::spoken_question::displayable_speech(line, &scene.own_persona))
+            .then(|| line.to_owned())
+    })
 }
 
 pub(super) fn consider_option(

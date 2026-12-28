@@ -2679,14 +2679,28 @@ pub(super) fn interval_question(
         if edge(&note.to_lowercase()) == Some(true) {
             let raw = generate(Generation {
                 role: Role::Narrator,
-                prompt: format!("Read this question in isolation: {}. First name the action being timed in two or three words. Then classify it. access = the venue opens or people enter a place, start = a performance begins, other = any separate activity, personal plan, finishing or anything else.", json!(draft)),
+                prompt: format!("Classify the timing question by the activity whose time is requested. access means the venue opens or visitors are allowed inside. start means an event itself begins. other means a separate activity, a personal arrangement, finishing or anything else. Which activity is this person asking about? {}", json!(draft)),
                 schema: Some(json!({"type":"object","additionalProperties":false,
-                    "properties":{"action":{"type":"string","maxLength":48},"activity":{"enum":["other","access","start"]}},"required":["action","activity"]})),
-                max_tokens: 40,
+                    "properties":{"activity":{"enum":["other","access","start"]}},"required":["activity"]})),
+                max_tokens: 18,
             }).ok()?;
             let parsed = serde_json::from_str::<Value>(&raw).ok()?;
             let activity = parsed["activity"].as_str()?;
             let opening = tokens(&note.to_lowercase()).any(|w| matches!(w, "opens" | "open" | "opening"));
+            if opening && activity != "access" {
+                // An arrival can be described from the visitor's side rather
+                // than as a venue opening. Do not show the classifier a
+                // clock value or any part of the outstanding assignment.
+                let arrival = generate(Generation {
+                    role: Role::Narrator,
+                    prompt: format!("Is the speaker asking when people can enter a place? A break or activity inside is unrelated. Choose entering only for physical entry. Question: {}", json!(draft)),
+                    schema: Some(json!({"type":"object","additionalProperties":false,
+                        "properties":{"topic":{"enum":["unrelated","entering"]}},"required":["topic"]})),
+                    max_tokens: 18,
+                }).ok()?;
+                let intent = serde_json::from_str::<Value>(&arrival).ok()?;
+                return Some(intent["topic"] == "entering");
+            }
             return Some(activity == if opening { "access" } else { "start" });
         }
         let raw = generate(Generation {

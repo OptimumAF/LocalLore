@@ -2854,6 +2854,7 @@ pub(super) fn interval_question(
         Some(serde_json::from_str::<Value>(&raw).ok()?["event"] == "same event")
     };
     let mut unrelated_notice = false;
+    let mut related_boundary = None;
     if asks_when {
         let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
             let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
@@ -2883,6 +2884,16 @@ pub(super) fn interval_question(
             // activity. Do not let the old notice supply its time or turn
             // this into a generic personal conversation.
             unrelated_notice = true;
+            // Entry and the event itself can have different times.
+            // Keep a named event as context for the speaker's uncertainty,
+            // never as a clock value for the missing boundary.
+            let event = note.split_once(" at ")?.0.to_lowercase();
+            if tokens(&event).any(|term| term.len() > 3 && !connective(term)
+                && words.contains(&term)
+                && !matches!(term, "open" | "opens" | "opening" | "begins" | "starts" | "closes" | "ends"))
+            {
+                related_boundary = Some(note);
+            }
         }
     }
     let duration = matches!(
@@ -3033,7 +3044,7 @@ pub(super) fn interval_question(
             {
                 return None;
             }
-        } else if schedule.is_some() && (unrelated_notice && !reply.iter().any(|w| topic.contains(w))
+        } else if schedule.is_some() && (unrelated_notice && related_boundary.is_none() && !reply.iter().any(|w| topic.contains(w))
             || line.contains(['—', '–'])
             || reply.iter().any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
             || reply.windows(2).any(|w| w[0] == "at" && !words.contains(&w[1])))
@@ -3061,7 +3072,11 @@ pub(super) fn interval_question(
         }
         answer(format!("Speak as {}. The only thing you do not know is the time. The activity is {}. Say so in first person using that subject and the word time or when. A single brief sentence. Do not add a second thought.", scene.speaker, json!(topic.join(" "))))
     })?;
-    let wire = json!({"act":"respond","original":draft,"line":line});
+    let wire = match related_boundary.filter(|_| cue.is_none() && schedule.is_some()) {
+        Some(note) => json!({"act":"respond","original":draft,"basis":note,
+            "line":format!("{line} {note}")}),
+        None => json!({"act":"respond","original":draft,"line":line}),
+    };
     Some((format!("Open scene: {wire}"), "Ask about time remaining"))
 }
 

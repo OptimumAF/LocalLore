@@ -1100,37 +1100,6 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            // Resolve an independently named time cue from shared evidence
-            // before asking a director primed with a pending promise. Never
-            // use a schedule to date the helper's own work or turn a question
-            // into a cue to perform it.
-            if let Some(role) = scene.division.as_ref().filter(|role| {
-                role.step == "accept" && !division::shares_subject(&draft, &role.helper_task)
-                    && !division::past_question(&draft, &scene.speaker)
-                    && original.as_ref().is_some_and(|p| !p.earns_ending && !p.practical
-                        && !p.runs_trial && !p.witnessed_reply && p.last_effect.is_none())
-            }) {
-                if scene.opening_evidence.as_deref().is_some_and(|opening|
-                    division::shares_subject(&draft, opening))
-                    && !division::shares_subject(&draft, &role.player_task)
-                {
-                    if let Some((text, label)) = opening_question::interval_question(
-                        &scene, &draft, |r| attempt.generate(r))
-                    {
-                        let reading = locallore::contracts::DialogueInterpretation {
-                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
-                        };
-                        if current() && host.creator_checked_dialogue_effect(
-                            &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
-                        ).as_deref() == Some("Scene conversation") {
-                            return CreatorInterpretation::LocalModel {
-                                candidate: CreatorActionCandidate { text, label: label.into() },
-                                model_profile: profile,
-                            };
-                        }
-                    }
-                }
-            }
             if revision == 0 && scene.recent.is_empty()
                 && original.as_ref().is_none_or(|p| !p.runs_trial && !p.earns_ending && !p.practical)
             {

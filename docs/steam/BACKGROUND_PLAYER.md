@@ -104,3 +104,23 @@ node scripts/windows-background.mjs -- node apps/desktop/player.mjs evening stop
 ~~~
 
 The probe checks the launcher and child consoles and reports whether the foreground changed during the sample. Use separate profiles for agent sessions. Steam, browser sign-in, and interactive file pickers need their own authorized sessions.
+
+## Inspecting a synthetic conversation
+
+In a local development build with the `dev-harness` feature only, set
+`LOCALLORE_SYNTHETIC_TRACE=1` for the host process and observe its private
+standard error stream. Use a disposable synthetic profile. The stream identifies selected sources and generation sizes without writing
+story text. Inspect `request.prompt` in memory at `CreatorAttempt::generate`
+for the actual input on synthetic play. Counts cannot reconstruct it later. The ordinary packaged build omits the trace.
+
+The conversation entry identifies the immediately shared subject and the
+best older topical match by event sequence. A private turn can select from
+the most recent 48 receipts on the current branch. Audience, speaker, length
+and receipt checks run before scoring. Equal scores favor the newer exchange.
+An interrupted subject cannot silently supply the object of a pronoun.
+For a short message, the director can use the current pair and role, then
+an older match with at least two distinct terms. A longer self-contained
+message omits the implicit pair. A named physical request still goes through
+the action preview. Compare the generation entries with the visible reply
+and the events returned by Send. A proposal or remembered statement does
+not establish that a task was performed.

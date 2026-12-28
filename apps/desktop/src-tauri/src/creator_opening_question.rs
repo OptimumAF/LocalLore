@@ -2702,13 +2702,16 @@ pub(super) fn recheck_time(
         if known == "estimate" && !followup {
             format!("You are {}. Ask the visitor for the current time before you update your estimate. Ask one direct question, without numbers.",scene.speaker)
         } else if known == "estimate" {
-            format!("{} cannot see a clock. First person: explain in a short sentence why you need the current time for your estimate. No numbers.",scene.speaker)
+            format!("{} Say why the current time is needed for an estimate. First person, no question or number. You just asked {}.",scene.speaker,json!(previous))
+        } else if known == "schedule" {
+            format!("The schedule says: {}. {} Answer in one sentence. Use the word schedule and the time {}.",json!(reply),direction,json!(anchor))
         } else {
             format!("You are {}. The visitor asks {}. {} Include {}. One short sentence.",scene.speaker,json!(draft),direction,json!(anchor))
         },
         format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)),
         format!("{} Fact: {}. {} Reply in ten words or fewer. Include {}.",scene.speaker,json!(reply),direction,json!(anchor)),
         format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
+        format!("{}: {}. {} Only a spoken line. Include the {}.",scene.speaker,json!(reply),direction,if known == "schedule" { "scheduled time" } else { "missing information" }),
     ];
     for prompt in prompts {
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};

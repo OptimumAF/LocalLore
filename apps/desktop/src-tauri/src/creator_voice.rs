@@ -992,6 +992,18 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
+            #[cfg(feature = "dev-harness")]
+            if synthetic_trace() {
+                let describe = |pair: &locallore::host::creator_voice::DialogueReference| {
+                    json!({"sequence":pair.turn.after,"adjacent":pair.distance == 0,
+                           "distance":pair.distance,"distinct_matches":pair.relevance})
+                };
+                eprintln!("{}",json!({"stage":"conversation","revision":revision,
+                    "subject":scene.focus.subject.as_ref().map(describe),
+                    "related":scene.focus.related.as_ref().map(describe),
+                    "private":listeners.is_empty(),"receipt_limit":48,
+                    "brief": draft.split_whitespace().count() <= 12}));
+            }
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
@@ -1146,7 +1158,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial
                 && p.last_effect.is_none())
             {
-                if listeners.is_empty() && scene.unresolved_inspection.is_none()
+                // An objectless recheck may itself end in a question. A
+                // reply asking for a clock is not a missing physical target.
+                if listeners.is_empty()
+                    && (scene.unresolved_inspection.is_none()
+                        || scene.focus.subject.as_ref().is_some_and(|pair| pair.distance > 0))
                     && scene.inquiry.is_none() && scene.report_reply.is_none()
                     && scene.division.is_none() && scene.open_responsibility.is_none()
                 {
@@ -3951,6 +3967,13 @@ struct CreatorAttempt<'a> {
     epoch: u64,
 }
 
+// Only the development harness can opt into synthetic diagnostic metadata.
+// Only sizes and source indices on stderr. Never emit prompt or story text.
+#[cfg(feature = "dev-harness")]
+fn synthetic_trace() -> bool {
+    std::env::var("LOCALLORE_SYNTHETIC_TRACE").as_deref() == Ok("1")
+}
+
 impl CreatorAttempt<'_> {
     fn profile(&self) -> Option<String> {
         self.runtime.as_ref().map(|(_, profile)| profile.clone())
@@ -3974,6 +3997,11 @@ impl CreatorAttempt<'_> {
             Err(TryLockError::WouldBlock) => return Err(Fallback::Busy),
             Err(TryLockError::Poisoned(_)) => return Err(Fallback::ModelUnavailable),
         };
+        #[cfg(feature = "dev-harness")]
+        if synthetic_trace() {
+            eprintln!("{}",json!({"stage":"generation","prompt_bytes":request.prompt.len(),
+                "max_tokens":request.max_tokens, "structured":request.schema.is_some()}));
+        }
         let started = Instant::now();
         let result = runtime.generate(request, || {
             !self.current() || started.elapsed() >= Duration::from_secs(25)

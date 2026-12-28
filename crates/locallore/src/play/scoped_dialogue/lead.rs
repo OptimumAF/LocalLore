@@ -17,6 +17,7 @@ enum View {
     NoView,
     ProposedView,
     AskPurpose,
+    Sightline,
 }
 
 struct Lead<'a> {
@@ -293,8 +294,66 @@ fn context<'a>(engine: &Engine, request: &'a Request) -> Option<Lead<'a>> {
             }
         }
     }
+    if let Some(view) = super::super::quay_narration::view_here(engine, speaker) {
+        if local_view(engine, player_text) {
+            return Some(Lead {
+                view: View::Sightline,
+                speaker,
+                topic: view,
+                #[cfg(feature = "host")]
+                described: false,
+                #[cfg(feature = "host")]
+                prior: String::new(),
+                #[cfg(feature = "host")]
+                words: text,
+            });
+        }
+    }
     let noun = report_topic(text)?;
     find_lead(engine, speaker, text, noun)
+}
+
+// Only an open question about the present surroundings. Never turn a
+// question about a particular object, another place or the past into a sighting.
+fn local_view(engine: &Engine, text: &str) -> bool {
+    let Some(actor) = engine.state().actors.get(&engine.seed().player) else {
+        return false;
+    };
+    let Some(body) = text.trim().strip_suffix('?') else { return false };
+    let words = prose_words(body);
+    let terms = words.iter().map(String::as_str).collect::<Vec<_>>();
+    let rest = match terms.as_slice() {
+        ["what", "can" | "do", "you", "see" | "notice", tail @ ..]
+        | ["what", "is", "visible", tail @ ..] => tail,
+        _ => return false,
+    };
+    match rest {
+        [] | ["here"] | ["around", "you"] => true,
+        ["at" | "from", site @ ..] => {
+            let site = site.strip_prefix(&["the"]).unwrap_or(site);
+            site == ["here"] || site.join("-") == actor.location
+        }
+        _ => false,
+    }
+}
+
+fn visible_answer(text: &str, props: &str) -> bool {
+    let tokens = prose_words(text);
+    let landmarks = prose_words(props);
+    // A compound landmark is a single claim. Seeing a stair does not
+    // establish a view of the building it leads to.
+    let whole = props.split(", ").all(|prop| {
+        let name = prose_words(prop);
+        name.len() < 2 || !name.iter().any(|part| tokens.contains(part))
+            || tokens.windows(name.len()).any(|span| span == name)
+    });
+    whole && tokens.len() <= 24 && text.ends_with('.')
+        && text.chars().all(|c| c.is_ascii_alphabetic() || " ,.".contains(c))
+        && text.matches('.').count() == 1
+        && tokens.iter().any(|t| landmarks.contains(t))
+        && tokens.iter().all(|t| landmarks.contains(t) || matches!(t.as_str(),
+            "i" | "can" | "see" | "notice" | "make" | "out" | "here" | "from" |
+            "the" | "a" | "an" | "and" | "also" | "there" | "is" | "are" | "visible"))
 }
 
 fn report_topic(text: &str) -> Option<String> {
@@ -359,6 +418,9 @@ pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
 // A question can request more evidence. It cannot establish a measurement,
 // grant permission, claim a transfer, or put a decision in the player's mouth.
 fn grounded(text: &str, lead: &Lead<'_>) -> bool {
+    if lead.view == View::Sightline {
+        return visible_answer(text, &lead.topic);
+    }
     if lead.view == View::AskPurpose && prose_words(text).iter().any(|w| {
         matches!(w.as_str(), "picture" | "sketch" | "drawing" | "illustration")
     }) {
@@ -541,7 +603,11 @@ pub(crate) fn execute(
     let answer = loop {
         let overhead = trace.overhead;
         let (bytes,_)=trace.generate(if repairs==0 {Stage::Director} else {Stage::Repair},provider,cancel,|| {
-            let prompt=if lead.view == View::AskPurpose {
+            let prompt=if lead.view == View::Sightline && repairs > 0 {
+                format!("Answer {} in JSON reply. One simple sentence beginning with I see, ending with a period. Choose one exact landmark from {}. No adjectives.", json!(lead.words),lead.topic)
+            } else if lead.view == View::Sightline {
+                format!("Speak as {}. They ask {}. Visible landmarks here: {}. Answer in one short first person sentence naming one or two of those landmarks exactly. Just what you see. No new details. End with a period. JSON reply.",lead.speaker,json!(lead.words),lead.topic)
+            } else if lead.view == View::AskPurpose {
                 if repairs == 0 {
                     format!("Visitor: {}. You are {}. Ask what they plan to do with the {}. Use the word {}. One short question about their purpose. Assume nothing changed.", json!(lead.words), lead.speaker, lead.topic, lead.topic)
                 } else {

@@ -2675,7 +2675,7 @@ pub(super) fn interval_question(
         }
         let raw = generate(Generation {
             role: Role::Narrator,
-            prompt: format!("The visitor asks: {}. The only time notice is: {}. Is the visitor asking about the event on that notice, even indirectly? An opening tells us when guests may enter, never when it closes or when unrelated things happen. Choose same event or different event.", json!(draft), json!(note)),
+            prompt: format!("Visitor: {}. A notice says: {}. Would the timing in the notice help answer the visitor? Even an earlier estimate about that event counts. An opening answers a question about admission. If it helps, select same event. Otherwise select different event.", json!(draft), json!(note)),
             schema: Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"event":{"enum":["different event","same event"]}},"required":["event"]})),
             max_tokens: 18,
@@ -2748,14 +2748,14 @@ pub(super) fn interval_question(
         });
     let cue = cues.next().filter(|_| cues.next().is_none())
         .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
-            || asks_when && relevant(&format!("{amount} {scale} until {event}")) == Some(true));
+            || asks_when && relevant(&format!("Earlier estimate: {amount} {scale} until {event}")) == Some(true));
     let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
         && !scene.recent.iter().any(|r| r.chars().any(char::is_numeric)))
         .then(|| words[1..].join(" ")));
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         if asks_when {
-            format!("You previously estimated {}. Someone asks {}. Report the earlier estimate in one sentence starting with I said. Keep the event and the original amount together. No new estimate.", json!(note), json!(draft))
+            format!("The earlier estimate was {}. Someone asks {}. Retell the estimate in one sentence in past tense without guessing who said it. Keep the event and the original amount together. No new estimate.", json!(note), json!(draft))
         } else {
             format!("You are {}. Earlier the estimate was: {}. Remind the visitor what the estimate was FOR. Use past tense and the original amount. Just one short sentence, no guesses about the current time.",scene.speaker,json!(note))
         }

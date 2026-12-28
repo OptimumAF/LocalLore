@@ -40,11 +40,30 @@ SOURCE_PATHS = ["apps/desktop", "crates", "native/llama-worker", "Cargo.toml",
                 "Cargo.lock", "rust-toolchain.toml", *sorted(PROJECT_LICENSE_FILES), "licenses/desktop",
                 ".gitattributes", "scripts/desktop_vulkan_worker.py",
                 "scripts/desktop_configurable_workers.py"]
-README = r"""LocalLore for Windows x64
 
-Open LocalLore Desktop.exe, or choose Play in Steam. In Discover, pick a story,
-start its opening and type what you want to say or do. Library → Continue
-returns to your saved episode.
+
+def windows_readme(*, vulkan_worker: bool, optional_models: bool) -> str:
+    backend = "It runs on your CPU."
+    if vulkan_worker:
+        backend = "It can run on your CPU or use Vulkan hardware acceleration."
+    optional_note = ""
+    if optional_models:
+        optional_note = (
+            "Optional model weights are separate from the free Windows ZIP and Steam depot.\n"
+            "If you approve a download in Settings, the game uses the publisher's HTTPS link.\n\n"
+        )
+    return rf"""LocalLore for Windows x64 (unsigned review build)
+
+Before you start
+Steam lists Windows 11 24H2 (64-bit), a dual-core x86-64 CPU with AVX2,
+4 GB RAM (4096 MB) and 2 GB of free space (2048 MB). Use a keyboard and mouse.
+The bundled CPU model needs no dedicated GPU. This review build still needs
+a clean install test on a PC at the listed minimum.
+
+For the standalone game, extract the entire ZIP to a writable folder and open
+LocalLore Desktop.exe. For a Steam copy, install online and choose Play.
+In Discover, pick a story, start its opening and type what you want to say
+or do. Library → Continue returns to your saved episode.
 
 Keeping your progress
 If LocalLore.portable is beside the executable, your campaigns, preferences
@@ -61,15 +80,24 @@ the authored opening.
 
 Local dialogue
 The free Windows ZIP and Steam depot include Qwen3-0.6B Q8_0 in runtime/models/.
-It runs on your CPU. Keep the worker and runtime/profile-v1.json in runtime/.
-If dialogue stops loading, verify the installed game files in Steam or restore
-the runtime folder from the ZIP. Model setup offers Load model and manual
-import. Developer packages built without weights require the pinned GGUF.
-See runtime/profile-v1.json for its identity. Bundled weights include the
-publisher's license in runtime/models/LICENSE-Qwen.txt.
+{backend}
+Keep the runtime folder with the game.
+Developer packages built without weights require the pinned GGUF for local
+dialogue. See runtime/profile-v1.json for its identity. Bundled weights include
+the publisher license in runtime/models/LICENSE-Qwen.txt.
 
-This unsigned review build requires Microsoft Edge WebView2 Evergreen Runtime
-and the compatible Microsoft Visual C++ x64 runtime including OpenMP.
+{optional_note}Startup help
+If no window opens, install or repair Microsoft Edge WebView2 Evergreen Runtime
+(x64). If the dialogue worker fails, check the runtime folder and the Microsoft
+Visual C++ 2022 x64 Redistributable including OpenMP. See Quick start.md in
+the full game package for Microsoft links. On a managed PC, ask your administrator.
+If files are missing, verify the installation in Steam or extract the entire
+ZIP to a fresh folder. Keep the original folder and your saved progress.
+
+If a local reply stops after your turn is saved, choose Retry local reply to
+continue the same turn. If the model cannot load, open Tools and choose
+Play with story rules only.
+
 The model is experimental; supported English single actions and literal dialogue
 have bounded guards. Narrative quality and offline qualification remain pending.
 Stories, submitted drafts and selected exports are plaintext private data. OS
@@ -668,18 +696,7 @@ def build(args: argparse.Namespace) -> None:
     after_commit, after_inputs = source_inventory()
     if (commit, inputs) != (after_commit, after_inputs):
         raise ValueError("Build inputs changed during build")
-    readme = README
-    if companion:
-        readme = README.replace(
-            "It runs on your CPU.", "It can run on your CPU or use Vulkan hardware acceleration."
-        )
-    if configurable_files:
-        readme = readme.replace(
-            "\nThis unsigned review build",
-            "\nOptional model weights are separate from the free Windows ZIP and Steam depot.\n"
-            "When offered in Settings, both editions use the same consented publisher HTTPS download.\n"
-            "\nThis unsigned review build",
-        )
+    readme = windows_readme(vulkan_worker=bool(companion), optional_models=bool(configurable_files))
     files = {"LocalLore Desktop.exe": ordinary(target / "debug/locallore-desktop-spike.exe", 128 * 1024 * 1024),
              "runtime/locallore-llama-worker.exe": worker,
              "runtime/profile-v1.json": ordinary(ROOT / "native/llama-worker/profile-v1.json", 32768),

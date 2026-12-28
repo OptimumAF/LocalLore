@@ -1132,6 +1132,23 @@ pub(crate) async fn creator_turn_interpret_for_player(
             if original.as_ref().is_none_or(|p| !p.practical && !p.earns_ending && !p.runs_trial
                 && p.last_effect.is_none())
             {
+                if listeners.is_empty() && scene.unresolved_inspection.is_none()
+                    && scene.inquiry.is_none() && scene.report_reply.is_none()
+                    && scene.division.is_none() && scene.open_responsibility.is_none()
+                {
+                    if let Some(text) = opening_question::recheck_time(&scene, &draft, |r| attempt.generate(r)) {
+                        let label = "Review timing evidence";
+                        let reading = locallore::contracts::DialogueInterpretation {
+                            original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                        };
+                        if current() && host.creator_checked_dialogue_effect(&session,&scope,revision,
+                            &speaker,&listeners,&text,Some(reading)).as_deref() == Some("Scene conversation") {
+                            return CreatorInterpretation::LocalModel {
+                                candidate:CreatorActionCandidate {text,label:label.into()}, model_profile:profile,
+                            };
+                        }
+                    }
+                }
                 let target_reply = scene.unresolved_inspection.as_ref().is_some_and(|(ask, reply)| {
                     division::withdraws_inspection(&draft)
                         || locallore::engine::Engine::target_still_missing(ask, reply, &draft)

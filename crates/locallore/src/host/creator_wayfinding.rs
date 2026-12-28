@@ -56,6 +56,10 @@ pub struct WayfindingScene {
     /// Same receipt as the latest cue. Never join separate turns by their text.
     #[serde(skip)]
     pub shared_previous_reply: Option<String>,
+    /// A short follow-up can refer to the timing of a claim rather than
+    /// to a physical object. Always use the original pair's spoken lines.
+    #[serde(skip)]
+    pub timing_exchange: Option<(String, String, String)>,
     /// Private context for resolving the missing target of an inspection.
     #[serde(skip)]
     pub unresolved_inspection: Option<(String, String)>,
@@ -1332,6 +1336,31 @@ impl Host {
                     Some((bounded(action, 180), others(e)?))
                 })
             }),
+            timing_exchange: (listeners.is_empty()).then(|| {
+                // A verification is neither fresh evidence nor a new deadline.
+                // Follow only successive private rechecks of this answer.
+                for receipt in engine.receipts().iter().rev().take(4) {
+                    let Intent::Dialogue { interpretation: Some(i), .. } = &receipt.request().intent
+                    else { return None };
+                    let [ask, _, answer] = receipt.events() else { return None };
+                    let (Effect::Said(input), Effect::Said(reply)) = (ask.outcome(), answer.outcome())
+                    else { return None };
+                    if i.model_profile.is_none() || input.speaker != seed.player
+                        || reply.speaker != speaker || !receipt.events().iter().all(shared)
+                        || !input.audience.contains(speaker) || !reply.audience.contains(&seed.player)
+                        || input.audience.len() != 1 || reply.audience.len() != 1
+                        || input.text.len() > 320 || reply.text.len() > 240 {
+                        return None;
+                    }
+                    match i.label.as_str() {
+                        "Review timing evidence" => continue,
+                        "Recall the posted time" | "Recall a time estimate" | "Ask about time remaining" =>
+                            return Some((i.label.clone(), input.text.clone(), reply.text.clone())),
+                        _ => return None,
+                    }
+                }
+                None
+            }).flatten(),
             shared_previous_reply: engine.receipts().last().and_then(|r| {
                 r.events().iter().rev().find_map(|event| {
                     let Effect::Said(line) = event.outcome() else { return None; };

@@ -2643,6 +2643,67 @@ pub(super) fn nearby_actor(
 /// A timing digression asks for information, not permission to advance
 /// the clock. A shared opening can supply an earlier estimate, never a live
 /// countdown. Keep this answer independent of a previous role or gesture.
+// Re-read what the two people actually said. Checking an earlier
+// answer does not establish that a clock has been consulted or that a
+// task was carried out. Let the normal planner take new concrete tasks.
+pub(super) fn recheck_time(
+    scene: &WayfindingScene,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let (kind, ask, reply) = scene.timing_exchange.as_ref()?;
+    let lower = draft.to_lowercase();
+    let words: Vec<_> = tokens(&lower).collect();
+    if words.is_empty() || words.len() > 10 || draft.trim_end_matches(['.', '!', '?']).contains([',', ';', '.', '?', '"', '\n'])
+        || words.iter().any(|w| matches!(*w,"and" | "instead" | "then" | "not" | "if" | "when" | "while"))
+        || words.windows(2).any(|w| w == ["don","t"])
+        || locallore::engine::Engine::individual_inspection(draft).is_some_and(|task|
+            !locallore::engine::Engine::missing_inspection_target(task))
+    {
+        return None;
+    }
+    let focus = super::division::ask_model(format!(
+        "Two people are talking. Classify only the visitor's new sentence: {}. verify means asking to recheck a previous answer or its source without naming a new object. task means a physical task, a signal or a new target. other means anything else. Which is it?",
+        json!(draft)), "focus", &["task", "other", "verify"], 18, &mut generate)?;
+    if focus != "verify" { return None; }
+    let posted = kind == "Recall the posted time"
+        && opening_sentences(scene.opening_evidence.as_deref()?).any(|fact| fact == reply);
+    let estimate = kind == "Recall a time estimate";
+    let guidance = if posted {
+        "The supporting source is the posted schedule. Describe what that source gives us. No further confirmation."
+    } else if estimate {
+        "That was an estimate only. Tell the visitor why you need a current time to check how long remains."
+    } else {
+        "No verified time is available. Tell the visitor what information you need to check the time."
+    };
+    let prompts = [
+        format!("You are {}. {} Visitor asked {}. You replied {}. They now say {}. {} Use one short spoken sentence in your own words. No new action or clock value.", scene.speaker,scene.disposition,json!(ask),json!(reply),json!(draft),guidance),
+        format!("In your own voice answer about timing. {} One short first-person sentence. Mention the {}. No numbers, no promises.",guidance, if posted {"schedule"} else if estimate {"estimate"} else {"time"}),
+    ];
+    for prompt in prompts {
+        let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
+        let low = line.to_lowercase();
+        let terms: Vec<_> = tokens(&low).collect();
+        if terms.len() > 30 || scene.assigns_self_as_other(&line)
+            || super::spoken_question::names_another_place(scene, draft, &line)
+            || scene.unsupported_object(draft, &line).is_some()
+            || line.chars().any(char::is_numeric)
+            || terms.iter().any(|w|matches!(*w,"at"|"noon"|"midnight"|"minute"|"minutes"|"hour"|"hours"|"confirmed"|"checked"|"will"|"ll"|"promised"))
+        {continue;}
+        let relevant = if posted {
+            terms.iter().any(|w|matches!(*w,"posted"|"schedule"|"notice"|"opening"))
+        } else {
+            terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
+                && terms.iter().any(|w|matches!(*w,"need"|"estimate"|"estimated"|"unsure"|"would"|"without"|"not"|"t"|"could"))
+        };
+        if relevant {
+            let wire = json!({"act":"respond","original":draft,"line":line});
+            return Some(format!("Open scene: {wire}"));
+        }
+    }
+    None
+}
+
 pub(super) fn interval_question(
     scene: &WayfindingScene,
     draft: &str,

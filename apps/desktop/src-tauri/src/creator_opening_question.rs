@@ -2679,10 +2679,10 @@ pub(super) fn interval_question(
         if edge(&note.to_lowercase()) == Some(true) {
             let raw = generate(Generation {
                 role: Role::Narrator,
-                prompt: format!("Classify the timing question by the activity whose time is requested. access means admission: a venue opening its doors, or visitors entering or being allowed inside. start means a performance or other event itself begins. other means a separate activity, a personal arrangement, finishing or anything else. Which activity is this person asking about? {}", json!(draft)),
+                prompt: format!("Read this question in isolation: {}. First name the action being timed in two or three words. Then classify it. access = the venue opens or people enter a place, start = a performance begins, other = any separate activity, personal plan, finishing or anything else.", json!(draft)),
                 schema: Some(json!({"type":"object","additionalProperties":false,
-                    "properties":{"activity":{"enum":["other","access","start"]}},"required":["activity"]})),
-                max_tokens: 18,
+                    "properties":{"action":{"type":"string","maxLength":48},"activity":{"enum":["other","access","start"]}},"required":["action","activity"]})),
+                max_tokens: 40,
             }).ok()?;
             let parsed = serde_json::from_str::<Value>(&raw).ok()?;
             let activity = parsed["activity"].as_str()?;

@@ -354,6 +354,8 @@ pub struct CreatorVoiceContext {
     #[serde(skip)]
     opening_voice_eligible: bool,
     #[serde(skip)]
+    first_scene_view: bool,
+    #[serde(skip)]
     example_style: Option<String>,
     #[serde(skip)]
     field_method: Option<String>,
@@ -495,6 +497,14 @@ fn example_style(lines: &[String]) -> Option<String> {
 impl CreatorVoiceContext {
     pub fn opening_belongs_to_speaker(&self) -> bool {
         self.character.opening_belongs_to_speaker
+    }
+
+    pub fn unrestricted_opening_view(&self) -> Option<&str> {
+        if !self.character.perception_limits.is_empty() { return None; }
+        if self.first_scene_view {
+            return self.character.opening_evidence.as_deref();
+        }
+        self.first_turn_opening()
     }
 
     pub fn first_turn_opening(&self) -> Option<&str> {
@@ -3161,6 +3171,8 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
         || matches!(accepted_outcomes.as_slice(), [goal] if goal.kind == CreatorGameplayKind::GoalStarted);
     Some(CreatorVoiceContext {
         opening_voice_eligible: allows_opening_voice(receipt),
+        first_scene_view: scene_answer && receipt.request().expected_revision == 0
+            && reply.text.ends_with("That's what I can make out from here."),
         field_method: proposed_study,
         open_method,
         comparison_intro,

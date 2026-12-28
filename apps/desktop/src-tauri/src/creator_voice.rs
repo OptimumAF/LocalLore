@@ -472,7 +472,21 @@ pub(crate) async fn creator_turn_voice_for_player(
             }
             return fallback(Fallback::WordingRejected);
         }
-        if let (Some(opening), Some(profile)) = (context.first_turn_opening().filter(|_| direction.is_none()), attempt.profile()) {
+        if let (Some(opening), Some(profile)) = (context.unrestricted_opening_view().filter(|_| direction.is_none()), attempt.profile()) {
+        let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
+        if let Some(text) = opening_question::immediate_view(
+            opening, context.speaker(), context.player_words(), &context.speaking_style(),
+            |request| attempt.generate(request),
+        ).filter(|line| context.ungrounded_prop(line).is_none() && !context.addresses_self(line)) {
+            if !attempt.current() || !host.creator_voice_is_current(&session, &scope, revision, &turn) {
+                return fallback(Fallback::Stale, None);
+            }
+            return CreatorVoice::LocalModel {
+                text, model_profile: profile, presentation: None, suggested_lead: None, witnessed_event: None,
+            };
+        }
+    }
+    if let (Some(opening), Some(profile)) = (context.first_turn_opening().filter(|_| direction.is_none()), attempt.profile()) {
             let Ok(_permit) = permits.try_acquire() else { return fallback(Fallback::Busy, None); };
             let suggestion = choice_question::opening_advice(
                 |line| context.ungrounded_prop(line).is_none()

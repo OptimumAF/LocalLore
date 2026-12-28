@@ -4652,12 +4652,7 @@ fn request_source<'a>(
     answer
 }
 
-// A question about the shared view can be followed by a proposal.
-// A cue is still undecided. Neither answer claims the other party saw it.
-fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<OpeningAnswer<'a>> {
-    let (view, proposal) = draft.trim().split_once('?')?;
-    let view = question_for_speaker(speaker, &draft.trim()[..=view.len()])?.to_lowercase();
-    let proposal = question_for_speaker(speaker, proposal.trim())?.to_lowercase();
+fn asks_for_view(view: &str) -> Option<bool> {
     let view = [
         "what do you see",
         "what can you see",
@@ -4668,7 +4663,7 @@ fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<Openi
     ]
     .iter()
     .find_map(|prefix| view.strip_prefix(prefix))?;
-    if !(view.is_empty()
+    Some(view.is_empty()
         || [
             " from here",
             " from there",
@@ -4682,22 +4677,12 @@ fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<Openi
             " right now",
         ]
         .contains(&view))
-        || !["can we ", "could we ", "should we ", "shall we "]
-            .iter()
-            .any(|p| proposal.starts_with(p))
-        || !tokens(&proposal).any(|w| matches!(w, "signal" | "cue" | "wave" | "gesture"))
-        || tokens(&proposal).any(|w| {
-            matches!(
-                w,
-                "not" | "never" | "without" | "instead" | "stop" | "cancel" | "avoid"
-            )
-        })
-    {
-        return None;
-    }
+}
+
+fn public_detail(opening: &str) -> Option<&str> {
     // Use only complete, impersonal scene prose. The location label and
     // quoted speech are not observations.
-    let fact = opening_sentences(opening).find(|s| {
+    opening_sentences(opening).find(|s| {
         let l = s.to_lowercase();
         ["a ", "an ", "the "].iter().any(|a| l.starts_with(a))
             && s.len() <= 92
@@ -4719,7 +4704,70 @@ fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<Openi
                         | "behind"
                 )
             })
-    })?;
+    })
+}
+
+/// First reply and retry use the same bounded public opening. Do not
+/// manufacture a witness to a proposal or copy another speaker's words.
+pub(super) fn immediate_view(
+    opening: &str,
+    speaker: &str,
+    draft: &str,
+    style: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = question_for_speaker(speaker, draft)?.to_lowercase();
+    if !asks_for_view(&question)? { return None; }
+    let detail = public_detail(opening)?;
+    let lower = detail.to_lowercase();
+    let source = tokens(&lower).collect::<Vec<_>>();
+    for prompt in [
+        format!("You are {speaker}. {style} Asked {}. The visible scene: {}. Describe that sight in first person, one short sentence. No other details.",json!(draft),json!(detail)),
+        format!("In one short spoken sentence tell someone what you see: {}. Use the exact description with a first-person introduction.", json!(detail)),
+    ] {
+        let Some(line) = super::division::utter_with_minimum(prompt, 4, &mut generate) else { continue };
+        if line.contains(['?', ';']) || line.matches('.').count() > 1 { continue; }
+        let low = line.to_lowercase();
+        let parts = tokens(&low).collect::<Vec<_>>();
+        let rest = match parts.as_slice() {
+            ["i", "can", "see", tail @ ..] | ["i", "see" | "notice", tail @ ..] => tail,
+            _ => &parts[..],
+        };
+        let rest = rest.strip_prefix(&["that"]).unwrap_or(rest);
+        // Keep the subject, direction, modifiers and order, allowing
+        // an inflection change after the perception verb.
+        if source.len() == rest.len() && source.iter().zip(rest).all(|(a,b)| {
+            a == b || a.strip_suffix('s').is_some_and(|stem| {
+                !stem.is_empty() && b.strip_suffix("ing") == Some(stem.trim_end_matches('e'))
+            })
+        }) {
+            return Some(line);
+        }
+    }
+    None
+}
+
+// A question about the shared view can be followed by a proposal.
+// A cue is still undecided. Neither answer claims the other party saw it.
+fn visible_cue<'a>(opening: &'a str, speaker: &str, draft: &str) -> Option<OpeningAnswer<'a>> {
+    let (view, proposal) = draft.trim().split_once('?')?;
+    let view = question_for_speaker(speaker, &draft.trim()[..=view.len()])?.to_lowercase();
+    let proposal = question_for_speaker(speaker, proposal.trim())?.to_lowercase();
+    if !asks_for_view(&view)?
+        || !["can we ", "could we ", "should we ", "shall we "]
+            .iter()
+            .any(|p| proposal.starts_with(p))
+        || !tokens(&proposal).any(|w| matches!(w, "signal" | "cue" | "wave" | "gesture"))
+        || tokens(&proposal).any(|w| {
+            matches!(
+                w,
+                "not" | "never" | "without" | "instead" | "stop" | "cancel" | "avoid"
+            )
+        })
+    {
+        return None;
+    }
+    let fact = public_detail(opening)?;
     Some(OpeningAnswer { fact, options: [
         format!("{fact} I'd try a signal. Show me what to watch for first?"),
         format!("{fact} I'd start with a test. Could you give the cue and let me tell you when I notice it?")

@@ -1164,10 +1164,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     && (scene.unresolved_inspection.is_none()
                         || scene.focus.subject.as_ref().is_some_and(|pair| pair.distance > 0))
                     && scene.inquiry.is_none() && scene.report_reply.is_none()
-                    && scene.division.is_none() && scene.open_responsibility.is_none()
+                    && (scene.division.is_none() && scene.open_responsibility.is_none()
+                        || scene.focus.subject.as_ref().is_some_and(|p| p.interpretation == "Recall a spoken claim"))
                 {
-                    if let Some(text) = opening_question::recheck_time(&scene, &draft, |r| attempt.generate(r)) {
-                        let label = "Review timing evidence";
+                    if let Some(text) = opening_question::review_answer(&scene, &draft, |r| attempt.generate(r)) {
+                        let label = if scene.focus.subject.as_ref().is_some_and(|p| p.interpretation == "Recall a spoken claim") { "Review spoken evidence" } else { "Review timing evidence" };
                         let reading = locallore::contracts::DialogueInterpretation {
                             original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                         };

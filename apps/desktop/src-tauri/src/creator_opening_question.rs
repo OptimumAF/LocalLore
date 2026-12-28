@@ -2642,7 +2642,7 @@ pub(super) fn nearby_actor(
 
 // Never promote a reminder to a new clock reading or an inspection.
 // Supply the source and the most recent wording separately.
-pub(super) fn recheck_time(
+pub(super) fn review_answer(
     scene: &WayfindingScene,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
@@ -2653,6 +2653,7 @@ pub(super) fn recheck_time(
     let known = match subject.interpretation.as_str() {
         "Recall the posted time" if opening_sentences(scene.opening_evidence.as_deref()?)
             .any(|fact| fact == reply) => "schedule",
+        "Recall a spoken claim" => "reported",
         "Recall a time estimate" => "estimate",
         "Ask about time remaining" => "unknown",
         _ => return None,
@@ -2683,6 +2684,9 @@ pub(super) fn recheck_time(
             scene.shared_previous_reply, json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
         if tag != "source" { return None; }
     }
+    if known == "reported" {
+        return spoken_source(scene, ask, draft, &mut generate).map(|(text, _)| text);
+    }
     let previous = scene.shared_previous_reply.as_deref().unwrap_or(reply);
     let followup = subject.distance > 0;
     let (direction, anchor) = match known {
@@ -2702,7 +2706,7 @@ pub(super) fn recheck_time(
         if known == "estimate" && !followup {
             format!("You are {}. Ask the visitor for the current time before you update your estimate. Ask one direct question, without numbers.",scene.speaker)
         } else if known == "estimate" {
-            format!("{} Say why the current time is needed for an estimate. First person, no question or number. You just asked {}.",scene.speaker,json!(previous))
+            format!("You are {}. You need the time to update your estimate. Tell the visitor what you need in one short sentence. Start with I. No numbers.",scene.speaker)
         } else if known == "schedule" {
             format!("The schedule says: {}. {} Answer in one sentence. Use the word schedule and the time {}.",json!(reply),direction,json!(anchor))
         } else {
@@ -2715,6 +2719,9 @@ pub(super) fn recheck_time(
     ];
     for prompt in prompts {
         let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
+        // Keep a complete answer if the narrator then starts proposing
+        // extra work. Never splice clauses or materialize the suggestion.
+        let line = line.split_inclusive(['.', '!', '?']).next()?.trim();
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
         if line.eq_ignore_ascii_case(ask) || terms.len() > 21 || previous.eq_ignore_ascii_case(&line)
@@ -2735,7 +2742,7 @@ pub(super) fn recheck_time(
             (!followup || !line.ends_with('?'))
                 && !terms.iter().any(|w|numbers(w))
                 && terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
-                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only")))
+                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"cannot"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only")))
         };
         if relevant {
             let wire = json!({"act":"respond","original":draft,"line":line});
@@ -2825,6 +2832,13 @@ pub(super) fn interval_question(
     if asks_when {
         let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
             let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
+            // Recognize the clock component without dropping its day. The
+            // entire source sentence, including the qualifier, remains bound.
+            let time = match time.split_once(' ') {
+                None => time,
+                Some((clock, "today" | "tonight" | "tomorrow")) => clock,
+                Some(_) => return false,
+            };
             event.split_whitespace().count() >= 2 && !fact.contains([',', ';'])
                 && !tokens(&event.to_lowercase()).any(|w| matches!(w, "if" | "not" | "may" | "might"))
                 && (matches!(time, "one" | "two" | "three" | "four" | "five" | "six" | "seven"
@@ -4391,7 +4405,16 @@ pub(super) fn opening_claim(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
-    let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    spoken_source(scene, draft, draft, &mut generate)
+}
+
+fn spoken_source(
+    scene: &WayfindingScene,
+    subject: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, &'static str)> {
+    let question = question_for_speaker(&scene.speaker, subject)?.to_lowercase();
     let who = question.strip_prefix("who ")?;
     let who = who.strip_prefix("said they ").unwrap_or(who);
     let terms = tokens(who).collect::<Vec<_>>();
@@ -4442,11 +4465,13 @@ pub(super) fn opening_claim(
         let wire = json!({"act":"respond","original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), "Recall a request"));
     }
-    let prompt = format!(
+    let prompt = if subject != draft {
+        format!("The visitor asks {}. You heard {} say {}. Make clear your source is hearing someone say it. Begin with I heard and use their name. Report only the claim.", json!(draft),actor,json!(claim))
+    } else { format!(
         "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
          Report what {} said in one short sentence. Use their name. No other facts.",
         scene.speaker, json!(draft), actor, json!(claim), actor
-    );
+    ) };
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     let lower = line.to_lowercase();
     let mut words = tokens(&lower);

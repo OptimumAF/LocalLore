@@ -842,8 +842,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                         ));
                     }
                 } else if let Some(deed) = context.witnessed_result().and_then(|result| {
-                    result.detail.strip_prefix(context.speaker())?.strip_prefix(" witnessed ")?;
-                    result.demonstration.as_deref().filter(|line| use_dialogue_retry
+                    result.witnessed_deed().filter(|line| use_dialogue_retry
                         && line.chars().all(|c| c.is_alphabetic() || c == ' '))
                 }) {
                     // Retry with the visible deed alone. Keep its actor and
@@ -851,7 +850,7 @@ pub(crate) async fn creator_turn_voice_for_player(
                     request.prompt = format!("You watched a visitor act. Tell them what you saw. Start in first person and include the exact words {}. Only one spoken sentence. JSON text.", json!(deed));
                     request.schema = Some(json!({
                         "type":"object","additionalProperties":false,
-                        "properties":{"text":{"type":"string","pattern":format!(r"^I [a-z ]{{3,24}} {deed}[.]$")}},
+                        "properties":{"text":{"type":"string","pattern":format!(r"^I (saw|watched|noticed|remember seeing|remember watching) {deed}[.]$")}},
                         "required":["text"]
                     }));
                 } else if let Some(account) = context.witnessed_result().filter(|result|
@@ -4300,11 +4299,8 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     } else if let Some(limit) = context.observation_gap() {
         let data = json!({"speaker":context.speaker(), "question":context.player_words(), "observation_limit":limit});
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
-    } else if let Some(motion) = context.witnessed_result().and_then(|result| {
-        result.detail.strip_prefix(context.speaker())?.strip_prefix(" witnessed ")?;
-        result.demonstration.as_deref()
-    }) {
-        format!("Someone asks {}. You saw this yourself: {}. Describe only what you saw in one short first-person sentence. Keep the action and object in those words. Speak directly to the visitor as you. Return JSON text.",json!(context.player_words()),json!(motion))
+    } else if let Some(motion) = context.witnessed_result().and_then(|r| r.witnessed_deed()) {
+        format!("The visitor asks {}. They alone did the work and you watched them. Give one brief eyewitness account including the words {}. Report only the visitor’s action. Return JSON text.",json!(context.player_words()),json!(motion))
     } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {
         let prompt = format!("You are {}. The visitor told you: {}. Now they ask: {}. Tell them what they said they did. Change I to you and my to your. Keep each object and its parts together. Use the past tense. No added details.", context.speaker(),json!(result.detail),json!(context.player_words()));
         return Some(Generation {

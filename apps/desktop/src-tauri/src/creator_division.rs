@@ -1851,15 +1851,29 @@ pub(super) fn recent_question(
     Some((format!("Open scene: {wire}"), None))
 }
 
-fn named_account(
+pub(super) fn named_account(
     account: &locallore::engine::NamedDutyAccount,
     speaker: &str,
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, Option<u64>)> {
     let name = &account.helper;
-    let (line, source) = match (&account.receipt, &account.unconfirmed) {
-        (Some((source, answer)), _) => {
+    let (line, source) = match (&account.alternatives, &account.receipt, &account.unconfirmed) {
+        // A receipt may point to the player's report. Only the engine can
+        // decide whose words this speaker heard and what they saw directly.
+        (Some(lines), receipt, _) | (None, receipt @ None, Some(lines)) => {
+            let choice = ask_model(
+                format!("As {speaker}, choose the most natural reply to the visitor's words {}. Your only answers are 0: {} or 1: {}.", json!(draft), json!(lines[0]), json!(lines[1])),
+                "answer", &["0", "1"], 14, &mut generate,
+            )?;
+            let line = match choice.as_str() {
+                "0" => &lines[0],
+                "1" => &lines[1],
+                _ => return None,
+            };
+            (line.clone(), receipt.as_ref().map(|(source, _)| *source))
+        }
+        (None, Some((source, answer)), _) => {
             let perspective = ask_model(
                 format!("As {speaker} answer {}. You heard {name} say {}. Should you stress that you heard it yourself (witness), or simply quote the speaker (quote)?", json!(draft), json!(answer)),
                 "voice", &["witness", "quote"], 14, &mut generate,
@@ -1871,19 +1885,7 @@ fn named_account(
             };
             (line, Some(*source))
         }
-        (None, Some(lines)) => {
-            let choice = ask_model(
-                format!("As {speaker}, choose the reply that sounds most natural to you. The visitor asks {}. Your only answers are 0: {} or 1: {}.", json!(draft), json!(lines[0]), json!(lines[1])),
-                "answer", &["0", "1"], 14, &mut generate,
-            )?;
-            let line = match choice.as_str() {
-                "0" => &lines[0],
-                "1" => &lines[1],
-                _ => return None,
-            };
-            (line.clone(), None)
-        }
-        (None, None) => {
+        (None, None, None) => {
             let subject = if account.asks_terms { "what was agreed" } else { "whether the work actually happened" };
             // A three-word admission of uncertainty is a complete answer.
             let line = utter_with_minimum(
@@ -1922,6 +1924,8 @@ mod named_account_tests {
             specific_action: true,
             receipt: None,
             unconfirmed: Some(lines.clone()),
+            alternatives: None,
+            witnessed: false,
         };
         let draft = "Which way did Inez turn the map?";
         for (index, expected) in lines.iter().enumerate() {
@@ -1942,6 +1946,48 @@ mod named_account_tests {
     }
 
     #[test]
+    fn named_account_acknowledges_a_report_then_attributes_the_follow_up() {
+        let report = "Inez told me she turned the map toward me.";
+        let mut account = NamedDutyAccount {
+            helper: "Inez Vale".into(),
+            asks_terms: false,
+            specific_action: true,
+            receipt: None,
+            unconfirmed: None,
+            alternatives: Some(["Thanks for telling me.".into(), "That’s news to me.".into()]),
+            witnessed: false,
+        };
+        let (text, source) = named_account(&account, "Jo", report, |_| Ok(r#"{"answer":"0"}"#.into())).unwrap();
+        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+        assert_eq!(source, None);
+        assert_eq!(wire["original"], report);
+        assert_eq!(wire["line"], "Thanks for telling me.");
+        assert_eq!(wire["division"], json!({"step":"named_account","source":null}));
+
+        // A linked report must never enter the legacy helper quotation prompt.
+        account.receipt = Some((47, report.into()));
+        let lines = [
+            "You told me. I didn’t see it.".to_owned(),
+            "I only have your word for it.".to_owned(),
+        ];
+        account.alternatives = Some(lines.clone());
+        for (index, expected) in lines.iter().enumerate() {
+            let (text, source) = named_account(&account, "Jo", "How do you know?", |request| {
+                assert!(!request.prompt.contains(report));
+                assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
+                Ok(json!({"answer": index.to_string()}).to_string())
+            }).unwrap();
+            let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+            assert_eq!(source, Some(47));
+            assert_eq!(wire["line"].as_str(), Some(expected.as_str()));
+            assert_eq!(wire["division"], json!({"step":"named_account","source":47}));
+        }
+        for raw in [r#"{"voice":"witness"}"#, r#"{"answer":"I saw that."}"#, r#"{"answer":"-1"}"#] {
+            assert!(named_account(&account, "Jo", "How do you know?", |_| Ok(raw.into())).is_none());
+        }
+    }
+
+    #[test]
     fn named_account_keeps_witnessed_words_and_source() {
         let account = NamedDutyAccount {
             helper: "Inez Vale".into(),
@@ -1949,6 +1995,8 @@ mod named_account_tests {
             specific_action: true,
             receipt: Some((29, "I turned the map toward the door.".into())),
             unconfirmed: None,
+            alternatives: None,
+            witnessed: false,
         };
         let draft = "Which way did Inez turn the map?";
         let (text, source) = named_account(&account, "Jo", draft, |_| Ok(json!({"voice":"quote"}).to_string())).unwrap();

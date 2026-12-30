@@ -2916,6 +2916,11 @@ fn context(engine: &Engine, receipt: &Receipt) -> Option<CreatorVoiceContext> {
                     || matches!(
                         g.title.as_str(),
                         "Work account"
+                            | "Account reported"
+                            | "Accounts differ"
+                            | "Related account"
+                            | "Player judgment"
+                            | "Judgment recalled"
                             | "Player report"
                             | "Firsthand account shared"
                             | "Listener recalls the account"

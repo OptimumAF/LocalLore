@@ -1055,12 +1055,16 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
-            let account_labels = match &scene.named_duty {
-                Some(account) if account.alternatives.is_some() && account.receipt.is_none() =>
-                    ("Share your account", "Player report"),
-                Some(account) if account.alternatives.is_some() =>
-                    ("Discuss what happened", "Work account"),
-                _ => ("Ask what they heard", "Work account"),
+            let account_labels = if let Some(comparison) = &scene.account_comparison {
+                ("Discuss the accounts", comparison.title)
+            } else {
+                match &scene.named_duty {
+                    Some(account) if account.alternatives.is_some() && account.receipt.is_none() =>
+                        ("Share your account", "Player report"),
+                    Some(account) if account.alternatives.is_some() =>
+                        ("Discuss what happened", "Work account"),
+                    _ => ("Ask what they heard", "Work account"),
+                }
             };
             let checked_receipt = |(text, source): (String, Option<u64>)| {
                 let (label, expected) = account_labels;
@@ -1075,6 +1079,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 })
             };
+            if let Some(comparison) = &scene.account_comparison {
+                let reply = division::compare_accounts(comparison, &scene.speaker, &draft, |r| attempt.generate(r))
+                    .and_then(checked_receipt);
+                return if current() { reply.unwrap_or_else(|| fallback(Fallback::Grounded)) }
+                    else { fallback(Fallback::Stale) };
+            }
             // A report can be a statement. Use the scoped account before the
             // question parser or any attempt to turn the report into a job.
             if let Some(account) = scene.named_duty.as_ref().filter(|a| a.specific_action) {

@@ -6,6 +6,47 @@ use crate::engine::creator_scene_position::view_checks::{
     releases_scene_condition,
 };
 
+#[path = "creator_account_language.rs"]
+mod account_language;
+#[path = "creator_account_history.rs"]
+mod account_history;
+
+/// The voice may choose a response. It never selects a side or supplies
+/// evidence. Rebuild every supporting link from the accepted dialogue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountComparison {
+    pub title: &'static str,
+    pub lines: [String; 2],
+    pub sources: Vec<u64>,
+}
+
+impl Engine {
+    pub(crate) fn account_comparison(
+        &self,
+        speaker: &str,
+        audience: &BTreeSet<String>,
+        original: &str,
+    ) -> Option<AccountComparison> {
+        if !audience.contains(speaker) || original.trim().is_empty() {
+            return None;
+        }
+        account_history::resolve(self, speaker, audience, original)
+    }
+}
+
+impl AccountComparison {
+    fn accepts(&self, line: &str, proposed: Option<u64>, current: u64) -> bool {
+        self.sources.first().copied() == proposed
+            && self.sources.iter().enumerate().all(|(i, &id)| {
+                id != 0 && id < current && !self.sources[..i].contains(&id)
+            })
+            && self.lines.iter().any(|allowed| allowed == line)
+            && !line.trim().is_empty()
+            && line.len() <= 320
+            && !line.chars().any(char::is_control)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedDutyAccount {
     pub helper: String,
@@ -421,6 +462,10 @@ pub(super) struct Reading {
 }
 
 impl Reading {
+    pub(super) fn compares_accounts(&self) -> bool {
+        self.step == "compare_accounts"
+    }
+
     pub(super) fn named_account(&self) -> bool {
         self.step == "named_account"
     }
@@ -8260,6 +8305,22 @@ pub(super) fn accept(
     {
         return Err(Error::Rule);
     }
+    if r.compares_accounts() {
+        let account = engine.account_comparison(speaker, audience, original).ok_or(Error::Rule)?;
+        if !account.accepts(line, r.source, source) {
+            return Err(Error::Rule);
+        }
+        let mut turn = GameplayTurn::recall(original, recipe);
+        turn.social_reply = true;
+        turn.reply = Some(line.into());
+        // The host validates the final entry as the primary response.
+        for &id in account.sources.iter().skip(1) {
+            turn.record(CreatorGameplayKind::Lead, "Related account",
+                "Earlier exchange", source, Some(id));
+        }
+        turn.record(CreatorGameplayKind::Lead, account.title, line, source, r.source);
+        return Ok(turn);
+    }
     if matches!(r.step.as_str(), "pause" | "check_timing" | "hold_motion") {
         if !recipe.direct_duty_deferral() || r.helper_task.is_some() || r.player_task.is_some()
             || r.recipient.is_some() || r.choice.is_some() || r.reference_from.is_some()
@@ -9327,6 +9388,27 @@ mod pair_context_tests {
 mod named_duty_tests {
     use super::{duty_followup, DutyTopic, NamedDutyAccount, WorkDivisionView};
     use std::collections::BTreeSet;
+
+    #[test]
+    fn account_comparison_accepts_only_the_current_line_and_evidence() {
+        let mut account = super::AccountComparison {
+            title: "Player judgment",
+            lines: ["You trust Jo.".into(), "You're going with Jo.".into()],
+            sources: vec![4, 7],
+        };
+        let line = "You trust Jo.";
+        assert!(account.accepts(line, Some(4), 10));
+        assert!(!account.accepts("You trust Mira.", Some(4), 10));
+        assert!(!account.accepts(line, Some(7), 10));
+        assert!(!account.accepts(line, None, 10));
+        for sources in [vec![4, 4], vec![4, 0], vec![4, 10], vec![4, 12]] {
+            account.sources = sources;
+            assert!(!account.accepts(line, Some(4), 10));
+        }
+        account.sources.clear();
+        assert!(!account.accepts(line, Some(4), 10));
+        assert!(account.accepts(line, None, 10));
+    }
 
     fn duty(action: &str, reply: &str) -> WorkDivisionView {
         WorkDivisionView {

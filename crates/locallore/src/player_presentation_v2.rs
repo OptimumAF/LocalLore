@@ -522,6 +522,11 @@ pub(crate) fn project(engine: &Engine) -> Result<Value, Error> {
                     .filter(|conduct| conduct.kind == crate::engine::ConductKind::AccountRecalled)
                     .map(|conduct| conduct.basis),
                 "Work account"
+                | "Account reported"
+                | "Accounts differ"
+                | "Related account"
+                | "Player judgment"
+                | "Judgment recalled"
                 | "Advice about the account"
                 | "Account needs checking"
                 | "Attributed account"

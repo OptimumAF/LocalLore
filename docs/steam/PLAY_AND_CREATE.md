@@ -16,6 +16,8 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Follow a handoff.** Tell Bo “Cleo says she gave the drawing to Bo.” Then say “Eli says Cleo handed it to Eli.” Ask “Who did Cleo give it to?” You can give your own reading with “I think Cleo gave it to Eli.” Bo can remember what you think happened without assuming you trust Eli on everything. A report on its own leaves the inventory untouched.
 
+**Check a source.** Choose **Read your account** to revisit what you told someone. For a completed exchange, **Read the handoff**, **Read the return**, **Read the loan** or **Read the repayment** takes you to the recorded action. When other people are listening, the reply links only to exchanges they shared.
+
 **Separate holding from owning.** Tell Sol “Fern says she owns the swatch, but Pip says it belongs to him.” Ask “Who has it?” Then try “Pip says Sol has the swatch.” You can come back to “Who owns the swatch?” The two questions can have different answers.
 
 **Ask who did it.** Try “Fern told me Pip hid the swatch” followed by “Pip says Fern hid it.” Ask Sol “Did Pip see it?” to check the source, or “Did you see that yourself?” to check what Sol witnessed. You can say “I think Fern hid it” without taking Pip’s side on anything else. Use names when a pronoun could mean more than one person. In an indirect report like “Fern says she hid it,” “she” means Fern.

@@ -29,14 +29,21 @@ const bundle = await build({
             const sol = {id: "sol", name: "Sol Fen"};
             const feed = createRef();
             const root = createRoot(document.querySelector("main"));
-            window.showAccount = (source, title = "Work account") => {
+            window.showAccount = (source, title = "Work account", receipts = []) => {
                 const accounts = Array.isArray(source) ? source : [source];
+                const earlier = receipts.map(({ input, gameplay, listeners = ["fern", "sol"] }, i) => {
+                    const event = 14 + 3 * i;
+                    return {actor: fern, listenerIds: listeners, input, eventIds: [event - 1, event, event + 1],
+                        after: event + 1, creator: {source: event, gameplay: [{source: event, ...gameplay}]}};
+                });
+                const before = 12 + 3 * earlier.length;
                 const latest = {
-                    id: "turn", before: 12, after: 15, actor: sol, eventIds: [13, 14, 15],
+                    id: "turn", before, after: before + 3, actor: sol, listenerIds: ["sol"],
+                    eventIds: [before + 1, before + 2, before + 3],
                     input: "How do you know?", response: "You told me that.", reply: true,
                     creator: { notes: [], stats: [], gameplay: accounts.map((agreement, i) => ({
                         kind: "lead", title: i === accounts.length - 1 ? title : "Related account",
-                        detail: "You told me that.", source: 14, agreement,
+                        detail: "You told me that.", source: before + 2, agreement,
                     })) },
                 };
                 const history = {
@@ -53,6 +60,7 @@ const bundle = await build({
                             input: "Open scene: {}", interpretation: { original: "Pip said Fern turned the swatch right." }},
                         {actor: sol, eventIds: [10, 11, 12], after: 12, input: "I believe Pip.",
                             creator: { gameplay: [{kind: "lead", title: "Player judgment", source: 11}] }},
+                        ...earlier,
                         latest,
                     ],
                 };
@@ -379,6 +387,77 @@ try {
         await page.evaluate(() => window.showAccount([2], "Account reported"));
         await page.getByRole("button", {name: "Read your account", exact: true}).waitFor();
         assert.equal(await links.count(), 1, "an unrecoverable quotation keeps its link without leaking its wire text");
+        // A recorded handoff, a report and a completed return have different
+        // sources. Even an older citation cannot reveal a private return.
+        const custody = [
+            { input: "Please keep this.", gameplay: { kind: "entrusted", title: "Custody entrusted",
+                detail: "Fern Vale took custody of the swatch." } },
+            { input: "Pip says Fern handed it to him.", gameplay: { kind: "lead", title: "Account reported",
+                detail: "A secondhand account." } },
+            { input: "Can I have it back?", gameplay: { kind: "returned", title: "Custody returned",
+                detail: "Fern Vale returned the reserved swatch." } },
+            { input: "Keep it between us.", listeners: ["fern"], gameplay: { kind: "returned",
+                title: "Custody returned", detail: "Fern Vale returned the reserved private key." } },
+            { input: "Private handoff.", gameplay: { kind: "entrusted", title: "Custody entrusted",
+                event_witness_ids: ["fern"], detail: "Fern Vale took custody of the private key." } },
+        ];
+        const showChain = (ids, receipts) => page.evaluate(
+            ([ids, receipts]) => window.showAccount(ids, "Account reported", receipts), [ids, receipts],
+        );
+        await showChain([20, 17, 23, 26, 14], custody);
+        await links.filter({ hasText: "Read the handoff" }).waitFor();
+        assert.deepEqual(await links.evaluateAll(nodes => nodes.map(node => node.dataset.readerSource)),
+            ["15", "18", "21"]);
+        assert.deepEqual(await links.evaluateAll(items => items.map(item =>
+            [item.querySelector("span").textContent, item.querySelector("small").textContent])), [
+            ["Read the handoff", "Fern Vale took custody of the swatch."],
+            ["Read your account", "“Pip says Fern handed it to him.”"],
+            ["Read the return", "Fern Vale returned the reserved swatch."],
+        ]);
+        assert.ok(await links.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+        await jump.press("Enter");
+        for (let i = 0; i < 3; i++) {
+            if (i) await page.keyboard.press("Tab");
+            assert.ok(await links.nth(i).evaluate(node => node === document.activeElement));
+        }
+        await page.keyboard.press("Enter");
+        assert.equal(await page.evaluate(() => window.opened), 21);
+        await showChain([23], custody);
+        await links.first().waitFor({ state: "detached" });
+        assert.ok(await jump.isHidden());
+        await showChain([14, 17, 20], [
+            { input: "Can I pass the report along?", gameplay: { kind: "entrusted", title: "Permission to report" } },
+            { input: "May I offer the swatch?", gameplay: { kind: "lead", title: "Custody entrusted" } },
+            { input: "You can take it later.", gameplay: { kind: "entrusted", title: "Custody entrusted",
+                source: 21, detail: "Unrelated handoff." } },
+        ]);
+        await links.nth(2).waitFor();
+        assert.ok((await links.allTextContents()).every(line => line.startsWith("Read your account")));
+        await showChain([14, 17], [
+            { input: "Can you help?", gameplay: { kind: "entrusted", title: "Support lent",
+                detail: "You repaired the roof while I was here. Take the pole for the bridge. Bring it back if you don't use it." } },
+            { input: "Here you go.", gameplay: { kind: "returned", title: "Loan repaid",
+                detail: "Thanks for bringing back the pole. That settles the loan." } },
+        ]);
+        await links.filter({ hasText: "Read the repayment" }).waitFor();
+        assert.match(await links.first().innerText(), /Read the loan.*Take the pole for the bridge/s);
+        assert.match(await links.last().innerText(), /Read the repayment.*Thanks for bringing back the pole/s);
+        assert.ok(await links.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+        await showChain([14], [
+            { input: "I pick it up.", gameplay: { kind: "performed", title: "Action witnessed",
+                detail: "Fern Vale witnessed you pick up the key." } },
+        ]);
+        await links.filter({ hasText: "Read the action" }).waitFor();
+        assert.match(await links.first().innerText(), /Read the action.*witnessed you pick up the key/s);
+        await showChain([14, 17], [
+            { input: "Can I pass it on?", gameplay: { kind: "entrusted", title: "Agreed handoff",
+                trust: { kind: "loan_redirect_agreed", subject: "fern" } } },
+            { input: "Take the pole.", gameplay: { kind: "entrusted", title: "Agreed handoff",
+                trust: { kind: "loan_kept", subject: "fern" }, detail: "I have the pole. Sol Fen saw it change hands." } },
+        ]);
+        await links.filter({ hasText: "Read the handoff" }).waitFor();
+        assert.match(await links.first().innerText(), /Read your account/);
+        assert.match(await links.last().innerText(), /Read the handoff.*I have the pole/s);
         await page.evaluate(() => window.showAccount([3], "Account reported"));
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());

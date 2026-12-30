@@ -1,6 +1,8 @@
 //! Separate what changed hands, who held it, who owned it, and who acted.
 //! None of the words below authorize an inventory or scene operation.
 use super::*;
+#[path = "creator_handoff_corrections.rs"]
+mod corrections;
 #[path = "creator_handoff_history.rs"]
 mod handoffs;
 use ObjectFact::{Action, Holder, Owner, Transfer};
@@ -612,6 +614,7 @@ pub(super) fn resolve(
     if full.is_none()
         && timed.is_none()
         && intent.is_none()
+        && !corrections::relevant(&text)
         && !source_question(&text)
         && !text.contains("handoff")
         && !text.contains("hand-off")
@@ -635,12 +638,15 @@ pub(super) fn resolve(
     }
     let mut h = Accounts::default();
     let mut trail = handoffs::Trail::default();
+    let mut changes = corrections::Changes::default();
     let mut prior_speaker = None;
     for turn in engine.receipts() {
         let previous = prior_speaker.take();
         h.continuing = false;
         for (id, direct) in object_evidence::witnessed(engine, turn, speaker, audience) {
             if matches!(direct.fact, Transfer { .. }) {
+                changes.reset(&mut trail);
+                changes.heard(id, turn.events()[0].witnesses());
                 trail.add(&mut h, direct, Some(id), true, true);
                 prior_speaker = Some(speaker);
                 h.continuing = true;
@@ -674,12 +680,15 @@ pub(super) fn resolve(
             None
         };
         let group = turn.events()[0].witnesses().len() > 2;
+        changes.heard(id, turn.events()[0].witnesses());
         if let Some(claims) = transfers(words, &actor.name, names, prior, group) {
+            changes.reset(&mut trail);
             for (i, report) in claims.into_iter().enumerate() {
                 let ordered = i > 0 || object_language::timed(words);
                 trail.add(&mut h, report, Some(id), false, ordered);
             }
         } else if let Some(claims) = attribution(words, &actor.name, names, prior, group) {
+            changes.reset(&mut trail);
             for report in claims {
                 trail.add(&mut h, report, Some(id), false, false);
             }
@@ -688,6 +697,7 @@ pub(super) fn resolve(
             h.focus = None;
             continue;
         } else if last.title == DECISION {
+            changes.reset(&mut trail);
             let parsed = parse(words, &actor.name, names);
             if let Some(choice) = h.stance(parsed.as_ref(), words, &actor.name, names) {
                 let links = change
@@ -697,12 +707,27 @@ pub(super) fn resolve(
                     .collect::<Vec<_>>();
                 h.remember(id, choice, &links);
             }
-        } else if scoped
-            && trail
-                .ask(&mut h, words, adjacent, &actor.name, names)
+        } else if scoped {
+            let links = change
+                .gameplay
+                .iter()
+                .filter_map(|g| g.agreement)
+                .collect::<Vec<_>>();
+            if changes
+                .discuss(
+                    &mut trail,
+                    &mut h,
+                    words,
+                    adjacent,
+                    &actor.name,
+                    names,
+                    group,
+                    Some((id, &links)),
+                )
                 .is_none()
-        {
-            h.select(words, adjacent);
+            {
+                h.select(words, adjacent);
+            }
         }
         if scoped && h.latest().is_some() {
             prior_speaker = Some(respondent);
@@ -764,7 +789,22 @@ pub(super) fn resolve(
         }
         return answer(&h, listener, None, None, true, text.ends_with('?'));
     }
-    if let Some(reply) = trail.ask(&mut h, draft, adjacent, listener, names) {
+    // A change of mind about whom to trust doesn't amend the event.
+    if adjacent && text.starts_with("actually") {
+        if let Some(choice) = h.stance(intent, draft, listener, names) {
+            return answer(&h, listener, intent, Some(choice), false, false);
+        }
+    }
+    if let Some(reply) = changes.discuss(
+        &mut trail,
+        &mut h,
+        draft,
+        adjacent,
+        listener,
+        names,
+        audience.len() > 1,
+        None,
+    ) {
         return Some(reply);
     }
     // Possession is historical evidence. Even direct observation that a

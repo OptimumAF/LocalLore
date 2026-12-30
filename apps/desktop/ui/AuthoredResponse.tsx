@@ -6,6 +6,7 @@ import {
     type ReactNode,
 } from "react";
 import {
+    AccountExchanges,
     AuthoredScene,
     AuthoredTurnReceipt,
     EarlierExchange,
@@ -648,6 +649,7 @@ export function AuthoredResponse({
                         </p>
                     ) : null,
                 )}
+                <AccountExchanges exchange={exchange} scope={scope} />
                 {effects?.gameplay?.map(e => {
                     if (e.custody_source !== undefined && e.custody_source <= exchange.before) {
                         return <EarlierExchange key={e.source} event={e.custody_source} label="See who took the item" />;

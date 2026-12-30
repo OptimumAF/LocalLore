@@ -175,6 +175,18 @@
     font-size: inherit;
 }
 
+.authored-account-links {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+}
+
+.reader-shell .authored-account-links button {
+    min-height: 2.75rem;
+    column-gap: 0.55rem;
+    scroll-margin-block: 0.45rem;
+}
+
 .reader-shell .authored-turn-controls {
     display: grid;
     gap: 0.35rem;

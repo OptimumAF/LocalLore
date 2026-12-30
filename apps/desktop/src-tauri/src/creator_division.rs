@@ -1851,6 +1851,29 @@ pub(super) fn recent_question(
     Some((format!("Open scene: {wire}"), None))
 }
 
+pub(super) fn compare_accounts(
+    account: &locallore::engine::AccountComparison,
+    speaker: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, Option<u64>)> {
+    let lines = &account.lines;
+    let choice = ask_model(
+        format!("As {speaker}, choose a natural response to {}. The visitor decides whom to believe. Choose 0: {} or 1: {}.",
+            json!(draft), json!(lines[0]), json!(lines[1])),
+        "answer", &["0", "1"], 14, &mut generate,
+    )?;
+    let line = match choice.as_str() {
+        "0" => &lines[0],
+        "1" => &lines[1],
+        _ => return None,
+    };
+    let source = account.sources.first().copied();
+    let wire = json!({"act":"respond","original":draft,"line":line,
+        "division":{"step":"compare_accounts","source":source}});
+    Some((format!("Open scene: {wire}"), source))
+}
+
 pub(super) fn named_account(
     account: &locallore::engine::NamedDutyAccount,
     speaker: &str,
@@ -1914,6 +1937,28 @@ pub(super) fn named_account(
 mod named_account_tests {
     use super::*;
     use locallore::engine::NamedDutyAccount;
+
+    #[test]
+    fn comparison_keeps_the_players_choice_and_does_not_let_the_model_pick_evidence() {
+        let account = locallore::engine::AccountComparison {
+            title: "Player judgment",
+            lines: ["You trust Jo.".into(), "You're going with Jo.".into()],
+            sources: vec![4, 7],
+        };
+        let draft = "On second thought, I believe Jo.";
+        let (text, source) = compare_accounts(&account, "Mira", draft, |request| {
+            assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
+            Ok(r#"{"answer":"1"}"#.to_owned())
+        }).unwrap();
+        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+        assert_eq!(wire["line"], account.lines[1]);
+        assert_eq!(wire["original"], draft);
+        assert_eq!(source, Some(4));
+        assert_eq!(wire["division"], json!({"step":"compare_accounts","source":4}));
+        for bad in ["{}", r#"{"answer":"Jo"}"#, r#"{"answer":"2"}"#] {
+            assert!(compare_accounts(&account, "Mira", draft, |_| Ok(bad.into())).is_none());
+        }
+    }
 
     #[test]
     fn named_account_limits_unconfirmed_answers_to_engine_choices() {

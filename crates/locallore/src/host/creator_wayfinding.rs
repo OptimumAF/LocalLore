@@ -208,6 +208,8 @@ pub struct WayfindingScene {
     #[serde(skip)]
     pub present_helpers: Vec<String>,
     #[serde(skip)]
+    pub account_comparison: Option<crate::engine::AccountComparison>,
+    #[serde(skip)]
     pub named_duty: Option<crate::engine::NamedDutyAccount>,
     #[serde(skip)]
     pub direct_questions: Vec<(u64, String, [String; 2])>,
@@ -1479,6 +1481,7 @@ impl Host {
             ),
             here: here_name,
             exits,
+            account_comparison: engine.account_comparison(speaker, &audience, draft),
             named_duty: engine.named_duty_account(speaker, &audience, draft),
             addressed_question: engine.last_addressed_question(speaker, &audience),
             heard_after_question: engine.heard_after_question(speaker, &audience),

@@ -1761,6 +1761,22 @@ pub(in crate::engine) fn accept(
         .ok_or(Error::UnknownReference)?;
     let line = p.line.trim();
 
+    // A choice of whom to believe is dialogue, even when the reported
+    // action contains a scene verb. Accept only this closed proposal shape.
+    if let Some(division) = p.division.as_ref().filter(|d| d.compares_accounts()) {
+        let args: serde_json::Value = serde_json::from_str(
+            text.strip_prefix(PREFIX).ok_or(Error::Rule)?
+        ).map_err(|_| Error::Rule)?;
+        if !recipe.work_division() || p.act != Act::Respond
+            || args.as_object().is_none_or(|m| m.len() != 4)
+            || args["division"].as_object().is_none_or(|m| m.len() != 2 || !m.contains_key("source"))
+        {
+            return Err(Error::Rule);
+        }
+        return work_division::accept(
+            engine, state, speaker, audience, division, &p.original, line, source, recipe,
+        );
+    }
     if let Some(reference) = p.imitation_source {
         let args = serde_json::from_str::<serde_json::Value>(
             text.strip_prefix(PREFIX).ok_or(Error::Rule)?,

@@ -1013,6 +1013,13 @@ pub fn texture_term(word: &str) -> bool {
     TEXTURE_TERMS.split_whitespace().skip(2).any(|term| term.eq_ignore_ascii_case(word))
 }
 
+const MATERIAL_TERMS: &str = "made material wood wooden oak pine cedar metal iron bronze brass steel aluminum aluminium glass stone clay ceramic porcelain paper cloth wool silk leather resin plastic";
+
+/// The first two words identify the question, not an observed substance.
+pub fn material_term(word: &str) -> bool {
+    MATERIAL_TERMS.split_whitespace().skip(2).any(|term| term.eq_ignore_ascii_case(word))
+}
+
 // A question about one attribute needs evidence for that attribute on the
 // requested object. Its location, owner or role cannot stand in for a texture.
 fn physical_property(query: &[String]) -> Option<&'static str> {
@@ -1026,7 +1033,7 @@ fn physical_property(query: &[String]) -> Option<&'static str> {
     } else if has("color colour hue") {
         Some(COLOUR_TERMS)
     } else if has("material") || has("made") && has("of from") {
-        Some("made material wood wooden oak pine cedar metal iron bronze brass steel aluminum aluminium glass stone clay ceramic porcelain paper cloth wool silk leather resin plastic")
+        Some(MATERIAL_TERMS)
     } else {
         None
     }

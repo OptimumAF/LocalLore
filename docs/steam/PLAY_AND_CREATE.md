@@ -4,6 +4,8 @@
 
 **Ask about timing.** You can ask about a different activity while a plan is on hold. A posted opening time applies to that event. Asking when something happens leaves the clock and the plan alone.
 
+**Ask about an object.** Try “What is the rail made of?” in *The Last Seat Under Saturn* or “What material is the otter?” in *When the River Runs Backwards*. A character can describe what they saw in the opening even after the conversation moves on. Asking alone leaves the object untouched.
+
 **Check a promise.** Open Tools → Relationships to see who promised to act when the record identifies them. Choose **View exchange**, or compare **Original agreement** and **Latest change** if the terms changed. If an older promise could belong to more than one character, look under **Unmatched agreements**. Inventory still shows the recorded holder of a borrowed item when two people share a name.
 
 **Find an accepted event.** In Tools → Timeline → Browse full story record, use **Search accepted events** to find an event number such as `#20`, a character name, or displayed consequence. Results show the recorded turn reference, story time, participants, witnesses, consequence and whether the event was inherited from an earlier branch. Use **Continue event search** to check the next batch of older-to-newer events. The search covers the player-visible accepted history at the current saved revision. Recorded statements and beliefs retain their meaning as statements and beliefs. Use **Read exchange** to see the recorded input and saved narration. The narration can differ from the displayed reply. The separate turn comparison shows derived state changes and recorded character speech.

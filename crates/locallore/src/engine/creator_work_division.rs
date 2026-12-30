@@ -32,17 +32,33 @@ fn asks_waiting_hypothetical(draft: &str, speaker: &str, recipe: CreatorRecipe) 
     if body.contains(['?', '.', '!', ';', '\n', '"', '“', '”']) {
         return false;
     }
-    let question = body
-        .split_once(',')
-        .filter(|(name, _)| {
-            name.trim().eq_ignore_ascii_case(speaker)
-                || speaker
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|word| name.trim().eq_ignore_ascii_case(word))
-        })
-        .map_or(body, |(_, question)| question);
+    let question = after_helper_name(body, speaker).unwrap_or(body);
     supposes_waiting(&words(question).collect::<Vec<_>>(), recipe)
+}
+
+fn after_helper_name<'a>(text: &'a str, speaker: &str) -> Option<&'a str> {
+    let (name, rest) = text.split_once(',')?;
+    let first = speaker.split_whitespace().next()?;
+    (name.trim().eq_ignore_ascii_case(speaker) || name.trim().eq_ignore_ascii_case(first))
+        .then_some(rest)
+}
+
+// A name can address the same helper during an informational detour.
+// Keep the entire question under the ordinary aside checks. A second
+// clause could revise the job or tell the helper to start or stand down.
+fn addressed_work_aside(text: &str, helper: &str) -> bool {
+    let Some(rest) = after_helper_name(text, helper) else { return false; };
+    let Some(body) = rest.trim().strip_suffix('?') else { return false; };
+    if text.contains(['\n', '\r']) || !body.chars().all(|ch| ch.is_alphanumeric() || ch == ' ') {
+        return false;
+    }
+    let mut terms = words(body);
+    matches!(
+        terms.next().as_deref(),
+        Some("who" | "whose" | "what" | "where" | "when" | "which" | "why" | "how")
+    ) && !terms.any(|term| matches!(term.as_str(),
+        "and" | "or" | "then" | "but" | "instead" | "please" | "wait" | "start" | "resume" | "hold" | "pause"
+    )) && super::open_episode::expression::direct_aside(rest.trim())
 }
 
 pub(crate) const DUTY_EVENT: &str = "Duty awaits event";
@@ -3766,6 +3782,7 @@ impl Engine {
                 || !matches!(ask.outcome(), Effect::Said(q) if q.speaker == self.seed.player
                     && !q.text.contains(['"', '“', '”'])
                     && (super::open_episode::expression::direct_aside(&q.text)
+                        || addressed_work_aside(&q.text, &role.helper)
                         || Self::simple_acknowledgment(&q.text, &role.helper)))
                 || !matches!(answer.outcome(), Effect::Said(a) if a.speaker == speaker)
                 || !matches!(entry.outcome(), Effect::CreatorDialogue(turn)
@@ -8830,5 +8847,38 @@ impl Engine {
             && new[..end].iter().all(|w| matches!(w.as_str(), "i" | "m" | "am" | "still"))
             && old.len() > start + 1
             && new[end + 1..] == old[start + 1..]
+    }
+}
+
+#[cfg(test)]
+mod pair_context_tests {
+    use super::addressed_work_aside;
+
+    #[test]
+    fn addressed_work_aside_requires_one_question_for_the_same_helper() {
+        let helper = "Cleo Moss";
+        for query in [
+            "Cleo, what material is the rail?",
+            "Cleo Moss, what is the rail made of?",
+            "cleo, who ran the show last night?",
+        ] {
+            assert!(addressed_work_aside(query, helper), "{query}");
+        }
+        for query in [
+            "Bo, what material is the rail?",
+            "Cleo and Bo, what material is the rail?",
+            "Cleo, what is the rail made of and turn the drawing?",
+            "Cleo, what is the rail made of, go ahead?",
+            "Cleo, what if we drop the job?",
+            "Cleo, stop. What is the rail made of?",
+            "Cleo, what is the rail made of? Who put it there?",
+            "Cleo, “What is the rail made of?”",
+            "Cleo, what is the rail made of? Cancel it.",
+            "Cleo, will you start now?",
+            "Cleo, I block the light, what is the rail made of?",
+            "Cleo,\nwhat material is the rail?",
+        ] {
+            assert!(!addressed_work_aside(query, helper), "{query}");
+        }
     }
 }

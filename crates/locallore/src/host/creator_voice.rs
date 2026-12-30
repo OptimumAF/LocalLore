@@ -38,7 +38,7 @@ pub use next_move::{ConversationMove, PersonalHistory, WitnessedResult};
 
 #[path = "creator_voice_evidence.rs"]
 mod evidence;
-pub use evidence::{colour_term, tactile_comparison, texture_term};
+pub use evidence::{colour_term, material_term, tactile_comparison, texture_term};
 
 #[path = "creator_wayfinding.rs"]
 mod wayfinding;

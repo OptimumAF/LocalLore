@@ -3616,6 +3616,103 @@ pub(super) fn method_followup(
     Some((format!("Open scene: {wire}"), "Consider the new method"))
 }
 
+/// Resolve a named object only where its material directly modifies the
+/// noun. A placement can describe both the item and the surface beneath it.
+fn described_material<'a>(opening: &'a str, question: &str) -> Option<OpeningAnswer<'a>> {
+    use locallore::host::creator_voice::material_term;
+    let subject = if let Some(rest) = question.strip_prefix("what material is ") {
+        rest.strip_suffix(" made of")
+            .or_else(|| rest.strip_suffix(" made from"))
+            .unwrap_or(rest)
+    } else {
+        let rest = question
+            .strip_prefix("what is ")
+            .or_else(|| question.strip_prefix("what's "))
+            .or_else(|| question.strip_prefix("what’s "))?;
+        rest.strip_suffix(" made of")
+            .or_else(|| rest.strip_suffix(" made from"))?
+    };
+    let subject = subject.strip_prefix("the ").unwrap_or(subject);
+    let name = subject.split_whitespace().last()?;
+    if !subject.chars().all(|c| c.is_alphabetic() || c == ' ')
+        || connective(name)
+        || matches!(name, "it" | "this" | "that" | "he" | "she" | "they" | "you")
+    {
+        return None;
+    }
+    // Count before filtering. A second mention in dialogue or an
+    // exclamation can make the reference ambiguous even if we can't cite it.
+    if tokens(opening)
+        .filter(|w| w.eq_ignore_ascii_case(name))
+        .take(2)
+        .count()
+        != 1
+    {
+        return None;
+    }
+    let fact = opening_sentences(opening)
+        .find(|fact| tokens(fact).any(|word| word.eq_ignore_ascii_case(name)))?;
+    // A straight single quote is also an apostrophe. Don't attribute a
+    // middle sentence of a quotation to the room when the scope is unclear.
+    let (prefix, _) = opening.split_once(fact)?;
+    if prefix.split_whitespace().any(|word| word.starts_with('\''))
+        || prefix.matches('“').count() != prefix.matches('”').count()
+    {
+        return None;
+    }
+    let statement = fact.strip_suffix('.')?;
+    let phrase = if let Some((_, _, _, location)) = placement_parts(statement, None, None) {
+        location.split_once(' ')?.1
+    } else {
+        statement
+    };
+    let lower = phrase.to_lowercase();
+    let description = ["the ", "a ", "an "]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p))?;
+    let (before, after) = description.split_once(&format!(" {name}"))?;
+    // Require the end of the noun phrase. A brass rail cover can say
+    // something about the cover without establishing what the rail is.
+    if !after.is_empty()
+        && !matches!(
+            after.strip_prefix(' ')?.split_whitespace().next()?,
+            "lies" | "stands" | "hangs" | "runs" | "rests" | "skids" | "sits" | "slides" | "spans"
+        )
+    {
+        return None;
+    }
+    let mut observed = before.split_whitespace();
+    if !material_term(observed.next_back()?)
+        || !matches!(observed.next(), None | Some("curved" | "straight" | "small" | "large" | "old" | "new"))
+        || observed.next().is_some()
+    {
+        return None;
+    }
+    let mut observed = before.split_whitespace();
+    if subject
+        .split_whitespace()
+        .rev()
+        .skip(1)
+        .any(|modifier| observed.rfind(|w| *w == modifier).is_none())
+    {
+        return None;
+    }
+    // Describe the appearance, keeping the noun intact. A paper clip
+    // needn't be made of paper, and "wooden" isn't a substance name.
+    let article = if before.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    };
+    Some(OpeningAnswer {
+        fact,
+        options: [
+            format!("It looks like {article} {before} {name}."),
+            format!("I see {article} {before} {name}."),
+        ],
+    })
+}
+
 /// A direct observation can survive a change of subject. Only use a
 /// single locally described referent. Do not pair a modifier on one
 /// object with the object after a preposition, or use attributed speech.
@@ -3693,6 +3790,12 @@ pub(super) fn perception(
     let has = |term| words.contains(&term);
     let touch = has("touch") || has("feel") || has("fingertip");
     if !touch && !text.contains('?') {
+        if let Some(answer) = question_for_speaker(&scene.speaker, draft)
+            .and_then(|q| described_material(scene.opening_evidence.as_deref()?, &q.to_lowercase()))
+            .filter(|answer| !super::spoken_question::names_another_place(scene, draft, answer.fact))
+        {
+            return line_for(answer, scene, draft, generate);
+        }
         if let Some(answer) = described_colour(scene, draft, &mut generate) { return Some(answer); }
     }
     let paired = text.split_once('?').is_some_and(|(first, other)| {
@@ -5039,5 +5142,93 @@ mod tests {
         let ambiguous = "Someone has drawn a blue heron. Next to it someone has drawn a red wren.";
         assert!(opening_object(quoted, question).is_none());
         assert!(opening_object(ambiguous, question).is_none());
+    }
+
+    #[test]
+    fn described_material_binds_the_requested_object_in_both_story_openings() {
+        let saturn: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../content/stories/the-last-seat-under-saturn.locallore-title"
+        ))
+        .unwrap();
+        let river: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../content/stories/when-the-river-runs-backwards.locallore-title"
+        ))
+        .unwrap();
+        let dome = saturn["definition"]["opening"].as_str().unwrap();
+        let theatre = river["definition"]["opening"].as_str().unwrap();
+        for (opening, question, fact, reply) in [
+            (
+                dome,
+                "what is the rail made of",
+                "Bo sets his white rehearsal card on the curved brass rail.",
+                "It looks like a curved brass rail.",
+            ),
+            (
+                theatre,
+                "what material is the otter",
+                "A paper otter skids backwards into its burrow.",
+                "It looks like a paper otter.",
+            ),
+        ] {
+            let answer = super::described_material(opening, question).unwrap();
+            assert_eq!(answer.fact, fact);
+            assert_eq!(answer.grounded_line(), reply);
+        }
+        assert!(super::described_material(dome, "what is the rehearsal card made of").is_none());
+        assert!(super::described_material(theatre, "what is the rail made of").is_none());
+    }
+
+    #[test]
+    fn described_material_requires_one_unquoted_observation_of_the_named_object() {
+        let question = "what is the rail made of";
+        for opening in [
+            "The rail follows the stairs.",
+            "A brass latch hangs by the rail.",
+            "A brass railing runs along the stairs.",
+            "A brass rail runs along the stairs. A steel rail borders the ramp.",
+            "A brass rail runs along the stairs. Watch the steel rail!",
+            "A brass rail cover lies on the desk.",
+            "The brass rail is actually painted wood.",
+            "Cleo says, 'Look up. A brass rail runs along the stairs. Mind your head.'",
+            "The guide says, “A brass rail runs along the stairs.”",
+            "There is no brass rail.",
+        ] {
+            assert!(
+                super::described_material(opening, question).is_none(),
+                "{opening}"
+            );
+        }
+    }
+
+    #[test]
+    fn described_material_preserves_the_noun_and_checks_supplied_modifiers() {
+        let clip =
+            super::described_material("A paper clip lies on the desk.", "what is the clip made of")
+                .unwrap();
+        assert!(clip
+            .options
+            .iter()
+            .all(|line| line.contains("a paper clip")));
+        let rail = "An old wooden rail runs along the stairs.";
+        let answer = super::described_material(rail, "what's the old rail made from").unwrap();
+        assert_eq!(answer.grounded_line(), "It looks like an old wooden rail.");
+        assert!(super::described_material(rail, "what is the new rail made of").is_none());
+    }
+
+    #[test]
+    fn described_material_leaves_other_questions_and_actions_to_the_reader() {
+        let opening = "A curved brass rail runs along the stairs.";
+        for question in [
+            "what is the rail made of and who built it",
+            "what color is the rail",
+            "what is the ticket made of",
+            "what is the rail made of if we replace it",
+            "i scrape the rail to see what it is made of",
+        ] {
+            assert!(
+                super::described_material(opening, question).is_none(),
+                "{question}"
+            );
+        }
     }
 }

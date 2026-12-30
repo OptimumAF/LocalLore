@@ -1,0 +1,532 @@
+//! A correction amends the player's report of one exchange. Reconstruct
+//! it from the same visible receipts as the original conversation. Never
+//! rewrite an action, its witnesses, the conversation, or custody.
+use super::*;
+use handoffs::{transfer, Trail};
+use object_language::CorrectionTarget;
+
+struct Revision {
+    prior: Entry,
+    amended: Entry,
+    request: Option<u64>,
+}
+
+#[derive(Default)]
+pub(super) struct Changes {
+    history: Vec<Revision>,
+    // Keep the numbering the player used in the original group, even
+    // when the listener knows more handoffs in private.
+    audiences: BTreeMap<u64, BTreeSet<String>>,
+    // Keep an unfinished amendment only for a direct answer to our question.
+    pending: Option<(String, u64, Vec<usize>)>,
+    pointed: bool,
+}
+
+fn recall(q: &str) -> bool {
+    matches!(
+        q.trim_end_matches(['?', '.', '!']).trim(),
+        "what did i correct"
+            | "what did i change"
+            | "what was my correction"
+            | "what did i say before"
+            | "what was the original version"
+            | "what did i say before the correction"
+            | "what did i say originally"
+            | "what did i say the first time"
+            | "what did i get wrong"
+            | "what was the correction"
+            | "what did i say before i corrected it"
+            | "what was my original account"
+            | "what did i change it to"
+    )
+}
+
+pub(super) fn relevant(text: &str) -> bool {
+    recall(text) || handoffs::followup(text) || object_language::correction(text).is_some()
+}
+
+fn unknown() -> Option<AccountComparison> {
+    response(
+        REPORT,
+        vec![],
+        [
+            "Which handoff do you mean? Tell me who gave what to whom.".into(),
+            "Help me place that. Who passed it on, and who received it?".into(),
+        ],
+    )
+}
+
+// For a saved turn the evidence must still identify exactly these sources.
+// For example a private first pass can change the numbering in a group.
+fn linked(replay: Option<(u64, &[u64])>, ids: &[u64]) -> bool {
+    replay.is_none_or(|(_, links)| {
+        links.len() == ids.len() && ids.iter().all(|id| links.contains(id))
+    })
+}
+
+impl Changes {
+    pub(super) fn heard(&mut self, source: u64, witnesses: &BTreeSet<String>) {
+        self.audiences.insert(source, witnesses.clone());
+    }
+    pub(super) fn reset(&mut self, trail: &mut Trail) {
+        self.pending = None;
+        self.pointed = false;
+        trail.clear_pending();
+    }
+
+    fn remember(
+        &self,
+        trail: &mut Trail,
+        h: &mut Accounts,
+        listener: &str,
+        any_step: bool,
+        original: bool,
+    ) -> Option<AccountComparison> {
+        let visible = h.topics.get(h.focus.as_ref()?)?;
+        let revision = self.history.iter().rev().find(|rev| {
+            if any_step {
+                return visible
+                    .last()
+                    .is_some_and(|a| a.report.object == rev.amended.report.object);
+            }
+            visible
+                .iter()
+                .any(|a| a.source == rev.amended.source && a.report == rev.amended.report)
+        });
+        let Some(rev) = revision else {
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "I haven’t heard a correction to that handoff.".into(),
+                    "I don’t know of a correction to that exchange.".into(),
+                ],
+            );
+        };
+        // Anchor follow-ups to the corrected exchange, even if the player
+        // was asking about the latest holder just before the recall.
+        let key = h.focus.clone()?;
+        if let Some((index, leg)) = trail
+            .items
+            .get(&key.1)?
+            .iter()
+            .enumerate()
+            .find(|(_, leg)| {
+                leg.iter()
+                    .any(|a| a.source == rev.amended.source && a.report == rev.amended.report)
+            })
+        {
+            h.topics.insert(key.clone(), leg.clone());
+            trail.selected = Some((key.1, index));
+        }
+        let mut prior = &rev.prior;
+        if original {
+            for earlier in self.history.iter().rev() {
+                if earlier.amended.source == prior.source && earlier.amended.report == prior.report
+                {
+                    prior = &earlier.prior;
+                }
+            }
+        }
+        let mut ids = vec![prior.source?];
+        ids.extend(rev.request);
+        ids.push(rev.amended.source?);
+        let old = prior.report.statement(listener);
+        let new = rev.amended.report.statement(listener);
+        let teller = &rev.amended.report.teller;
+        let lead = if teller == "you" {
+            "In your account".into()
+        } else if teller == listener {
+            "As you remember my account".into()
+        } else {
+            format!("In your retelling of {teller}’s account")
+        };
+        response(
+            REPORT,
+            ids,
+            [
+                format!("{lead}, you said {old}. You corrected that to say {new}."),
+                format!("You’d said {old}. Your correction was that {new}."),
+            ],
+        )
+    }
+
+    /// Run the same selection and amendment logic on the current input and
+    /// on committed dialogue. A narrowing answer can complete a pending edit.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn discuss(
+        &mut self,
+        trail: &mut Trail,
+        h: &mut Accounts,
+        text: &str,
+        adjacent: bool,
+        listener: &str,
+        names: &[&str],
+        group: bool,
+        replay: Option<(u64, &[u64])>,
+    ) -> Option<AccountComparison> {
+        if !adjacent {
+            self.reset(trail);
+        }
+        let q = normalized(text.trim());
+        let in_focus = adjacent && h.focus.as_ref().is_some_and(|k| k.0 == "handoff");
+        if in_focus && recall(&q) {
+            self.reset(trail);
+            self.pointed = true;
+            return self.remember(
+                trail,
+                h,
+                listener,
+                matches!(
+                    q.trim_end_matches('?'),
+                    "what did i correct" | "what did i change" | "what was my correction"
+                ),
+                matches!(
+                    q.trim_end_matches('?'),
+                    "what did i say originally"
+                        | "what was the original version"
+                        | "what did i say the first time"
+                        | "what was my original account"
+                ),
+            );
+        }
+        let mut correction = if handoffs::followup(&q) {
+            None
+        } else {
+            object_language::correction(text)
+        };
+        let mut request = None;
+        if correction.is_none() {
+            let resolving = adjacent && trail.pending() && handoffs::followup(&q);
+            let reply = trail.ask(h, text, adjacent, listener, names);
+            self.pointed = reply.as_ref().is_some_and(|r| !r.sources.is_empty())
+                && !trail.pending()
+                && trail.selected.is_some();
+            if !resolving {
+                self.pending = None;
+            }
+            if !self.pointed || !resolving || self.pending.is_none() {
+                if reply.as_ref().is_some_and(|r| !linked(replay, &r.sources)) {
+                    self.reset(trail);
+                    trail.selected = None;
+                    h.focus = None;
+                }
+                return reply;
+            }
+            let (words, id, indices) = self.pending.take()?;
+            if !trail
+                .selected
+                .as_ref()
+                .is_some_and(|(_, index)| indices.contains(index))
+            {
+                return reply;
+            }
+            request = Some(id);
+            correction = Some(object_language::Correction {
+                target: CorrectionTarget::Selected,
+                words,
+            });
+        }
+        let edit = correction?;
+        if !in_focus {
+            return None;
+        }
+        let key = h.focus.clone()?;
+        let item = &key.1;
+        let legs = trail.items.get(item)?;
+        if group
+            && edit
+                .words
+                .split(|c: char| !c.is_alphabetic())
+                .any(|s| matches!(s, "you" | "your" | "yours"))
+        {
+            return unknown();
+        }
+        let resolve = |s: &str| match s {
+            "i" | "me" => Some("you"),
+            _ => account_language::person(s, listener, names),
+        };
+        let selected = trail
+            .selected
+            .as_ref()
+            .filter(|(name, _)| name == item)
+            .map(|(_, i)| *i);
+        let mut choices = Vec::new();
+        let mut direct = None;
+        let audience = replay.and_then(|(id, _)| self.audiences.get(&id));
+        let shared = |a: &Entry| {
+            audience.is_none_or(|group| {
+                a.source
+                    .and_then(|id| self.audiences.get(&id))
+                    .is_some_and(|seen| group.is_subset(seen))
+            })
+        };
+        let visible: Vec<_> = legs
+            .iter()
+            .enumerate()
+            .filter(|(_, leg)| leg.iter().any(shared))
+            .collect();
+        for (ordinal, &(i, leg)) in visible.iter().enumerate() {
+            for (j, entry) in leg.iter().enumerate() {
+                if !shared(entry) {
+                    continue;
+                }
+                let (from, to) = transfer(entry);
+                let include = match &edit.target {
+                    CorrectionTarget::Selected => !self.pointed || selected == Some(i),
+                    CorrectionTarget::Index(n) => *n == ordinal,
+                    CorrectionTarget::Last => ordinal + 1 == visible.len(),
+                    CorrectionTarget::FirstFrom(s) => resolve(s) == Some(from),
+                    CorrectionTarget::FirstTo(s) => resolve(s) == Some(to),
+                };
+                if !include {
+                    continue;
+                }
+                if entry.direct {
+                    direct = Some(entry);
+                    continue;
+                }
+                if let Some(new) =
+                    object_language::replacement(&edit.words, listener, names, &entry.report)
+                {
+                    if matches!(edit.target, CorrectionTarget::Selected)
+                        && !self.pointed
+                        && visible.len() > 1
+                        && !matches!(&new.fact, Transfer{from: giver,..} if giver == from)
+                    {
+                        continue;
+                    }
+                    choices.push((i, j, new));
+                }
+            }
+        }
+        if choices.is_empty() {
+            if let Some(seen) = direct.filter(|_| {
+                self.pointed
+                    || legs.len() == 1
+                    || !matches!(edit.target, CorrectionTarget::Selected)
+            }) {
+                let line = handoffs::wording(seen, listener, &format!("the {item}"));
+                return response(
+                    REPORT,
+                    seen.source.into_iter().collect(),
+                    [
+                        format!("{line} That’s what I remember. Whose account are you correcting?"),
+                        format!("I was there. {line} Did you mean another handoff?"),
+                    ],
+                );
+            }
+            return unknown();
+        }
+        if choices.len() > 1 {
+            let mut indices = choices.iter().map(|(i, _, _)| *i).collect::<Vec<_>>();
+            indices.dedup();
+            if indices.len() == 1 {
+                return response(REPORT,vec![],[
+                    format!("Whose account of the {item} do you want to correct?"),
+                    format!("I’ve heard several versions. Whose words about the {item} are you changing?")
+                ]);
+            }
+            let reply = trail.clarify(item, indices.clone(), listener)?;
+            self.pointed = false;
+            self.pending = replay
+                .filter(|_| linked(replay, &reply.sources))
+                .map(|(id, _)| (edit.words, id, indices));
+            if self.pending.is_none() && replay.is_some() {
+                trail.clear_pending();
+            }
+            return Some(reply);
+        }
+        let (index, position, report) = choices.pop()?;
+        let prior = legs[index][position].clone();
+        let mut links = vec![prior.source?];
+        links.extend(request);
+        if !linked(replay, &links) {
+            self.reset(trail);
+            h.focus = None;
+            trail.selected = None;
+            return unknown();
+        }
+        let old = prior.report.statement(listener);
+        let new = report.statement(listener);
+        let teller = &report.teller;
+        let name = if teller == "you" {
+            "your account".to_owned()
+        } else if teller == listener {
+            "your version of what I said".to_owned()
+        } else {
+            format!("your version of {teller}’s account")
+        };
+        let lines = match &report.fact {
+            Transfer {from,to} if from == transfer(&prior).0 => {
+                let earlier = target(transfer(&prior).1,listener);
+                let now = target(to,listener);
+                [
+                    format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}."),
+                    format!("Got it. You first said {old}. Now you say {new}.")
+                ]
+            }
+            _ => [
+                format!("I’ll remember the correction to {name}. You said {old}. Now you’re saying {new}."),
+                format!("You’re correcting {name}. I had it that {old}. Now you say {new}.")
+            ]
+        };
+        let reply = response(REPORT, links, lines)?;
+        let amended = Entry {
+            report,
+            source: replay.map(|(id, _)| id),
+            direct: false,
+        };
+        let leg = &mut trail.items.get_mut(item)?[index];
+        leg.remove(position);
+        leg.push(amended.clone());
+        h.topics.insert(key.clone(), leg.clone());
+        self.history.push(Revision {
+            prior,
+            amended,
+            request,
+        });
+        self.reset(trail);
+        self.pointed = true;
+        trail.selected = Some((item.clone(), index));
+        Some(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NAMES: &[&str] = &["Cleo Moss", "Eli Fen", "Bo Wren"];
+    const FIRST: &str = "Who got the drawing first?";
+    const LAST: &str = "Who got the drawing last?";
+    const EDIT: &str = "No, I meant Bo, not Eli.";
+    const RECALL: &str = "What did I correct?";
+
+    #[derive(Default)]
+    struct Scene {
+        trail: Trail,
+        accounts: Accounts,
+        changes: Changes,
+    }
+    impl Scene {
+        fn give(&mut self, id: u64, from: usize, to: usize, direct: bool) {
+            self.trail.add(
+                &mut self.accounts,
+                ObjectClaim {
+                    teller: NAMES[if direct { 2 } else { from }].into(),
+                    object: "drawing".into(),
+                    fact: Transfer {
+                        from: NAMES[from].into(),
+                        to: NAMES[to].into(),
+                    },
+                },
+                Some(id),
+                direct,
+                true,
+            );
+        }
+        fn say(&mut self, text: &str, replay: Option<(u64, &[u64])>) -> AccountComparison {
+            self.changes
+                .discuss(
+                    &mut self.trail,
+                    &mut self.accounts,
+                    text,
+                    true,
+                    NAMES[2],
+                    NAMES,
+                    false,
+                    replay,
+                )
+                .unwrap_or_else(|| panic!("{text}"))
+        }
+        fn repeated() -> Self {
+            let mut scene = Self::default();
+            scene.give(1, 0, 1, false);
+            scene.give(4, 1, 0, false);
+            scene.give(7, 0, 1, false);
+            scene
+        }
+    }
+
+    #[test]
+    fn answer_to_a_pending_amendment_changes_only_the_named_pass() {
+        let mut s = Scene::repeated();
+        assert_eq!(s.say(EDIT, Some((10, &[7, 1]))).sources, [1, 7]);
+        assert!(s.trail.pending());
+        assert_eq!(
+            s.say("The earlier one.", Some((13, &[10, 1]))).sources,
+            [1, 10]
+        );
+        assert_eq!(s.say(FIRST, None).sources, [13]);
+        assert_eq!(s.say(LAST, None).sources, [7]);
+        let recall = s.say(RECALL, None);
+        assert_eq!(recall.sources, [1, 10, 13]);
+        assert!(recall
+            .lines
+            .iter()
+            .all(|l| l.contains("Eli Fen") && l.contains("to me")));
+        let source = s.say("Did you see that yourself?", None);
+        assert_eq!(source.sources, [13]);
+        assert!(source.lines.iter().all(|l| !l.contains("I was there")));
+    }
+
+    #[test]
+    fn mismatched_original_links_cannot_retarget_a_correction_on_replay() {
+        let mut s = Scene::repeated();
+        s.say(
+            "Correction to the first handoff: Cleo gave it to Bo.",
+            Some((10, &[7])),
+        );
+        assert_eq!(s.say(FIRST, None).sources, [1]);
+        assert_eq!(s.say(LAST, None).sources, [7]);
+        assert!(s.say(RECALL, None).sources.is_empty());
+    }
+
+    #[test]
+    fn a_direct_observation_is_never_amended_by_a_retelling() {
+        let mut s = Scene::default();
+        s.give(2, 0, 1, true);
+        let seen = s.say(EDIT, Some((4, &[2])));
+        assert_eq!(seen.sources, [2]);
+        assert!(seen.lines.iter().all(|l| l.contains("I saw")));
+        assert_eq!(s.say(FIRST, None).sources, [2]);
+        assert!(s.say(RECALL, None).sources.is_empty());
+    }
+
+    #[test]
+    fn group_numbering_survives_a_private_step_and_a_compound_source() {
+        let mut s = Scene::default();
+        s.give(1, 2, 0, false);
+        s.give(4, 0, 1, false);
+        s.give(4, 1, 2, false);
+        let private = BTreeSet::from(["bo".to_string()]);
+        let shared = BTreeSet::from(["bo".to_string(), "cleo".to_string()]);
+        s.changes.heard(1, &private);
+        s.changes.heard(4, &shared);
+        s.changes.heard(7, &shared);
+        s.say(
+            "Correction to the second handoff: I meant Cleo.",
+            Some((7, &[4])),
+        );
+        assert_eq!(s.say("Who got it second?", None).sources, [4]);
+        assert_eq!(s.say(LAST, None).sources, [7]);
+        let recap = s.say("Who gave the drawing to whom?", None);
+        assert_eq!(recap.sources, [1, 4, 7]);
+        assert!(!s.changes.pointed);
+    }
+
+    #[test]
+    fn a_second_correction_cites_the_version_it_actually_changed() {
+        let mut s = Scene::repeated();
+        s.say(
+            "I got the second handoff wrong. Eli gave it to Bo.",
+            Some((10, &[4])),
+        );
+        s.say("I meant Cleo instead of Bo.", Some((13, &[10])));
+        assert_eq!(s.say(RECALL, None).sources, [10, 13]);
+        assert_eq!(s.say("What did I say originally?", None).sources, [4, 13]);
+        assert_eq!(s.say("Who got it second?", None).sources, [13]);
+        assert_eq!(s.say(FIRST, None).sources, [1]);
+        assert_eq!(s.say(LAST, None).sources, [7]);
+    }
+}

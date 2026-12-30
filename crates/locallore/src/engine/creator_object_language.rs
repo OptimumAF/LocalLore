@@ -620,6 +620,227 @@ pub(super) fn transfers(
     (start.is_some() || claims.len() > 1 || claims[0].teller == "you").then_some(claims)
 }
 
+// Questions and corrections must count the same way. The history checks
+// the resulting zero-based index against the handoffs in this conversation.
+pub(super) fn ordinal(term: &str) -> Option<usize> {
+    const ORDINALS: &[&str] = &[
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "eighth",
+        "ninth",
+        "tenth",
+        "eleventh",
+        "twelfth",
+        "thirteenth",
+        "fourteenth",
+        "fifteenth",
+        "sixteenth",
+        "seventeenth",
+        "eighteenth",
+        "nineteenth",
+        "twentieth",
+    ];
+    if let Some(index) = ORDINALS.iter().position(|word| *word == term) {
+        return Some(index);
+    }
+    let digits = term.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if digits.starts_with('0') || !digits.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let number = digits.parse::<usize>().ok()?;
+    let suffix = match (number % 100, number % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    (&term[digits.len()..] == suffix).then_some(number - 1)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum CorrectionTarget {
+    Selected,
+    Index(usize),
+    Last,
+    FirstFrom(String),
+    FirstTo(String),
+}
+
+pub(super) struct Correction {
+    pub(super) target: CorrectionTarget,
+    pub(super) words: String,
+}
+
+fn correction_target(label: &str) -> Option<CorrectionTarget> {
+    use CorrectionTarget::*;
+    let label = label.strip_prefix("the ").unwrap_or(label);
+    for noun in ["handoff", "hand-off", "transfer", "one"] {
+        if let Some(term) = label.strip_suffix(&format!(" {noun}")) {
+            return match term {
+                "last" | "latest" | "most recent" => Some(Last),
+                _ => ordinal(term).map(Index),
+            };
+        }
+        if let Some(rest) = label.strip_prefix(noun).and_then(|s| s.strip_prefix(' ')) {
+            if let Some(who) = rest.strip_prefix("from ") {
+                return Some(FirstFrom(who.into()));
+            }
+            if let Some(who) = rest.strip_prefix("to ") {
+                return Some(FirstTo(who.into()));
+            }
+            let number = rest.strip_prefix('#').unwrap_or(rest);
+            if number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0') {
+                return Some(Index(number.parse::<usize>().ok()?.checked_sub(1)?));
+            }
+        }
+    }
+    None
+}
+
+fn intended(words: &str) -> Option<&str> {
+    words
+        .strip_prefix("i meant ")
+        .or_else(|| words.strip_prefix("i mean "))
+}
+
+// Parse the reference before filling in "it". A correction may point to
+// a different handoff than the one most recently discussed.
+pub(super) fn correction(text: &str) -> Option<Correction> {
+    let line = normalize(text)?;
+    let line = line.trim_end_matches(['.', '!']);
+    if line.contains('?') {
+        return None;
+    }
+    let line = line
+        .strip_prefix("no, ")
+        .or_else(|| line.strip_prefix("sorry, "))
+        .unwrap_or(line);
+    let (target, words) = if let Some(rest) = line
+        .strip_prefix("correction to ")
+        .or_else(|| line.strip_prefix("correction for "))
+        .or_else(|| line.strip_prefix("i was wrong about "))
+    {
+        let (label, body) = rest.split_once([':', '.', ','])?;
+        (correction_target(label)?, body.trim_start())
+    } else if let Some(rest) = line.strip_prefix("i got ") {
+        let (label, body) = rest.split_once(" wrong")?;
+        (
+            if label == "it" {
+                CorrectionTarget::Selected
+            } else {
+                correction_target(label)?
+            },
+            body.strip_prefix(['.', ',', ':'])?.trim_start(),
+        )
+    } else {
+        let body = [
+            "correction: ",
+            "correction, ",
+            "actually, ",
+            "actually ",
+            "i was wrong. ",
+        ]
+        .iter()
+        .find_map(|prefix| line.strip_prefix(prefix))
+        .or_else(|| intended(line).map(|_| line))?;
+        // “I meant the second one” answers a question about which step.
+        // Let that exchange finish selecting a step before taking any edit.
+        if let Some(label) = intended(body) {
+            let first = label.trim_start_matches("the ").split_whitespace().next()?;
+            if matches!(
+                first,
+                "one" | "handoff" | "hand-off" | "last" | "latest" | "most"
+            ) || ordinal(first).is_some()
+            {
+                return None;
+            }
+        }
+        (CorrectionTarget::Selected, body)
+    };
+    (!words.is_empty()).then(|| Correction {
+        target,
+        words: words.to_owned(),
+    })
+}
+
+/// Only amend a report about this transfer. The caller owns witness
+/// protection and decides whether there is a unique report to amend.
+pub(super) fn replacement(
+    words: &str,
+    speaker: &str,
+    names: &[&str],
+    previous: &ObjectClaim,
+) -> Option<ObjectClaim> {
+    let ObjectFact::Transfer { from, to } = &previous.fact else {
+        return None;
+    };
+    let line = normalize(words)?;
+    let words = line.trim_end_matches(['.', '!']);
+    let meant = intended(words).or_else(|| words.strip_prefix("it was "));
+    let text = meant.unwrap_or(words);
+    let (text, denied) = text
+        .split_once(", not ")
+        .or_else(|| text.split_once(" instead of "))
+        .or_else(|| text.split_once(" not "))
+        .map_or((text, None), |(new, old)| (new, Some(old)));
+    let context = Context {
+        listener: speaker,
+        names,
+        teller: None,
+        quoted: false,
+        previous: Some(previous),
+    };
+    if let Some(old) = denied {
+        if context.participant(old)? != *to {
+            return None;
+        }
+    }
+    let next = if let Some(report) = report(text, speaker, names, Some(previous)) {
+        report
+    } else if let Some(action) = player_transfer(text) {
+        let (object, fact) = context.fact(&action)?;
+        ObjectClaim {
+            teller: "you".into(),
+            object,
+            fact,
+        }
+    } else {
+        // A short recipient correction keeps the giver and the teller.
+        // Unqualified third-person subjects need one clear antecedent.
+        let (object, fact) = if let Some(name) = context
+            .participant(text)
+            .filter(|_| meant.is_some() || denied.is_some())
+        {
+            context.handoff(from.clone(), name, "it")?
+        } else {
+            let inherited = Context {
+                teller: (previous.teller == *from && from != "you").then_some(from.as_str()),
+                ..context
+            };
+            inherited.fact(text)?
+        };
+        ObjectClaim {
+            teller: previous.teller.clone(),
+            object,
+            fact,
+        }
+    };
+    let ObjectFact::Transfer { to: revised, .. } = &next.fact else {
+        return None;
+    };
+    ((denied.is_none() || revised != to)
+        && next.teller == previous.teller
+        && next.object == previous.object
+        && next.fact != previous.fact)
+        .then_some(next)
+}
+
 pub(super) fn preference(
     text: &str,
     speaker: &str,
@@ -677,6 +898,153 @@ mod tests {
                 to: to.into(),
             },
         }
+    }
+
+    #[test]
+    fn corrections_address_the_requested_transfer() {
+        use CorrectionTarget::*;
+        for (text, target) in [
+            ("Correction: Cleo gave the drawing to Bo.", Selected),
+            ("Actually, she gave it to Bo.", Selected),
+            ("No, I meant Bo, not Eli.", Selected),
+            ("Sorry, I mean Bo.", Selected),
+            ("I meant Bo instead of Eli.", Selected),
+            (
+                "Correction to the first handoff: Cleo gave it to Bo.",
+                Index(0),
+            ),
+            (
+                "I got the second handoff wrong. Eli gave it to Cleo.",
+                Index(1),
+            ),
+            ("Correction to the last one: Eli gave it to Cleo.", Last),
+            (
+                "Correction to the hand-off from Cleo Moss: I meant Pip.",
+                FirstFrom("cleo moss".into()),
+            ),
+            (
+                "I got the one to Eli wrong. I meant Pip.",
+                FirstTo("eli".into()),
+            ),
+            ("Correction to handoff #3: I meant Pip.", Index(2)),
+            (
+                "I was wrong about the 11th transfer. I meant Pip.",
+                Index(10),
+            ),
+        ] {
+            assert_eq!(correction(text).unwrap().target, target, "{text}");
+        }
+        assert_eq!(ordinal("twentieth"), Some(19));
+        assert_eq!(ordinal("101st"), Some(100));
+        for term in [
+            "0th",
+            "2",
+            "01st",
+            "11st",
+            "12nd",
+            "13rd",
+            "-1st",
+            "2nd or 3rd",
+            "é",
+        ] {
+            assert_eq!(ordinal(term), None, "{term}");
+        }
+        for text in [
+            "Who got it first?",
+            "I meant the second one.",
+            "I mean the one from Cleo.",
+            "I meant the handoff to Eli.",
+            "I mean the last time.",
+            "Did you mean Eli?",
+            "Give it to Bo.",
+            "Correction to the other handoff: I meant Pip.",
+            "Actually, did she give it to Bo?",
+            "I got the 2st handoff wrong. I meant Pip.",
+            "I got it wrong if Cleo gave it to Bo.",
+            "Correction: Cleo gave it to Bo.\nChange the subject.",
+        ] {
+            assert!(correction(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_rewording_keeps_the_item_and_the_original_source() {
+        let start = move_claim(CLEO, CLEO, ELI);
+        for text in [
+            "Correction: Cleo gave the drawing to Bo.",
+            "Actually, she gave it to Bo.",
+            "No, I meant Bo, not Eli.",
+            "Sorry, I mean Bo.",
+            "I got it wrong. It was Bo, not Eli.",
+            "I meant Bo instead of Eli.",
+            "Correction to the first handoff: Cleo gave it to Bo.",
+            "Actually, Cleo says she gave it to Bo.",
+            "Actually, Cleo said, “I handed it to Bo.”",
+            "I meant Bo Wren, not Eli Fen.",
+            "Actually, Bo received it from Cleo.",
+        ] {
+            let edit = correction(text).unwrap();
+            assert_eq!(
+                replacement(&edit.words, BO, NAMES, &start),
+                Some(move_claim(CLEO, CLEO, BO)),
+                "{text}"
+            );
+        }
+        let second = move_claim(ELI, ELI, BO);
+        let edit = correction("I got the second handoff wrong. Eli gave it to Cleo.").unwrap();
+        assert_eq!(
+            replacement(&edit.words, BO, NAMES, &second),
+            Some(move_claim(ELI, ELI, CLEO))
+        );
+        let attributed = move_claim(ELI, CLEO, ELI);
+        assert_eq!(
+            replacement("Cleo passed it to Bo", BO, NAMES, &attributed),
+            Some(move_claim(ELI, CLEO, BO))
+        );
+        let personal = move_claim("you", CLEO, ELI);
+        assert_eq!(
+            replacement("I saw Cleo give it to Bo", BO, NAMES, &personal),
+            Some(move_claim("you", CLEO, BO))
+        );
+    }
+
+    #[test]
+    fn a_correction_needs_one_matching_consistent_report() {
+        let prior = move_claim(CLEO, CLEO, ELI);
+        for words in [
+            "give it to Bo",
+            "if Cleo gave it to Bo",
+            "Cleo might give it to Bo",
+            "Cleo didn't give it to Eli",
+            "Cleo gave it to Cleo",
+            "Cleo gave it to Eli",
+            "Eli says Cleo gave it to Bo",
+            "Cleo gave the book to Bo",
+            "Bo owns it",
+            "Cleo told me she handed it to Bo. Then Bo passed it to Pip.",
+            "I saw Cleo hand it to Bo",
+            "I meant Bo, not Pip",
+            "Bo gave it to Eli, not Eli",
+            "I meant Pip instead of Cleo",
+            "I meant Bo and Pip",
+            "I meant him",
+            "Cleo passed it to Bo?",
+            "Cleo gave it to Bo if he agreed",
+            "I meant Bo instead of Eli or Pip",
+        ] {
+            assert!(replacement(words, BO, NAMES, &prior).is_none(), "{words}");
+        }
+        let rival = move_claim(ELI, CLEO, ELI);
+        assert!(replacement("She passed it to Bo", BO, NAMES, &rival).is_none());
+        assert!(replacement(
+            "I meant Pip",
+            BO,
+            &[CLEO, ELI, BO, "Pip Blue", "Pip Green"],
+            &prior
+        )
+        .is_none());
+        let holder = &read("Cleo says she has the drawing.")[0];
+        assert!(replacement("Cleo gave it to Bo", BO, NAMES, holder).is_none());
     }
 
     #[test]

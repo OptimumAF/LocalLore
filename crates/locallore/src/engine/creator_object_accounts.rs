@@ -1,0 +1,929 @@
+//! Separate what changed hands, who held it, who owned it, and who acted.
+//! None of the words below authorize an inventory or scene operation.
+use super::*;
+use ObjectFact::{Action, Holder, Owner, Transfer};
+
+impl Version for ObjectClaim {
+    fn teller(&self) -> &str {
+        &self.teller
+    }
+    fn topic(&self) -> (String, String) {
+        let kind = match &self.fact {
+            Transfer { .. } => "handoff",
+            Owner(_) => "ownership",
+            Holder(_) => "possession",
+            Action { verb, .. } => verb,
+        };
+        (kind.into(), self.object.clone())
+    }
+    fn conflicts(&self, other: &Self) -> bool {
+        self.topic() == other.topic() && self.fact != other.fact
+    }
+    fn agrees(&self, other: &Self) -> bool {
+        self.object == other.object && self.fact == other.fact
+    }
+}
+
+type Accounts = History<ObjectClaim>;
+type Entry = Account<ObjectClaim>;
+
+fn subject<'a>(person: &'a str, listener: &str) -> &'a str {
+    if person == listener {
+        "I"
+    } else {
+        person
+    }
+}
+fn target<'a>(person: &'a str, listener: &str) -> &'a str {
+    if person == listener {
+        "me"
+    } else {
+        person
+    }
+}
+
+impl ObjectClaim {
+    fn statement(&self, listener: &str) -> String {
+        let item = &self.object;
+        match &self.fact {
+            Transfer { from, to } => format!(
+                "{} handed the {item} to {}",
+                subject(from, listener),
+                target(to, listener)
+            ),
+            Owner(who) => format!("the {item} belongs to {}", target(who, listener)),
+            Holder(who) => format!("{} had the {item}", subject(who, listener)),
+            Action { actor, verb } => format!("{} {verb} the {item}", subject(actor, listener)),
+        }
+    }
+    // Indirect speech keeps the teller explicit without repeating their
+    // name as the subject of the very next clause.
+    fn attributed(&self, listener: &str) -> String {
+        let who = &self.teller;
+        let item = &self.object;
+        let detail = match &self.fact {
+            Transfer { from, to } if from == who => {
+                format!("they handed the {item} to {}", target(to, listener))
+            }
+            Transfer { from, to } if to == who => {
+                format!("they got the {item} from {}", target(from, listener))
+            }
+            Owner(owner) if owner == who => format!("the {item} belongs to them"),
+            Holder(holder) if holder == who => format!("they had the {item}"),
+            Action { actor, verb } if actor == who => format!("they {verb} the {item}"),
+            _ => self.statement(listener),
+        };
+        format!("{who} said {detail}")
+    }
+
+    fn check(&self) -> &'static str {
+        match &self.fact {
+            Transfer { .. } => "Who was there when it changed hands?",
+            Owner(_) => "Having it doesn’t settle who owns it.",
+            Holder(_) => "Who last had it in their hands?",
+            Action { .. } => "Where was each of them standing?",
+        }
+    }
+}
+
+impl Entry {
+    fn account(&self, listener: &str) -> String {
+        let claim = &self.report;
+        let what = claim.statement(listener);
+        if self.direct {
+            if let Holder(who) = &claim.fact {
+                let who = target(who, listener);
+                if who == "me" {
+                    format!("I had the {} then.", claim.object)
+                } else {
+                    format!("I saw {who} holding the {} then.", claim.object)
+                }
+            } else if what.starts_with("I ") {
+                format!("{what}.")
+            } else {
+                format!("I saw that {what}.")
+            }
+        } else if claim.teller == listener {
+            format!("You remember me saying {what}.")
+        } else {
+            format!("I heard you say {}.", claim.attributed(listener))
+        }
+    }
+}
+
+fn contrast(pair: &Pair<'_, ObjectClaim>, listener: &str) -> String {
+    let [a, b] = pair.0;
+    if a.direct || b.direct || a.report.teller == listener || b.report.teller == listener {
+        return format!("{} {}", a.account(listener), b.account(listener));
+    }
+    format!(
+        "From what you said, {}. {}.",
+        a.report.attributed(listener),
+        b.report.attributed(listener)
+    )
+}
+
+fn topic_question(text: &str, kind: &str, item: &str, adjacent: bool) -> bool {
+    let noun = format!("the {item}");
+    let q = text.trim_end_matches(['?', '.', '!']).trim();
+    let q = q
+        .strip_prefix("so, ")
+        .or_else(|| q.strip_prefix("so "))
+        .unwrap_or(q);
+    let q = q.replace(" actually ", " ").replace(" really ", " ");
+    let q = q.as_str();
+    let asks = |phrase: &str| {
+        q == phrase.replace("{}", &noun) || (adjacent && q == phrase.replace("{}", "it"))
+    };
+    match kind {
+        "ownership" => {
+            asks("who owns {}")
+                || asks("who does {} belong to")
+                || q == format!("whose {item} is it")
+                || adjacent && q == "whose is it"
+        }
+        "possession" => {
+            asks("who has {}")
+                || asks("who had {}")
+                || asks("who is holding {}")
+                || asks("who's holding {}")
+                || asks("who was holding {}")
+        }
+        "handoff" => {
+            asks("who handed {} over")
+                || asks("who passed {}")
+                || asks("who handed over {}")
+                || asks("who got {}")
+                || asks("who received {}")
+                || asks("who gave {} to whom")
+                || asks("who gave {} to who")
+                || q == "who gave what to whom" && adjacent
+        }
+        verb => asks(&format!("who {verb} {{}}")),
+    }
+}
+
+fn source_question(text: &str) -> bool {
+    matches!(
+        text.trim_end_matches(['?', '.', '!']).trim(),
+        "how do you know"
+            | "how do you know that"
+            | "did you see it"
+            | "did you see that"
+            | "did you see it yourself"
+            | "did you see that yourself"
+            | "were you there"
+            | "did you actually see that"
+            | "what did you see"
+            | "who told you"
+            | "who told you that"
+            | "who did what"
+            | "what did they say"
+            | "where did you hear that"
+    )
+}
+
+impl Accounts {
+    fn latest(&self) -> Option<&Entry> {
+        self.topics.get(self.focus.as_ref()?)?.last()
+    }
+
+    fn select(&mut self, words: &str, adjacent: bool) -> bool {
+        let text = normalized(words.trim());
+        let mut matches = self.topics.keys().filter(|key| {
+            let focused = adjacent && self.focus.as_ref().is_some_and(|focus| focus.1 == key.1);
+            topic_question(&text, &key.0, &key.1, focused)
+        });
+        let Some(key) = matches.next() else {
+            return false;
+        };
+        if matches.next().is_some() {
+            return false;
+        }
+        self.focus = Some(key.clone());
+        true
+    }
+
+    // A report attributed to a person is not proof they witnessed the act.
+    // Cite that report alone when the player singles out a source.
+    fn ask_about_source(
+        &self,
+        words: &str,
+        listener: &str,
+        names: &[&str],
+    ) -> Option<AccountComparison> {
+        let text = words.trim_end_matches(['?', '.', '!']).trim();
+        let (who, saw) = if let Some(rest) = text.strip_prefix("what did ") {
+            (rest.strip_suffix(" say")?, false)
+        } else {
+            let rest = text.strip_prefix("did ")?;
+            (
+                rest.strip_suffix(" see it")
+                    .or_else(|| rest.strip_suffix(" see that"))
+                    .or_else(|| rest.strip_suffix(" see it firsthand"))?,
+                true,
+            )
+        };
+        let name = account_language::person(who, listener, names)?;
+        let entries = self.topics.get(self.focus.as_ref()?)?;
+        let entry = entries.iter().find(|e| e.report.teller == name)?;
+        let line = entry.account(listener);
+        let ids = vec![entry.source?];
+        if entry.direct {
+            return response(REPORT, ids, [line.clone(), format!("{line} I was there.")]);
+        }
+        let note = if saw && name != listener {
+            format!("I don’t know whether {name} saw it happen.")
+        } else {
+            "I only know that version through you.".into()
+        };
+        response(
+            REPORT,
+            ids,
+            [format!("{note} {line}"), format!("{line} {note}")],
+        )
+    }
+
+    fn stance(
+        &self,
+        intent: Option<&Intent>,
+        words: &str,
+        listener: &str,
+        names: &[&str],
+    ) -> Option<Judgment> {
+        let pair = self.pair()?;
+        let name = match intent {
+            Some(Intent::Decide(None)) => return Some(Judgment::Wait),
+            Some(Intent::RejectBoth) => return Some(Judgment::Neither),
+            Some(Intent::Decide(Some(name))) => name,
+            Some(Intent::Prefer(name, rival)) if name != rival && pair.by(rival).is_some() => name,
+            None => {
+                let fact =
+                    object_language::preference(words, listener, names, &self.latest()?.report)?;
+                let chosen = pair.0.into_iter().find(|a| a.report.fact == fact)?;
+                return Some(Judgment::ByContent(chosen.report.teller.clone()));
+            }
+            _ => return None,
+        };
+        pair.by(name)?;
+        Some(Judgment::preference(name.clone(), words))
+    }
+}
+
+fn attribution(
+    text: &str,
+    listener: &str,
+    names: &[&str],
+    previous: Option<&ObjectClaim>,
+    group: bool,
+) -> Option<Vec<ObjectClaim>> {
+    if group
+        && normalized(text).split_whitespace().any(|w| {
+            matches!(
+                w.trim_matches(|c: char| !c.is_alphabetic()),
+                "you" | "your" | "yours"
+            )
+        })
+    {
+        return None;
+    }
+    let claims = object_language::parse(text, listener, names).or_else(|| {
+        Some(vec![object_language::followup(
+            text, listener, names, previous?,
+        )?])
+    })?;
+    let first = claims.first()?;
+    if claims
+        .iter()
+        .skip(1)
+        .any(|c| c.topic() != first.topic() || first.teller == c.teller)
+    {
+        return None;
+    }
+    Some(claims)
+}
+
+fn reflect(choice: &Judgment, pair: &Pair<'_, ObjectClaim>, listener: &str) -> Option<String> {
+    let item = &pair.0[0].report.object;
+    Some(match choice {
+        Judgment::Neither => format!("You didn’t believe either account about the {item}."),
+        Judgment::Wait => format!("You left the question about the {item} open."),
+        Judgment::ByContent(who) => {
+            let what = pair.by(who)?.report.statement(listener);
+            let whose = if who == listener {
+                "my".into()
+            } else {
+                format!("{who}’s")
+            };
+            format!("You thought {what}. That matches {whose} account.")
+        }
+        Judgment::Lean(who) | Judgment::Back(who) => {
+            let side = if matches!(choice, Judgment::Lean(_)) {
+                "were leaning toward"
+            } else {
+                "believed"
+            };
+            let name = target(who, listener);
+            let detail = pair.by(who)?.report.statement(listener);
+            format!("You {side} {name}. In that version, {detail}.")
+        }
+    })
+}
+
+fn answer(
+    h: &Accounts,
+    listener: &str,
+    intent: Option<&Intent>,
+    choice: Option<Judgment>,
+    reported: bool,
+    asking: bool,
+) -> Option<AccountComparison> {
+    let latest = h.latest()?;
+    let item = &latest.report.object;
+    let Some(pair) = h.pair() else {
+        if choice.is_some() {
+            return None;
+        }
+        if let Some(same) = h.agreement() {
+            let what = latest.report.statement(listener);
+            return response(
+                REPORT,
+                same.sources(),
+                [
+                    format!("Both accounts now say {what}."),
+                    format!("The accounts agree on this much. Both say {what}."),
+                ],
+            );
+        }
+        let line = latest.account(listener);
+        let title = if matches!(intent, Some(Intent::Recall)) {
+            MEMORY
+        } else {
+            REPORT
+        };
+        let hint = if latest.direct {
+            "That’s what I can vouch for."
+        } else if matches!(intent, Some(Intent::Recall)) {
+            "That’s the only account I have here."
+        } else if asking {
+            "I only know that version through you."
+        } else {
+            latest.report.check()
+        };
+        return response(
+            title,
+            latest.source.into_iter().collect(),
+            [
+                format!("{line} {hint}"),
+                format!(
+                    "{line} {}",
+                    if reported {
+                        "Did anyone else see it?"
+                    } else {
+                        hint
+                    }
+                ),
+            ],
+        );
+    };
+    let mut sources = pair.sources();
+    let prior = h.choices.get(&sources);
+    if let Some(choice) = choice {
+        let lines = match &choice {
+            Judgment::ByContent(who) => {
+                let what = pair.by(who)?.report.statement(listener);
+                let whose = if who == listener {
+                    "my".into()
+                } else {
+                    format!("{who}’s")
+                };
+                [
+                    format!("So you think {what}. That fits {whose} account."),
+                    format!("That matches {whose} version. You think {what}."),
+                ]
+            }
+            Judgment::Neither => [
+                format!(
+                    "Neither story about the {item} convinces you. What do you think happened?"
+                ),
+                "You don’t buy either version. What are they both missing?".into(),
+            ],
+            Judgment::Wait => [
+                format!(
+                    "We can leave that question about the {item} open. What would help you decide?"
+                ),
+                "Take your time. Which part would you like to check?".into(),
+            ],
+            Judgment::Lean(who) | Judgment::Back(who) => {
+                let name = target(who, listener);
+                let detail = pair.by(who)?.report.statement(listener);
+                if matches!(choice, Judgment::Lean(_)) {
+                    [
+                        format!("You’re leaning toward {name}. In that version, {detail}."),
+                        format!(
+                            "So far you’re leaning toward {name}. What might change your mind?"
+                        ),
+                    ]
+                } else if let Some(former) = prior
+                    .and_then(|(_, j)| match j {
+                        Judgment::Back(name) | Judgment::Lean(name) => Some(name.as_str()),
+                        _ => None,
+                    })
+                    .filter(|old| *old != who)
+                {
+                    let old = target(former, listener);
+                    [
+                        format!(
+                            "You mentioned {old} earlier. You’re saying you believe {name} now."
+                        ),
+                        format!(
+                            "You mentioned {old} before. This time you’re taking {name} seriously."
+                        ),
+                    ]
+                } else {
+                    [
+                        format!("You believe {name}. So you think {detail}."),
+                        format!(
+                            "You’re siding with {name} on the {item}. In that account, {detail}."
+                        ),
+                    ]
+                }
+            }
+        };
+        return response(DECISION, sources, lines);
+    }
+    if matches!(intent, Some(Intent::Recall)) {
+        if let Some((id, judgment)) = prior {
+            sources.push(*id);
+            let memory = reflect(judgment, &pair, listener)?;
+            return response(
+                MEMORY,
+                sources,
+                [memory.clone(), format!("{memory} Has that changed?")],
+            );
+        }
+        return response(
+            MEMORY,
+            sources,
+            [
+                format!(
+                    "I’ve heard both versions about the {item}. I haven’t heard you take a side."
+                ),
+                format!("I don’t know which account you trust about the {item}."),
+            ],
+        );
+    }
+    let summary = contrast(&pair, listener);
+    let hint = match &latest.report.fact {
+        Action { .. } | Transfer { .. } | Holder(_) => {
+            "They could be talking about different moments."
+        }
+        Owner(_) => latest.report.check(),
+    };
+    let end = if reported && !asking {
+        "What do you make of that?"
+    } else {
+        hint
+    };
+    if !asking && !reported {
+        if let Some((id, judgment)) = prior {
+            sources.push(*id);
+            let after = match judgment {
+                Judgment::Neither => "You rejected both accounts.".into(),
+                Judgment::Wait => "You left it open.".into(),
+                Judgment::ByContent(who) => {
+                    format!("You thought {}.", pair.by(who)?.report.statement(listener))
+                }
+                Judgment::Lean(who) => {
+                    format!("You were leaning toward {}.", target(who, listener))
+                }
+                Judgment::Back(who) => format!("You believed {}.", target(who, listener)),
+            };
+            return response(
+                CONTRAST,
+                sources,
+                [
+                    format!("{summary} {after}"),
+                    format!("{summary} {after} Has that changed?"),
+                ],
+            );
+        }
+    }
+    let other = if asking || !reported {
+        match &latest.report.fact {
+            Owner(_) => "What makes each of them think it belongs to that person?",
+            Holder(_) => "Someone else might own it.",
+            Transfer { .. } => "I’d check with the person who received it.",
+            Action { .. } => "Did either of them have a clear view?",
+        }
+    } else {
+        "Could both accounts fit?"
+    };
+    response(
+        CONTRAST,
+        sources,
+        [format!("{summary} {end}"), format!("{summary} {other}")],
+    )
+}
+
+fn directed_question(h: &Accounts, words: &str, listener: &str, names: &[&str]) -> bool {
+    let Some(key) = h.focus.as_ref() else {
+        return false;
+    };
+    let (kind, item) = key;
+    if kind != "handoff" {
+        return false;
+    }
+    let q = words.trim_end_matches(['?', '.', '!']).trim();
+    let Some(entries) = h.topics.get(key) else {
+        return false;
+    };
+    for verb in ["gave", "handed", "passed"] {
+        for noun in [format!("the {item}"), "it".to_string()] {
+            if let Some(name) = q.strip_prefix(&format!("who {verb} {noun} to ")) {
+                let recipient = if name == "me" {
+                    Some("you")
+                } else {
+                    account_language::person(name, listener, names)
+                };
+                return entries.iter().any(
+                    |a| matches!(&a.report.fact,Transfer{to,..} if Some(to.as_str())==recipient),
+                );
+            }
+        }
+    }
+    for verb in ["give", "hand", "pass"] {
+        if let Some((name, noun)) = q
+            .strip_prefix("who did ")
+            .and_then(|s| s.split_once(&format!(" {verb} ")))
+        {
+            if noun == "it to" || noun == format!("the {item} to") {
+                let giver = if name == "i" {
+                    Some("you")
+                } else {
+                    account_language::person(name, listener, names)
+                };
+                return entries.iter().any(
+                    |a| matches!(&a.report.fact,Transfer{from,..} if Some(from.as_str())==giver),
+                );
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn resolve(
+    engine: &Engine,
+    speaker: &str,
+    audience: &BTreeSet<String>,
+    draft: &str,
+    listener: &str,
+    names: &[&str],
+    intent: Option<&Intent>,
+) -> Option<AccountComparison> {
+    if draft.len() > 512 || draft.contains(['\n', '\r']) {
+        return None;
+    }
+    let text = normalized(draft.trim());
+    let full = attribution(draft, listener, names, None, audience.len() > 1);
+    // Ordinary scene commands should not cause another scan of the branch.
+    if full.is_none()
+        && intent.is_none()
+        && !source_question(&text)
+        && !text.contains(" it")
+        && !text.contains("it ")
+        && !text.starts_with("who")
+        && !text.starts_with("what did ")
+        && !text.starts_with("so ")
+        && !text.starts_with("i ")
+        && !text.starts_with("i'm ")
+    {
+        return None;
+    }
+    let mut h = Accounts::default();
+    let mut prior_speaker = None;
+    for turn in engine.receipts() {
+        let previous = prior_speaker.take();
+        h.continuing = false;
+        for (id, direct) in object_evidence::witnessed(engine, turn, speaker, audience) {
+            h.add(direct, Some(id), true);
+        }
+        let Some((id, words, respondent, change)) =
+            engine.shared_duty_exchange(turn, audience).filter(|_| {
+                turn.events()
+                    .iter()
+                    .all(|e| audience.is_subset(e.witnesses()))
+            })
+        else {
+            continue;
+        };
+        let Some(last) = change.gameplay.last() else {
+            continue;
+        };
+        let Some(actor) = engine.state.actors.get(respondent) else {
+            continue;
+        };
+        let scoped = matches!(last.title.as_str(), REPORT | CONTRAST | DECISION | MEMORY);
+        if !scoped && !matches!(last.title.as_str(), "Player claim" | "Player report") {
+            continue;
+        }
+        let adjacent = previous == Some(respondent);
+        let prior = if adjacent {
+            h.latest().map(|a| &a.report)
+        } else {
+            None
+        };
+        if let Some(claims) = attribution(
+            words,
+            &actor.name,
+            names,
+            prior,
+            turn.events()[0].witnesses().len() > 2,
+        ) {
+            for report in claims {
+                h.add(report, Some(id), false)
+            }
+        } else if matches!(parse(words, &actor.name, names), Some(Intent::Reports(_))) {
+            // A different subject now owns unqualified questions and choices.
+            h.focus = None;
+            continue;
+        } else if last.title == DECISION {
+            let parsed = parse(words, &actor.name, names);
+            if let Some(choice) = h.stance(parsed.as_ref(), words, &actor.name, names) {
+                let links = change
+                    .gameplay
+                    .iter()
+                    .filter_map(|g| g.agreement)
+                    .collect::<Vec<_>>();
+                h.remember(id, choice, &links);
+            }
+        } else if scoped {
+            h.select(words, adjacent);
+        }
+        if scoped && h.latest().is_some() {
+            prior_speaker = Some(respondent);
+            h.continuing = speaker == respondent;
+        }
+    }
+    let adjacent = h.continuing;
+    let reports = full.or_else(|| {
+        if !adjacent {
+            return None;
+        }
+        attribution(
+            draft,
+            listener,
+            names,
+            Some(&h.latest()?.report),
+            audience.len() > 1,
+        )
+    });
+    if let Some(reports) = reports {
+        for report in reports {
+            h.add(report, None, false)
+        }
+        return answer(&h, listener, None, None, true, text.ends_with('?'));
+    }
+    // Possession is historical evidence. Even direct observation that a
+    // person held an object cannot answer an ownership question.
+    if adjacent {
+        if let Some(answer) = h.ask_about_source(&text, listener, names) {
+            return Some(answer);
+        }
+        let entry = h.latest()?;
+        if let Some(missing) = ["ownership", "possession", "handoff"]
+            .into_iter()
+            .find(|kind| {
+                topic_question(&text, kind, &entry.report.object, true)
+                    && !h
+                        .topics
+                        .contains_key(&(kind.to_string(), entry.report.object.clone()))
+            })
+        {
+            let item = &entry.report.object;
+            let limit = match missing {
+                "ownership" => format!("I can’t tell who owns the {item} from that."),
+                "possession" => format!("That doesn’t tell me who has the {item} now."),
+                _ => format!("That doesn’t tell me who handed over the {item}."),
+            };
+            let line = entry.account(listener);
+            let (line, ids) = if let Some(pair) = h.pair() {
+                (contrast(&pair, listener), pair.sources())
+            } else {
+                (line, entry.source.into_iter().collect())
+            };
+            return response(
+                REPORT,
+                ids,
+                [format!("{limit} {line}"), format!("{line} {limit}")],
+            );
+        }
+    }
+    let question = h.select(&text, adjacent)
+        || adjacent && (source_question(&text) || directed_question(&h, &text, listener, names));
+    if question {
+        return answer(&h, listener, None, None, false, true);
+    }
+    if matches!(intent, Some(Intent::Compare | Intent::Recall)) {
+        if !adjacent
+            && !text.split_whitespace().any(|w| {
+                matches!(
+                    w.trim_end_matches('?'),
+                    "believe" | "trust" | "side" | "accounts" | "versions" | "stories"
+                )
+            })
+        {
+            return None;
+        }
+        return answer(&h, listener, intent, None, false, false);
+    }
+    if !adjacent {
+        return None;
+    }
+    let choice = h.stance(intent, draft, listener, names)?;
+    answer(&h, listener, intent, Some(choice), false, false)
+}
+
+#[cfg(test)]
+mod object_account_tests {
+    use super::*;
+
+    const CAST: &[&str] = &["Mira Day", "Jo Vale", "Kai Hall"];
+    const LISTENER: &str = "Jo Vale";
+
+    fn claim(teller: usize, fact: ObjectFact) -> ObjectClaim {
+        ObjectClaim {
+            teller: CAST[teller].into(),
+            object: "map".into(),
+            fact,
+        }
+    }
+
+    #[test]
+    fn holder_owner_recipient_and_actor_are_independent() {
+        let mut h = Accounts::default();
+        h.add(
+            claim(
+                1,
+                Transfer {
+                    from: "you".into(),
+                    to: LISTENER.into(),
+                },
+            ),
+            Some(2),
+            true,
+        );
+        h.add(claim(1, Holder(LISTENER.into())), Some(2), true);
+        h.add(claim(0, Owner(CAST[0].into())), Some(4), false);
+        assert!(h.pair().is_none());
+        h.add(claim(2, Owner(CAST[2].into())), Some(7), false);
+        assert_eq!(h.pair().unwrap().sources(), [4, 7]);
+        h.remember(10, Judgment::Back(CAST[0].into()), &[7, 4]);
+        assert!(h.select("Who has the map?", false));
+        let held = answer(&h, LISTENER, None, None, false, true).unwrap();
+        assert_eq!(held.sources, [2]);
+        assert!(held
+            .lines
+            .iter()
+            .all(|l| l.contains("I had the map then") && !l.contains("owns")));
+        h.add(
+            claim(
+                2,
+                Transfer {
+                    from: "you".into(),
+                    to: CAST[2].into(),
+                },
+            ),
+            Some(13),
+            false,
+        );
+        let pair = h.pair().unwrap();
+        assert_eq!(pair.sources(), [2, 13]);
+        let reply = contrast(&pair, LISTENER);
+        assert!(
+            reply.contains("you handed the map to me")
+                && reply.contains("I heard you say Kai Hall")
+        );
+        assert!(h.select("Who owns it?", true));
+        assert!(h.select("Who actually owns the map?", false));
+        let recalled = answer(&h, LISTENER, Some(&Intent::Recall), None, false, false).unwrap();
+        assert_eq!(recalled.sources, [4, 7, 10]);
+        assert!(recalled
+            .lines
+            .iter()
+            .all(|line| line.contains("believed Mira Day")));
+    }
+
+    #[test]
+    fn choose_by_content_then_correct_the_record_without_inheriting_the_choice() {
+        let mut h = Accounts::default();
+        for (n, who) in [(1, 0), (4, 2)] {
+            h.add(
+                claim(
+                    who,
+                    Action {
+                        actor: CAST[who].into(),
+                        verb: "hid".into(),
+                    },
+                ),
+                Some(n),
+                false,
+            );
+        }
+        let side = h
+            .stance(None, "I think Kai hid it.", LISTENER, CAST)
+            .unwrap();
+        assert_eq!(side, Judgment::ByContent(CAST[2].into()));
+        let source = h
+            .ask_about_source("did kai see it?", LISTENER, CAST)
+            .unwrap();
+        assert_eq!(source.sources, [4]);
+        assert!(source
+            .lines
+            .iter()
+            .all(|s| s.contains("don’t know whether Kai Hall saw it") && !s.contains("Mira")));
+        assert!(h
+            .ask_about_source("did jo see it?", LISTENER, CAST)
+            .is_none());
+        h.remember(7, side, &[4, 1]);
+        let remembered = answer(&h, LISTENER, Some(&Intent::Recall), None, false, false).unwrap();
+        assert!(remembered
+            .lines
+            .iter()
+            .all(|l| l.contains("thought Kai Hall hid the map") && !l.contains("believed Kai")));
+        assert!(h
+            .stance(None, "I think Jo hid it.", LISTENER, CAST)
+            .is_none());
+        h.add(
+            claim(
+                0,
+                Action {
+                    actor: CAST[2].into(),
+                    verb: "hid".into(),
+                },
+            ),
+            Some(10),
+            false,
+        );
+        assert!(h.pair().is_none());
+        assert_eq!(h.agreement().unwrap().sources(), [4, 10]);
+        h.add(
+            claim(
+                0,
+                Action {
+                    actor: CAST[0].into(),
+                    verb: "hid".into(),
+                },
+            ),
+            Some(13),
+            false,
+        );
+        let recalled = answer(&h, LISTENER, Some(&Intent::Recall), None, false, false).unwrap();
+        assert_eq!(recalled.sources, [4, 13]);
+        assert!(recalled.lines.iter().all(|s| !s.contains("Kai Hall")));
+    }
+
+    #[test]
+    fn named_reports_need_a_shared_referent_and_do_not_change_the_verb() {
+        let first = claim(0, Owner(CAST[0].into()));
+        let later = "Kai says it belongs to him.";
+        assert!(attribution(later, LISTENER, CAST, None, false).is_none());
+        assert!(attribution(later, LISTENER, CAST, Some(&first), false).is_some());
+        assert!(attribution("Kai says you took the map.", LISTENER, CAST, None, true).is_none());
+        assert!(attribution(
+            "Mira says Jo owns the map, but Kai says Jo hid it.",
+            LISTENER,
+            CAST,
+            None,
+            false
+        )
+        .is_none());
+        let mut h = Accounts::default();
+        h.add(
+            claim(
+                0,
+                Action {
+                    actor: CAST[0].into(),
+                    verb: "hid".into(),
+                },
+            ),
+            Some(1),
+            false,
+        );
+        h.add(
+            claim(
+                2,
+                Action {
+                    actor: CAST[2].into(),
+                    verb: "moved".into(),
+                },
+            ),
+            Some(4),
+            false,
+        );
+        assert!(h.pair().is_none());
+        assert!(h.select("Who hid the map?", false));
+        assert!(!h.select("Who moved it?", false));
+        assert_eq!(h.latest().unwrap().source, Some(1));
+    }
+}

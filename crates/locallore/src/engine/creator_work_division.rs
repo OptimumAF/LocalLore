@@ -8,6 +8,28 @@ use crate::engine::creator_scene_position::view_checks::{
 
 #[path = "creator_account_language.rs"]
 mod account_language;
+#[path = "creator_object_language.rs"]
+mod object_language;
+#[path = "creator_object_evidence.rs"]
+mod object_evidence;
+
+/// A claim describes a single disputed question. A recipient, a holder
+/// and an owner are independent roles, even when the names coincide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ObjectClaim {
+    teller: String,
+    object: String,
+    fact: ObjectFact,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ObjectFact {
+    Transfer { from: String, to: String },
+    Holder(String),
+    Owner(String),
+    Action { actor: String, verb: String },
+}
+
 #[path = "creator_account_history.rs"]
 mod account_history;
 

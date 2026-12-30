@@ -19,7 +19,7 @@ pub(super) enum Intent {
     Recall,
 }
 
-fn person<'a>(text: &str, speaker: &'a str, names: &[&'a str]) -> Option<&'a str> {
+pub(super) fn person<'a>(text: &str, speaker: &'a str, names: &[&'a str]) -> Option<&'a str> {
     if text == "you" {
         return Some(speaker);
     }

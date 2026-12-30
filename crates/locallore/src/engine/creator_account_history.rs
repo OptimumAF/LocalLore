@@ -5,14 +5,17 @@ use super::account_language::{parse, performance, Intent, Report};
 use super::*;
 use std::collections::BTreeMap;
 
+#[path = "creator_object_accounts.rs"]
+mod objects;
+
 const REPORT: &str = "Account reported";
 const CONTRAST: &str = "Accounts differ";
 const DECISION: &str = "Player judgment";
 const MEMORY: &str = "Judgment recalled";
 
 #[derive(Debug)]
-struct Account {
-    report: Report,
+struct Account<R = Report> {
+    report: R,
     // A new player statement has no event ID yet. Two reports in the same
     // utterance will both cite that single statement on subsequent turns.
     source: Option<u64>,
@@ -34,6 +37,8 @@ fn oppose(one: &str, other: &str) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum Judgment {
     Back(String),
+    // Identifies the matching account without attributing trust in its teller.
+    ByContent(String),
     Lean(String),
     Wait,
     Neither,
@@ -66,17 +71,38 @@ impl Judgment {
 
     fn chosen(&self) -> Option<&str> {
         match self {
-            Self::Back(name) | Self::Lean(name) => Some(name),
+            Self::Back(name) | Self::Lean(name) | Self::ByContent(name) => Some(name),
             Self::Wait | Self::Neither => None,
         }
     }
 }
 
-#[derive(Default)]
-struct History {
+trait Version {
+    fn topic(&self) -> (String, String);
+    fn teller(&self) -> &str;
+    fn conflicts(&self, other: &Self) -> bool;
+    fn agrees(&self, other: &Self) -> bool;
+}
+
+impl Version for Report {
+    fn topic(&self) -> (String, String) {
+        (self.actor.clone(), self.object.clone())
+    }
+    fn teller(&self) -> &str {
+        &self.teller
+    }
+    fn conflicts(&self, other: &Self) -> bool {
+        oppose(&self.direction, &other.direction)
+    }
+    fn agrees(&self, other: &Self) -> bool {
+        self.direction == other.direction
+    }
+}
+
+struct History<R = Report> {
     // One current version per teller and topic. A new statement supersedes
     // the previous attribution. A rumor cannot replace a witnessed act.
-    topics: BTreeMap<(String, String), Vec<Account>>,
+    topics: BTreeMap<(String, String), Vec<Account<R>>>,
     focus: Option<(String, String)>,
     // A judgment belongs to these exact receipts. A change of direction,
     // a correction or a new performance requires a fresh judgment.
@@ -84,20 +110,31 @@ struct History {
     continuing: bool,
 }
 
-impl History {
-    fn add(&mut self, report: Report, source: Option<u64>, direct: bool) {
-        let key = (report.actor.clone(), report.object.clone());
+impl<R> Default for History<R> {
+    fn default() -> Self {
+        Self {
+            topics: BTreeMap::new(),
+            focus: None,
+            choices: BTreeMap::new(),
+            continuing: false,
+        }
+    }
+}
+
+impl<R: Version> History<R> {
+    fn add(&mut self, report: R, source: Option<u64>, direct: bool) {
+        let key = report.topic();
         let topic = self.topics.entry(key.clone()).or_default();
         if !direct {
             self.focus = Some(key);
             if topic
                 .iter()
-                .any(|a| a.direct && a.report.teller == report.teller)
+                .any(|a| a.direct && a.report.teller() == report.teller())
             {
                 return;
             }
         }
-        topic.retain(|a| a.report.teller != report.teller);
+        topic.retain(|a| a.report.teller() != report.teller());
         topic.push(Account {
             report,
             source,
@@ -105,21 +142,21 @@ impl History {
         });
     }
 
-    fn pair(&self) -> Option<Pair<'_>> {
+    fn pair(&self) -> Option<Pair<'_, R>> {
         let (latest, prior) = self.topics.get(self.focus.as_ref()?)?.split_last()?;
         let rival = prior
             .iter()
             .rev()
-            .find(|earlier| oppose(&earlier.report.direction, &latest.report.direction))?;
+            .find(|earlier| earlier.report.conflicts(&latest.report))?;
         Some(Pair([rival, latest]))
     }
 
-    fn agreement(&self) -> Option<Pair<'_>> {
+    fn agreement(&self) -> Option<Pair<'_, R>> {
         let (latest, prior) = self.topics.get(self.focus.as_ref()?)?.split_last()?;
         let other = prior.last()?;
         prior
             .iter()
-            .all(|entry| entry.report.direction == latest.report.direction)
+            .all(|entry| entry.report.agrees(&latest.report))
             .then_some(Pair([other, latest]))
     }
 
@@ -137,9 +174,9 @@ impl History {
     }
 }
 
-struct Pair<'a>([&'a Account; 2]);
+struct Pair<'a, R = Report>([&'a Account<R>; 2]);
 
-impl Pair<'_> {
+impl<R: Version> Pair<'_, R> {
     fn sources(&self) -> Vec<u64> {
         let mut ids = self
             .0
@@ -150,13 +187,15 @@ impl Pair<'_> {
         ids
     }
 
-    fn by(&self, person: &str) -> Option<&Account> {
+    fn by(&self, person: &str) -> Option<&Account<R>> {
         self.0
             .iter()
             .copied()
-            .find(|entry| entry.report.teller == person)
+            .find(|entry| entry.report.teller() == person)
     }
+}
 
+impl Pair<'_> {
     fn contrast(&self, listener: &str) -> String {
         let [a, b] = self.0;
         let actor = &a.report.actor;
@@ -367,6 +406,7 @@ fn answer(
                     Judgment::Neither => "You didn’t believe either version.".into(),
                     Judgment::Lean(who) => format!("You were leaning toward {who}."),
                     Judgment::Back(who) => format!("You took {who}’s side."),
+                    Judgment::ByContent(_) => return None,
                 };
                 return response(
                     CONTRAST,
@@ -536,7 +576,21 @@ pub(super) fn resolve(
         .filter(|(id, _)| *id != &engine.seed.player)
         .map(|(_, actor)| actor.name.as_str())
         .collect::<Vec<_>>();
-    let intent = parse(draft, listener, &names)?;
+    let intent = parse(draft, listener, &names);
+    if !matches!(intent, Some(Intent::Reports(_))) {
+        if let Some(answer) = objects::resolve(
+            engine,
+            speaker,
+            audience,
+            draft,
+            listener,
+            &names,
+            intent.as_ref(),
+        ) {
+            return Some(answer);
+        }
+    }
+    let intent = intent?;
     // “Toward you” changes referent when the addressee changes. Do not
     // carry it between conversations as an absolute direction.
     let shared_direction = |recipient: &str, report: &Report| {

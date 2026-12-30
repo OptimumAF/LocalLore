@@ -14,6 +14,12 @@
 
 In *When the River Runs Backwards*, try giving Sol the accounts separately. Say “Fern says she turned the swatch left.” Then say “Pip says Fern turned the swatch right.” You can leave it open with “I’m not ready to choose,” reject both with “I don’t believe either of them,” or change your mind later. After returning to the story, ask “Whose side did I take?” A character can only discuss accounts shared with everyone listening.
 
+**Follow a handoff.** Tell Bo “Cleo says she gave the drawing to Bo.” Then say “Eli says Cleo handed it to Eli.” Ask “Who did Cleo give it to?” You can give your own reading with “I think Cleo gave it to Eli.” Bo can remember what you think happened without assuming you trust Eli on everything. A report on its own leaves the inventory untouched.
+
+**Separate holding from owning.** Tell Sol “Fern says she owns the swatch, but Pip says it belongs to him.” Ask “Who has it?” Then try “Pip says Sol has the swatch.” You can come back to “Who owns the swatch?” The two questions can have different answers.
+
+**Ask who did it.** Try “Fern told me Pip hid the swatch” followed by “Pip says Fern hid it.” Ask who hid it, what Sol saw, or whose account you believed. Use names when a pronoun could mean more than one person. In an indirect report like “Fern says she hid it,” “she” means Fern.
+
 **Check a promise.** Open Tools → Relationships to see who promised to act when the record identifies them. Choose **View exchange**, or compare **Original agreement** and **Latest change** if the terms changed. If an older promise could belong to more than one character, look under **Unmatched agreements**. Inventory still shows the recorded holder of a borrowed item when two people share a name.
 
 **Find an accepted event.** In Tools → Timeline → Browse full story record, use **Search accepted events** to find an event number such as `#20`, a character name, or displayed consequence. Results show the recorded turn reference, story time, participants, witnesses, consequence and whether the event was inherited from an earlier branch. Use **Continue event search** to check the next batch of older-to-newer events. The search covers the player-visible accepted history at the current saved revision. Recorded statements and beliefs retain their meaning as statements and beliefs. Use **Read exchange** to see the recorded input and saved narration. The narration can differ from the displayed reply. The separate turn comparison shows derived state changes and recorded character speech.

@@ -1055,6 +1055,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            let checked_receipt = |(text, source): (String, Option<u64>)| {
+                let label = "Ask what they heard";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                (current() && host.creator_checked_dialogue_record(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).is_some_and(|e| e.title == "Work account" && e.agreement == source)).then(|| {
+                    CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.clone(),
+                    }
+                })
+            };
+            // A question about another person's work already has a scoped
+            // answer. A missed selection must not become a new job or an
+            // opportunity to guess what happened in a private conversation.
+            if scene.named_duty.as_ref().is_some_and(|account| account.specific_action) {
+                let reply = division::question_receipt(&scene, &draft, |r| attempt.generate(r))
+                    .and_then(checked_receipt);
+                return if current() { reply.unwrap_or_else(|| fallback(Fallback::Grounded)) }
+                    else { fallback(Fallback::Stale) };
+            }
             if scene.last_imitation.is_some() && original.as_ref().is_some_and(|p|
                 !p.practical && !p.runs_trial && !p.earns_ending && p.last_effect.is_none())
             {
@@ -2136,20 +2158,12 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }
                 }
             }
-            if let Some((text, source)) = division::question_receipt(&scene, &draft, |r| attempt.generate(r))
+            if let Some(answer) = division::question_receipt(&scene, &draft, |r| attempt.generate(r))
                 .or_else(|| division::answer_record(&scene, &draft, |r| attempt.generate(r))
-                    .map(|(text, source)| (text, Some(source)))) {
-                let label = "Ask what they heard";
-                let reading = locallore::contracts::DialogueInterpretation {
-                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
-                };
-                if current() && host.creator_checked_dialogue_record(
-                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
-                ).is_some_and(|e| e.title == "Work account" && e.agreement == source) {
-                    return CreatorInterpretation::LocalModel {
-                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
-                    };
-                }
+                    .map(|(text, source)| (text, Some(source))))
+                .and_then(checked_receipt)
+            {
+                return answer;
             }
             // A quote alongside a possible physical gesture is not automatically
             // a request for a new line of dialogue. Let the director assess

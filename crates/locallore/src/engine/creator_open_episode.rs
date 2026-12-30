@@ -1944,6 +1944,11 @@ pub(in crate::engine) fn accept(
             if p.division.as_ref().is_some_and(|d| match inquiry.validated_title() {
                 "Choice remains open" => d.paired_delegation(&p.original),
                 "Duty on hold" => d.player_signal_pause(&p.original),
+                // In “Did Jo turn the map left?”, left is a direction.
+                // Only a checked named task can take precedence here.
+                crate::engine::creator_scene_status::TITLE => d.named_account()
+                    && engine.named_duty_account(speaker, audience, &p.original)
+                        .is_some_and(|account| account.specific_action),
                 _ => false,
             }) {
                 // An explicit role reading still needs the source and audience

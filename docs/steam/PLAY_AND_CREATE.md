@@ -6,7 +6,9 @@
 
 **Ask about an object.** Try “What is the rail made of?” in *The Last Seat Under Saturn* or “What material is the otter?” in *When the River Runs Backwards*. A character can describe what they saw in the opening even after the conversation moves on. Asking alone leaves the object untouched.
 
-**Ask a witness.** After Cleo turns the drawing, try asking Bo “Which way did Cleo turn the drawing?” If Bo heard Cleo report what she did, he can quote her. If he missed it, you can ask Cleo directly. To let Bo hear the exchange next time, add him as a listener before you give the cue.
+**Ask how they know.** Try asking Bo “Did you see Cleo turn the drawing yourself?” If Bo was there, he can tell you what he saw. If he missed it, tell him “Cleo told me she turned the drawing toward me.” Then ask “How do you know?” Bo can point back to your conversation. Telling him a story doesn't make it true.
+
+**Change who hears you.** In *When the River Runs Backwards*, try telling Sol “I saw Fern rotate the swatch toward me.” On another playthrough, add Sol as a listener before Fern turns it. Ask “Which way did Fern turn the swatch?” both times. Follow the link under a reply to read the exchange it came from, then choose **Return to reading position** to pick up your draft.
 
 **Check a promise.** Open Tools → Relationships to see who promised to act when the record identifies them. Choose **View exchange**, or compare **Original agreement** and **Latest change** if the terms changed. If an older promise could belong to more than one character, look under **Unmatched agreements**. Inventory still shows the recorded holder of a borrowed item when two people share a name.
 

@@ -1055,24 +1055,30 @@ pub(crate) async fn creator_turn_interpret_for_player(
             let current = || attempt.current();
             let preview = |text: &str| host.creator_wayfinding_effect(&session,&scope,revision,&speaker,&listeners,text);
             let original = host.creator_dialogue_preview(&session, &scope, revision, &speaker, &listeners, &draft, None);
+            let account_labels = match &scene.named_duty {
+                Some(account) if account.alternatives.is_some() && account.receipt.is_none() =>
+                    ("Share your account", "Player report"),
+                Some(account) if account.alternatives.is_some() =>
+                    ("Discuss what happened", "Work account"),
+                _ => ("Ask what they heard", "Work account"),
+            };
             let checked_receipt = |(text, source): (String, Option<u64>)| {
-                let label = "Ask what they heard";
+                let (label, expected) = account_labels;
                 let reading = locallore::contracts::DialogueInterpretation {
                     original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
                 };
                 (current() && host.creator_checked_dialogue_record(
                     &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
-                ).is_some_and(|e| e.title == "Work account" && e.agreement == source)).then(|| {
+                ).is_some_and(|e| e.title == expected && e.agreement == source)).then(|| {
                     CreatorInterpretation::LocalModel {
                         candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile.clone(),
                     }
                 })
             };
-            // A question about another person's work already has a scoped
-            // answer. A missed selection must not become a new job or an
-            // opportunity to guess what happened in a private conversation.
-            if scene.named_duty.as_ref().is_some_and(|account| account.specific_action) {
-                let reply = division::question_receipt(&scene, &draft, |r| attempt.generate(r))
+            // A report can be a statement. Use the scoped account before the
+            // question parser or any attempt to turn the report into a job.
+            if let Some(account) = scene.named_duty.as_ref().filter(|a| a.specific_action) {
+                let reply = division::named_account(account, &scene.speaker, &draft, |r| attempt.generate(r))
                     .and_then(checked_receipt);
                 return if current() { reply.unwrap_or_else(|| fallback(Fallback::Grounded)) }
                     else { fallback(Fallback::Stale) };

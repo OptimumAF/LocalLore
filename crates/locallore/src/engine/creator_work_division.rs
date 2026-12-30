@@ -10,15 +10,25 @@ use crate::engine::creator_scene_position::view_checks::{
 pub struct NamedDutyAccount {
     pub helper: String,
     pub asks_terms: bool,
-    /// Only these questions have been checked as a complete, single action query.
+    /// A single scoped report or question, including a resolved follow-up.
     pub specific_action: bool,
     pub receipt: Option<(u64, String)>,
+    /// Approved perspectives on a performance or a player's statement.
+    pub alternatives: Option<[String; 2]>,
+    pub witnessed: bool,
     /// Exact alternatives when the current audience has no matching account.
     pub unconfirmed: Option<[String; 2]>,
 }
 
 impl NamedDutyAccount {
     fn accepts(&self, source: Option<u64>, line: &str) -> bool {
+        if let Some(lines) = &self.alternatives {
+            if self.receipt.as_ref().map(|(id, _)| *id) != source { return false; }
+            if lines.iter().any(|allowed| allowed == line) { return true; }
+            // Saves made before perspective replies could quote a shared
+            // performance verbatim. A player's report has no such quote.
+            if !self.witnessed { return false; }
+        }
         match &self.receipt {
             Some((prior, answer)) => source == Some(*prior)
                 && line.strip_suffix(&format!("“{answer}”")).is_some_and(|intro| {
@@ -33,11 +43,12 @@ impl NamedDutyAccount {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DutyQuestion {
     Direction,
     Witness,
     Action,
+    Source,
 }
 
 impl DutyQuestion {
@@ -57,6 +68,10 @@ impl DutyQuestion {
             Self::Action => [
                 format!("I’m not sure. I’d ask {name}."),
                 "I can’t say for sure.".into(),
+            ],
+            Self::Source => [
+                "I don’t have a source for that.".into(),
+                "I haven’t heard anything definite.".into(),
             ],
         }
     }
@@ -89,89 +104,221 @@ impl DutyQuestion {
     }
 }
 
-// Resolve the grammatical subject before looking for work. An unanswered
-// question and a private exchange give this audience the same options.
-fn named_performance<'a>(
-    question: &str,
-    speaker: &str,
-    names: impl Iterator<Item = &'a str>,
-    player: &str,
-    audience: &BTreeSet<String>,
-    history: impl Iterator<Item = (&'a WorkDivisionView, &'a BTreeSet<String>)>,
-) -> Option<NamedDutyAccount> {
-    let question = if let Some((body, address)) = question.split_once(',') {
+// Only shared speech establishes hearsay. A name in a question, an action
+// description and the narrator's text carry no such authority.
+#[derive(Debug, PartialEq, Eq)]
+struct DutyTopic<'a> {
+    helper: &'a str,
+    supplied_name: String,
+    verb: &'static str,
+    object: String,
+    kind: DutyQuestion,
+}
+
+fn duty_body<'a>(text: &'a str, speaker: &str) -> Option<&'a str> {
+    let body = if let Some((body, address)) = text.split_once(',') {
         if address.trim().eq_ignore_ascii_case(speaker)
             || speaker.split_whitespace().next().is_some_and(|first| address.trim().eq_ignore_ascii_case(first))
         {
             body.trim()
         } else {
-            after_helper_name(question, speaker)?.trim()
+            after_helper_name(text, speaker)?.trim()
         }
     } else {
-        question
+        text
     };
-    if !question.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’')) {
-        return None;
-    }
-    let lower = question.to_lowercase();
-    let tokens = lower.split_whitespace().collect::<Vec<_>>();
-    let (kind, rest) = match tokens.as_slice() {
-        ["which" | "what", "way" | "direction", "did", rest @ ..] => (DutyQuestion::Direction, rest),
-        ["did", "you", "see" | "watch", rest @ ..] => (DutyQuestion::Witness, rest),
-        ["did", rest @ ..] => (DutyQuestion::Action, rest),
-        _ => return None,
-    };
-    let at = rest.iter().position(|term| matches!(*term,
-        "turn" | "rotate" | "move" | "point" | "face" | "orient" | "lift" | "inspect"
-        | "check" | "hold" | "show" | "fold" | "open" | "close"
-    ))?;
-    let (name, action) = rest.split_at(at);
-    let name = name.strip_suffix(&["actually"]).unwrap_or(name);
-    let [verb, "the", object @ ..] = action else { return None };
-    // A proposed direction in a question is not evidence. Look up the
-    // action itself and use only the actual words of its shared receipt.
-    let object = match object {
-        [target @ .., "left" | "right" | "clockwise" | "counterclockwise"]
-        | [target @ .., "toward" | "towards", "me" | "you"]
-            if matches!(*verb, "turn" | "rotate" | "move" | "point" | "face" | "orient") => target,
-        _ => object,
-    };
-    if name.is_empty() || matches!(name[0], "you" | "i" | "they" | "he" | "she")
-        || matches!(kind, DutyQuestion::Direction) && !matches!(*verb, "turn" | "rotate" | "move" | "point" | "face" | "orient")
-        || !(1..=3).contains(&object.len())
-        || object.iter().any(|word| matches!(*word,
-            "and" | "then" | "but" | "or" | "if" | "when" | "before" | "after" | "for"
-            | "over" | "toward" | "towards" | "to" | "in" | "on" | "at" | "with" | "now" | "again"
-            | "i" | "you" | "it" | "thing" | "one" | "other" | "please" | "instead"))
-    {
-        return None;
-    }
-    let mut helpers = names.filter(|person| {
-        let full = person.to_lowercase();
-        full.split_whitespace().eq(name.iter().copied())
-            || name.len() == 1 && full.split_whitespace().next() == Some(name[0])
-    });
-    let helper = helpers.next()?;
-    if helpers.next().is_some() || helper == speaker { return None; }
+    body.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’')).then_some(body)
+}
 
-    // A private repetition cannot mask an earlier, shared performance.
-    let object = object.join(" ");
-    let receipt = history
-        .filter(|(_, seen)| seen.contains(player) && audience.is_subset(seen))
-        .map(|(entry, _)| entry)
-        .filter(|entry| entry.step == "perform" && entry.speaker == helper && entry.helper == helper)
-        .find_map(|entry| kind.match_task(verb, &object, entry).map(|exact| (entry, exact)))
-        .and_then(|(entry, exact)| (exact && !entry.answer.is_empty()).then_some(entry))
-        .map(|entry| (entry.source, entry.answer.clone()));
-    let supplied_name = helper.split_whitespace().take(name.len()).collect::<Vec<_>>().join(" ");
-    let unconfirmed = receipt.is_none().then(|| kind.replies(&supplied_name, audience.len() > 1));
-    Some(NamedDutyAccount {
-        helper: if receipt.is_some() { helper.to_owned() } else { supplied_name },
-        asks_terms: false,
-        specific_action: true,
-        receipt,
-        unconfirmed,
-    })
+fn duty_verb(word: &str) -> Option<(&'static str, &'static str)> {
+    const FORMS: &[(&str, &str)] = &[
+        ("turn", "turned"), ("rotate", "rotated"), ("move", "moved"),
+        ("point", "pointed"), ("face", "faced"), ("orient", "oriented"),
+        ("lift", "lifted"), ("inspect", "inspected"), ("check", "checked"),
+        ("hold", "held"), ("show", "showed"), ("fold", "folded"),
+        ("open", "opened"), ("close", "closed"),
+    ];
+    FORMS.iter().copied().find(|(base, past)| word == *base || word == *past)
+}
+
+impl<'a> DutyTopic<'a> {
+    fn parse(
+        text: &str,
+        speaker: &str,
+        names: impl Iterator<Item = &'a str>,
+    ) -> Option<Self> {
+        let body = duty_body(text.trim(), speaker)?;
+        let lower = body.to_lowercase();
+        let tokens = lower.split_whitespace().collect::<Vec<_>>();
+        let (kind, rest, past) = match tokens.as_slice() {
+            ["which" | "what", "way" | "direction", "did", rest @ ..] =>
+                (DutyQuestion::Direction, rest, false),
+            ["did", "you", "actually" | "really" | "personally", "see" | "watch" | "witness", rest @ ..]
+            | ["did", "you", "see" | "watch" | "witness", rest @ ..] =>
+                (DutyQuestion::Witness, rest.strip_suffix(&["yourself"]).unwrap_or(rest), false),
+            ["were", "you", "there", "when", rest @ ..] => (DutyQuestion::Witness, rest, true),
+            ["did", rest @ ..] => (DutyQuestion::Action, rest, false),
+            ["i", "saw" | "watched", rest @ ..] => (DutyQuestion::Source, rest, false),
+            ["i", "heard", "that", rest @ ..] | ["i", "heard", rest @ ..]
+            | ["i", "was", "told", "that", rest @ ..] | ["i", "was", "told", rest @ ..] =>
+                (DutyQuestion::Source, rest, true),
+            rest => (DutyQuestion::Source, rest, true),
+        };
+        let at = rest.iter().position(|term| duty_verb(term).is_some())?;
+        let (subject, action) = rest.split_at(at);
+        let (verb, inflected) = duty_verb(action[0])?;
+        if action[0] != if past { inflected } else { verb } { return None; }
+        let subject = match subject {
+            [name @ .., "told", "me", "that", "she" | "he" | "they"]
+            | [name @ .., "told", "me", "she" | "he" | "they"]
+            | [name @ .., "said", "that", "she" | "he" | "they"]
+            | [name @ .., "said", "she" | "he" | "they"]
+                if kind == DutyQuestion::Source && past => name,
+            _ => subject.strip_suffix(&["actually"]).unwrap_or(subject),
+        };
+        let [_, "the" | "a" | "an", object @ ..] = action else { return None };
+        // A proposed direction is not evidence. Look up the action itself.
+        let directional = matches!(verb, "turn" | "rotate" | "move" | "point" | "face" | "orient");
+        let object = match object {
+            [target @ .., "left" | "right" | "clockwise" | "counterclockwise"]
+            | [target @ .., "toward" | "towards" | "to", "me" | "you"]
+                if directional => target,
+            _ => object,
+        };
+        if subject.is_empty() || matches!(subject[0], "you" | "i" | "they" | "he" | "she")
+            || kind == DutyQuestion::Direction && !directional
+            || !(1..=3).contains(&object.len())
+            || object.iter().any(|word| matches!(*word,
+                "and" | "then" | "but" | "or" | "if" | "when" | "before" | "after" | "for"
+                | "over" | "toward" | "towards" | "to" | "in" | "on" | "at" | "with" | "now" | "again"
+                | "i" | "you" | "it" | "thing" | "one" | "other" | "please" | "instead"
+                | "unless" | "maybe" | "probably" | "perhaps" | "not" | "never" | "yet" | "today" | "yesterday"))
+        {
+            return None;
+        }
+        let mut helpers = names.filter(|person| {
+            let full = person.to_lowercase();
+            full.split_whitespace().eq(subject.iter().copied())
+                || subject.len() == 1 && full.split_whitespace().next() == Some(subject[0])
+        });
+        let helper = helpers.next()?;
+        if helpers.next().is_some() || helper == speaker { return None; }
+        let supplied_name = helper.split_whitespace().take(subject.len()).collect::<Vec<_>>().join(" ");
+        Some(Self { helper, supplied_name, verb, object: object.join(" "), kind })
+    }
+
+    fn matches_report(&self, report: &Self) -> bool {
+        report.kind == DutyQuestion::Source && self.helper == report.helper && self.object == report.object
+            && (self.verb == report.verb || matches!((self.verb, report.verb), ("turn", "rotate") | ("rotate", "turn")))
+    }
+
+    fn witnessed<'b>(
+        &self,
+        player: &str,
+        audience: &BTreeSet<String>,
+        history: impl Iterator<Item = (&'b WorkDivisionView, &'b BTreeSet<String>)>,
+    ) -> NamedDutyAccount {
+        // A private repetition cannot mask an earlier shared performance.
+        let receipt = history
+            .filter(|(_, seen)| seen.contains(player) && audience.is_subset(seen))
+            .map(|(entry, _)| entry)
+            .filter(|entry| entry.step == "perform" && entry.speaker == self.helper && entry.helper == self.helper)
+            .find_map(|entry| self.kind.match_task(self.verb, &self.object, entry).map(|exact| (entry, exact)))
+            .and_then(|(entry, exact)| (exact && !entry.answer.is_empty()).then_some(entry))
+            .map(|entry| (entry.source, entry.answer.clone()));
+        let alternatives = receipt.as_ref().map(|(_, answer)| [
+            // Name the object instead of affirming a direction supplied by the player.
+            format!("I saw what {} did with the {}. {} said, “{answer}”", self.supplied_name, self.object, self.helper),
+            format!("I was there. I heard {} say, “{answer}”", self.helper),
+        ]);
+        let unconfirmed = receipt.is_none().then(|| self.kind.replies(&self.supplied_name, audience.len() > 1));
+        NamedDutyAccount {
+            helper: if receipt.is_some() { self.helper.to_owned() } else { self.supplied_name.clone() },
+            asks_terms: false,
+            specific_action: true,
+            witnessed: receipt.is_some(),
+            receipt,
+            alternatives,
+            unconfirmed,
+        }
+    }
+
+    fn reported(
+        &self, source: u64, statement: &str, overheard: Option<&str>, group: bool, brief: bool,
+    ) -> NamedDutyAccount {
+        // A shared report is safe to cite in a group. Don't disclose or deny
+        // anything a smaller audience might also have witnessed.
+        let alternatives = match (overheard, group, brief) {
+            (Some(who), _, true) => [
+                format!("I heard you tell {who}."),
+                format!("I was listening when you told {who}."),
+            ],
+            (Some(who), _, false) => [
+                format!("I heard you tell {who}, “{statement}”"),
+                format!("When you spoke to {who}, you said, “{statement}”"),
+            ],
+            (None, true, true) => [
+                "That’s what you told us.".into(),
+                "I’m going by what you said here.".into(),
+            ],
+            (None, true, false) => [
+                format!("You told us, “{statement}”"),
+                format!("What I heard you say was, “{statement}”"),
+            ],
+            (None, false, true) => [
+                "You told me. I didn’t see it myself.".into(),
+                "I only have your word for it.".into(),
+            ],
+            (None, false, false) => [
+                format!("I didn’t see it myself. You told me, “{statement}”"),
+                format!("I only know what you told me. You said, “{statement}”"),
+            ],
+        };
+        NamedDutyAccount {
+            helper: self.supplied_name.clone(),
+            asks_terms: false,
+            specific_action: true,
+            witnessed: false,
+            receipt: Some((source, statement.into())),
+            alternatives: Some(alternatives),
+            unconfirmed: None,
+        }
+    }
+
+    fn acknowledge(&self) -> NamedDutyAccount {
+        NamedDutyAccount {
+            helper: self.supplied_name.clone(),
+            asks_terms: false,
+            specific_action: true,
+            witnessed: false,
+            receipt: None,
+            alternatives: Some([
+                format!("That’s your side of it. I’d like to hear {}’s, too.", self.supplied_name),
+                format!("I hear you. I’d still like to ask {} about it.", self.supplied_name),
+            ]),
+            unconfirmed: None,
+        }
+    }
+}
+
+fn duty_followup(question: &str, speaker: &str) -> Option<DutyQuestion> {
+    let text = duty_body(question, speaker)?.to_lowercase();
+    match text.split_whitespace().collect::<Vec<_>>().as_slice() {
+        ["who", "told", "you"] | ["who", "told", "you", "that" | "this"]
+        | ["who", "told", "you", "about", "it" | "that"]
+        | ["how", "do" | "would", "you", "know"] | ["how", "do", "you", "know", "that"]
+        | ["where", "did", "you", "hear", "that"] | ["who", "did", "you", "hear", "that", "from"]
+        | ["what’s" | "what's", "your", "source"] => Some(DutyQuestion::Source),
+        ["did", "you", rest @ ..] if matches!(rest.strip_prefix(&["actually"]).unwrap_or(rest),
+            ["see" | "watch" | "witness", "that" | "it", "yourself"]
+            | ["see" | "watch" | "witness", "that" | "it"]
+            | ["see" | "watch" | "witness", "that" | "it", "or", "did", "someone" | "somebody", "tell", "you"]
+            | ["see" | "watch" | "witness", "that" | "it", "yourself", "or", "did", "someone" | "somebody", "tell", "you"]
+        ) => Some(DutyQuestion::Witness),
+        ["which", "way", "did", "she" | "he" | "they", "turn" | "rotate", "it"]
+        | ["which", "way"] => Some(DutyQuestion::Direction),
+        _ => None,
+    }
 }
 
 fn supposes_waiting(question: &[String], recipe: CreatorRecipe) -> bool {
@@ -274,6 +421,10 @@ pub(super) struct Reading {
 }
 
 impl Reading {
+    pub(super) fn named_account(&self) -> bool {
+        self.step == "named_account"
+    }
+
     pub(super) fn player_signal_pause(&self, original: &str) -> bool {
         self.step == "pause" && self.source.is_some()
             && Engine::player_signal(&normalized(original)).is_some()
@@ -3060,28 +3211,135 @@ impl Engine {
         })
     }
 
-    /// A named helper's commitment and performance are distinct speech
-    /// acts. Search only this audience's history, never the global task.
+    fn duty_topic<'a>(&'a self, text: &str, speaker: &str) -> Option<DutyTopic<'a>> {
+        DutyTopic::parse(text, speaker, self.state.actors.iter()
+            .filter(|(id, _)| *id != &self.seed.player).map(|(_, actor)| actor.name.as_str()))
+    }
+
+    /// Bind the player's exact words to their own event, never the reply or
+    /// the action they described. Dialogue, its witnesses and its provenance
+    /// are already in the receipt, including in saves predating this route.
+    fn shared_duty_exchange<'a>(
+        &self, turn: &'a Receipt, audience: &BTreeSet<String>,
+    ) -> Option<(u64, &'a str, &'a str, &'a CreatorDialogueEffects)> {
+        let [first, middle, last] = turn.events() else { return None };
+        if !first.witnesses().contains(&self.seed.player) || !audience.is_subset(first.witnesses()) {
+            return None;
+        }
+        let (Effect::Said(ask), Effect::CreatorDialogue(change), Effect::Said(reply)) =
+            (first.outcome(), middle.outcome(), last.outcome()) else { return None };
+        if ask.speaker != self.seed.player || !audience.is_subset(&ask.audience)
+            || change.input_kind != Some(CreatorInputKind::Dialogue)
+            || change.practical || change.checked_action.is_some()
+            || !ask.audience.contains(&reply.speaker)
+        {
+            return None;
+        }
+        Some((first.sequence(), &ask.text, &reply.speaker, change))
+    }
+
+    /// A pronoun needs the current exchange. Never hunt through intervening
+    /// topics, changes of speaker or private answers for something to quote.
+    fn prior_duty_topic<'a>(
+        &'a self, speaker: &str, audience: &BTreeSet<String>, kind: DutyQuestion,
+    ) -> Option<DutyTopic<'a>> {
+        let name = &self.state.actors.get(speaker)?.name;
+        for turn in self.receipts().iter().rev().take(6) {
+            let (_, ask, respondent, change) = self.shared_duty_exchange(turn, audience)?;
+            if respondent != speaker || !turn.events().iter().all(|e| audience.is_subset(e.witnesses())) {
+                return None;
+            }
+            let body = ask.trim().strip_suffix('?').unwrap_or_else(|| ask.trim().trim_end_matches(['.', '!']));
+            if !change.gameplay.iter().any(|g| matches!(g.title.as_str(), "Player report" | "Work account" | "Player claim")) {
+                return None;
+            }
+            if duty_followup(body, name).is_some() { continue; }
+            let mut topic = self.duty_topic(body, name)?;
+            topic.kind = kind;
+            return Some(topic);
+        }
+        None
+    }
+
+    fn last_witnessed_duty(&self, speaker: &str, audience: &BTreeSet<String>) -> Option<NamedDutyAccount> {
+        let turn = self.receipts().last()?;
+        let (_, _, respondent, change) = self.shared_duty_exchange(turn, audience)?;
+        if respondent != speaker || !turn.events().iter().all(|e| audience.is_subset(e.witnesses())) {
+            return None;
+        }
+        let source = change.gameplay.iter().find(|g| g.title == "Work account")?.agreement?;
+        let (role, _) = self.division_history().find(|(r, seen)| {
+            seen.contains(&self.seed.player) && audience.is_subset(seen)
+                && r.source == source && r.step == "perform" && r.helper == r.speaker && !r.answer.is_empty()
+        })?;
+        Some(NamedDutyAccount {
+            helper: role.helper.clone(), asks_terms: false, specific_action: true,
+            receipt: Some((source, role.answer.clone())), unconfirmed: None, witnessed: true,
+            alternatives: Some([
+                format!("I watched {} do it.", role.helper),
+                format!("I was right there with {}. I saw it myself.", role.helper),
+            ]),
+        })
+    }
+
+    fn duty_response(
+        &self, speaker: &str, audience: &BTreeSet<String>, draft: &str,
+    ) -> Option<NamedDutyAccount> {
+        let name = &self.state.actors.get(speaker)?.name;
+        let question = draft.strip_suffix('?').unwrap_or_else(|| draft.trim_end_matches(['.', '!']));
+        let followup = duty_followup(question, name);
+        let brief = matches!(followup, Some(DutyQuestion::Source | DutyQuestion::Witness));
+        // The latest reply may have answered a broad question like “What
+        // did Mira actually do?” Follow its verified source, even if there
+        // is no verb or object to parse in the question. A promise is not
+        // a performance. Recheck both audiences before reading the action.
+        if brief {
+            if let Some(account) = self.last_witnessed_duty(speaker, audience) {
+                return Some(account);
+            }
+        }
+        let topic = match followup {
+            Some(kind) => self.prior_duty_topic(speaker, audience, kind)?,
+            None => {
+                let topic = self.duty_topic(question, name)?;
+                if topic.kind == DutyQuestion::Source {
+                    if draft.ends_with('?') || draft.chars().count() > 160 { return None; }
+                    let direct = topic.witnessed(&self.seed.player, audience, self.division_history());
+                    return Some(if direct.witnessed { direct } else { topic.acknowledge() });
+                }
+                topic
+            }
+        };
+        let account = topic.witnessed(&self.seed.player, audience, self.division_history());
+        if account.witnessed { return Some(account); }
+
+        for turn in self.receipts().iter().rev() {
+            let Some((id, claim, listener, _)) = self.shared_duty_exchange(turn, audience) else { continue };
+            if claim.contains('?') || claim.chars().count() > 160 { continue; }
+            let Some(addressee) = self.state.actors.get(listener) else { continue };
+            let body = claim.trim().trim_end_matches(['.', '!']);
+            if self.duty_topic(body, &addressee.name).is_some_and(|report| topic.matches_report(&report)) {
+                let overheard = (listener != speaker).then_some(addressee.name.as_str());
+                return Some(topic.reported(id, claim, overheard, audience.len() > 1, brief));
+            }
+        }
+        Some(account)
+    }
+
+    /// A named helper’s commitment and performance are separate events.
     pub(crate) fn named_duty_account(
         &self,
         speaker: &str,
         audience: &BTreeSet<String>,
         draft: &str,
     ) -> Option<NamedDutyAccount> {
-        let question = draft.trim().strip_suffix('?')?;
-        if question.contains(['?', '.', '!', ';', '"', '“']) || !audience.contains(speaker) {
-            return None;
-        }
-        if let Some(account) = named_performance(
-            question,
-            &self.state.actors.get(speaker)?.name,
-            self.state.actors.iter().filter(|(id, _)| *id != &self.seed.player)
-                .map(|(_, actor)| actor.name.as_str()),
-            &self.seed.player,
-            audience,
-            self.division_history(),
-        ) {
+        if !audience.contains(speaker) { return None; }
+        if let Some(account) = self.duty_response(speaker, audience, draft.trim()) {
             return Some(account);
+        }
+        let question = draft.trim().strip_suffix('?')?;
+        if question.contains(['?', '.', '!', ';', '"', '“']) {
+            return None;
         }
         let terms: Vec<_> = words(question).collect();
         let has = |word: &str| terms.iter().any(|w| w == word);
@@ -3127,7 +3385,7 @@ impl Engine {
         });
         Some(NamedDutyAccount {
             helper: actor.name.clone(), asks_terms, specific_action: false,
-            receipt: quoted, unconfirmed: None,
+            receipt: quoted, unconfirmed: None, alternatives: None, witnessed: false,
         })
     }
 
@@ -8178,18 +8436,33 @@ pub(super) fn accept(
             return Err(Error::Rule);
         }
     }
-    if r.step == "named_account" {
+    if r.named_account() {
         if r.helper_task.is_some() || r.player_task.is_some() || r.choice.is_some()
             || r.recipient.is_some() || reference_reply.is_some() || r.paired_gesture
         {
             return Err(Error::Rule);
         }
         let account = engine.named_duty_account(speaker, audience, original).ok_or(Error::Rule)?;
-        if !account.accepts(r.source, line) { return Err(Error::Rule); }
+        if !account.accepts(r.source, line) {
+            // A saved question could predate recognition of the player's
+            // earlier claim. Only its exact, source-free uncertainty is safe.
+            let legacy = r.source.is_none() && !account.witnessed && account.receipt.is_some()
+                && account.alternatives.is_some()
+                && original.trim().strip_suffix('?')
+                    .and_then(|q| engine.duty_topic(q, &actor.name))
+                    .is_some_and(|topic| topic.kind.replies(&topic.supplied_name, audience.len() > 1)
+                        .iter().any(|choice| choice == line));
+            if !legacy { return Err(Error::Rule); }
+        }
         let mut turn = GameplayTurn::recall(original, recipe);
         turn.social_reply = true;
         turn.reply = Some(line.into());
-        turn.record(CreatorGameplayKind::Lead, "Work account", line, source, r.source);
+        let title = if account.alternatives.is_some() && account.receipt.is_none() {
+            "Player report"
+        } else {
+            "Work account"
+        };
+        turn.record(CreatorGameplayKind::Lead, title, line, source, r.source);
         return Ok(turn);
     }
     if r.step == "recall" {
@@ -9052,7 +9325,7 @@ mod pair_context_tests {
 
 #[cfg(test)]
 mod named_duty_tests {
-    use super::{named_performance, NamedDutyAccount, WorkDivisionView};
+    use super::{duty_followup, DutyTopic, NamedDutyAccount, WorkDivisionView};
     use std::collections::BTreeSet;
 
     fn duty(action: &str, reply: &str) -> WorkDivisionView {
@@ -9075,8 +9348,102 @@ mod named_duty_tests {
         audience: &BTreeSet<String>,
         history: impl IntoIterator<Item = (&'a WorkDivisionView, &'a BTreeSet<String>)>,
     ) -> Option<NamedDutyAccount> {
-        named_performance(text, "Jo Reed", ["Mira Lake", "Jo Reed", "Kai"].into_iter(),
-            "player", audience, history.into_iter())
+        Some(topic(text)?.witnessed("player", audience, history.into_iter()))
+    }
+
+    fn topic(text: &str) -> Option<DutyTopic<'static>> {
+        DutyTopic::parse(text, "Jo Reed", ["Mira Lake", "Jo Reed", "Kai"].into_iter())
+    }
+
+    #[test]
+    fn reports_link_only_to_the_players_words() {
+        let query = topic("Did you see Mira turn the drawing yourself").unwrap();
+        for words in [
+            "Mira told me she turned the drawing toward me",
+            "I saw Mira Lake rotate the drawing toward me",
+            "Jo, I heard Mira turned the drawing",
+            "I heard that Mira turned the drawing",
+            "Mira said that she turned the drawing",
+            "Mira rotated the drawing",
+        ] {
+            let report = topic(words).unwrap();
+            assert!(query.matches_report(&report), "{words}");
+            let heard = query.reported(10, words, None, false, false);
+            assert!(!heard.witnessed);
+            for line in heard.alternatives.as_ref().unwrap() {
+                assert!(line.contains(words));
+                assert!(line.contains("You"));
+                assert!(heard.accepts(Some(10), line));
+                assert!(!heard.accepts(None, line));
+                assert!(!heard.accepts(Some(11), line));
+            }
+            assert!(!heard.accepts(Some(10), &format!("Mira said, “{words}”")));
+            assert!(!heard.accepts(Some(10), "I saw her turn it myself."));
+            let reply = report.acknowledge();
+            assert!(reply.receipt.is_none());
+            for line in reply.alternatives.as_ref().unwrap() {
+                assert!(reply.accepts(None, line));
+                assert!(!reply.accepts(Some(10), line));
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_objects_and_leading_questions_cannot_supply_evidence() {
+        let query = topic("Were you there when Mira rotated the drawing").unwrap();
+        for text in [
+            "Did Mira turn the drawing", "Did you see Mira turn the drawing",
+            "If Mira turned the drawing", "I didn't see Mira turn the drawing",
+            "Mira never turned the drawing", "Mira almost turned the drawing",
+            "I heard Mira turned the drawing and then left", "I heard Mira turned the drawing?",
+            "I saw Mira turn the drawing board", "Mira turned the map", "Kai rotated the drawing",
+            "I saw Mira fold the drawing", "Mira told me Kai turned the drawing",
+            "Mira told me she might turn the drawing", "Mira turned the drawing unless I’m mistaken",
+        ] {
+            assert!(!topic(text).is_some_and(|claim| query.matches_report(&claim)), "{text}");
+        }
+        let audience = people(&["listener"]);
+        let visible = people(&["player", "listener", "helper"]);
+        let act = duty("rotate the drawing toward me", "I rotated the drawing toward you.");
+        let known = query.witnessed("player", &audience, [(&act, &visible)].into_iter());
+        assert!(known.witnessed);
+        for line in known.alternatives.as_ref().unwrap() {
+            assert!(known.accepts(Some(act.source), line));
+            assert!(!known.accepts(Some(10), line));
+            assert!(line.contains(&act.answer));
+        }
+        assert!(!known.accepts(Some(act.source), "I only heard that from you."));
+    }
+
+    #[test]
+    fn an_overheard_report_names_the_recipient_and_brief_answers_keep_the_source() {
+        let topic = topic("Did you see Mira turn the drawing").unwrap();
+        for brief in [false, true] {
+            let heard = topic.reported(17, "Mira turned the drawing.", Some("Kai"), false, brief);
+            for line in heard.alternatives.as_ref().unwrap() {
+                assert!(line.contains("Kai"));
+                assert!(!line.contains("told me"));
+                assert_eq!(line.contains("Mira turned the drawing."), !brief);
+                assert!(heard.accepts(Some(17), line));
+                assert!(!heard.accepts(Some(18), line));
+            }
+            let public = topic.reported(17, "Mira turned the drawing.", None, true, brief);
+            assert!(public.alternatives.unwrap().iter().all(|line| !line.contains("didn’t see")));
+        }
+    }
+
+    #[test]
+    fn short_source_questions_need_a_specific_topic() {
+        for ask in [
+            "How do you know", "Jo, who told you that", "Who told you about it",
+            "Did you actually see that or did someone tell you", "Did you see it yourself",
+        ] {
+            assert!(duty_followup(ask, "Jo Reed").is_some(), "{ask}");
+            assert!(topic(ask).is_none());
+        }
+        for other in ["Who told you about the door", "How do you know about the map", "Did you see it and run"] {
+            assert!(duty_followup(other, "Jo Reed").is_none(), "{other}");
+        }
     }
 
     #[test]
@@ -9142,6 +9509,10 @@ mod named_duty_tests {
         ] {
             let got = ask(query, &audience, [(&next, &visible), (&first, &visible)]).unwrap();
             assert_eq!(got.receipt, Some((20, next.answer.clone())), "{query}");
+            for line in got.alternatives.unwrap() {
+                assert!(!line.starts_with("I saw it"));
+                assert!(line.contains(&next.answer));
+            }
         }
         next.helper_task = "turn the map".into();
         let got = ask("Which way did Mira turn the map", &audience, [(&next, &visible), (&first, &visible)]).unwrap();
@@ -9176,7 +9547,6 @@ mod named_duty_tests {
             "Did Mira turn the card, then leave", "What direction did Mira inspect the card"] {
             assert!(ask(invalid, &audience, []).is_none(), "{invalid}");
         }
-        assert!(named_performance(query, "Jo Reed", ["Mira Lake", "Mira Dale"].into_iter(),
-            "player", &audience, std::iter::empty()).is_none());
+        assert!(DutyTopic::parse(query, "Jo Reed", ["Mira Lake", "Mira Dale"].into_iter()).is_none());
     }
 }

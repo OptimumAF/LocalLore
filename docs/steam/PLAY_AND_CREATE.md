@@ -18,7 +18,7 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Separate holding from owning.** Tell Sol “Fern says she owns the swatch, but Pip says it belongs to him.” Ask “Who has it?” Then try “Pip says Sol has the swatch.” You can come back to “Who owns the swatch?” The two questions can have different answers.
 
-**Ask who did it.** Try “Fern told me Pip hid the swatch” followed by “Pip says Fern hid it.” Ask who hid it, what Sol saw, or whose account you believed. Use names when a pronoun could mean more than one person. In an indirect report like “Fern says she hid it,” “she” means Fern.
+**Ask who did it.** Try “Fern told me Pip hid the swatch” followed by “Pip says Fern hid it.” Ask Sol “Did Pip see it?” to check the source, or “Did you see that yourself?” to check what Sol witnessed. You can say “I think Fern hid it” without taking Pip’s side on anything else. Use names when a pronoun could mean more than one person. In an indirect report like “Fern says she hid it,” “she” means Fern.
 
 **Check a promise.** Open Tools → Relationships to see who promised to act when the record identifies them. Choose **View exchange**, or compare **Original agreement** and **Latest change** if the terms changed. If an older promise could belong to more than one character, look under **Unmatched agreements**. Inventory still shows the recorded holder of a borrowed item when two people share a name.
 

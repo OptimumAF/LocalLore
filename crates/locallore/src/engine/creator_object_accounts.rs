@@ -68,7 +68,9 @@ impl ObjectClaim {
             Transfer { from, to } if to == who => {
                 format!("they got the {item} from {}", target(from, listener))
             }
-            Owner(owner) if owner == who => format!("the {item} belongs to them"),
+            Owner(owner) if owner == who => {
+                return format!("{who} claimed the {item} as their own")
+            }
             Holder(holder) if holder == who => format!("they had the {item}"),
             Action { actor, verb } if actor == who => format!("they {verb} the {item}"),
             _ => self.statement(listener),
@@ -115,6 +117,18 @@ fn contrast(pair: &Pair<'_, ObjectClaim>, listener: &str) -> String {
     let [a, b] = pair.0;
     if a.direct || b.direct || a.report.teller == listener || b.report.teller == listener {
         return format!("{} {}", a.account(listener), b.account(listener));
+    }
+    let one = &a.report.teller;
+    let two = &b.report.teller;
+    let item = &a.report.object;
+    match (&a.report.fact,&b.report.fact) {
+        (Owner(x),Owner(y)) if x==one && y==two =>
+            return format!("You said {one} and {two} each claim the {item} as their own."),
+        (Action {actor:x,verb},Action {actor:y,..}) if x==two && y==one =>
+            return format!("As you heard it, {one} and {two} each say the other {verb} the {item}."),
+        (Transfer{from,to},Transfer{from:other,to:receiver}) if from==other && from==one && receiver==two =>
+            return format!("As you tell it, {one} says they handed the {item} to {}. But {two} claims to have received it from {one}.",target(to,listener)),
+        _=>{}
     }
     format!(
         "From what you said, {}. {}.",
@@ -350,8 +364,16 @@ fn answer(
                 REPORT,
                 same.sources(),
                 [
-                    format!("Both accounts now say {what}."),
-                    format!("The accounts agree on this much. Both say {what}."),
+                    if reported {
+                        format!("That changes things. Both accounts now say {what}.")
+                    } else {
+                        format!("The two versions agree that {what}.")
+                    },
+                    if reported {
+                        format!("That clears up the disagreement. Both accounts say {what}.")
+                    } else {
+                        format!("Both say {what}. That’s what I know from you.")
+                    },
                 ],
             );
         }
@@ -437,7 +459,7 @@ fn answer(
                             "You mentioned {old} earlier. You’re saying you believe {name} now."
                         ),
                         format!(
-                            "You mentioned {old} before. This time you’re taking {name} seriously."
+                            "You mentioned {old} earlier. Now you believe {name} about the {item}."
                         ),
                     ]
                 } else {
@@ -475,10 +497,14 @@ fn answer(
     }
     let summary = contrast(&pair, listener);
     let hint = match &latest.report.fact {
+        Action { .. } if !pair.0.iter().any(|a| a.direct) => {
+            "I can’t tell who did it from those accounts alone."
+        }
         Action { .. } | Transfer { .. } | Holder(_) => {
             "They could be talking about different moments."
         }
-        Owner(_) => latest.report.check(),
+        Owner(_) if reported => "I’d ask each of them what makes it theirs.",
+        Owner(_) => "Those claims alone don’t establish who owns it.",
     };
     let end = if reported && !asking {
         "What do you make of that?"
@@ -511,7 +537,8 @@ fn answer(
     }
     let other = if asking || !reported {
         match &latest.report.fact {
-            Owner(_) => "What makes each of them think it belongs to that person?",
+            Owner(_) if reported => "What proof could each of them show you?",
+            Owner(_) => "Having it doesn’t settle who owns it.",
             Holder(_) => "Someone else might own it.",
             Transfer { .. } => "I’d check with the person who received it.",
             Action { .. } => "Did either of them have a clear view?",
@@ -691,6 +718,56 @@ pub(super) fn resolve(
             return Some(answer);
         }
         let entry = h.latest()?;
+        if source_question(&text)
+            && !matches!(
+                text.trim_end_matches('?'),
+                "who did what" | "what did they say"
+            )
+        {
+            if let Some(pair) = h.pair() {
+                let [a, b] = pair.0;
+                let lines = if a.direct || b.direct {
+                    let (direct, other) = if a.direct { (a, b) } else { (b, a) };
+                    let seen = direct.account(listener);
+                    let name = &other.report.teller;
+                    [
+                        format!("{seen} For {name}’s version, I’m going by what you said."),
+                        format!("{seen} You’re the one I heard {name}’s account from."),
+                    ]
+                } else {
+                    let item = &entry.report.object;
+                    let versions = contrast(&pair, listener);
+                    [
+                        format!("I know both versions about the {item} through you."),
+                        format!("I’m relying on what you said. {versions}"),
+                    ]
+                };
+                return response(CONTRAST, pair.sources(), lines);
+            }
+        }
+        if !entry.direct
+            && h.pair().is_none()
+            && h.agreement().is_none()
+            && matches!(
+                text.trim_end_matches('?'),
+                "did you see it"
+                    | "did you see that"
+                    | "did you see it yourself"
+                    | "did you see that yourself"
+                    | "did you actually see that"
+                    | "were you there"
+            )
+        {
+            let line = entry.account(listener);
+            return response(
+                REPORT,
+                entry.source.into_iter().collect(),
+                [
+                    format!("I can’t confirm it firsthand. {line}"),
+                    format!("{line} I can’t vouch for it firsthand."),
+                ],
+            );
+        }
         if let Some(missing) = ["ownership", "possession", "handoff"]
             .into_iter()
             .find(|kind| {
@@ -757,6 +834,17 @@ mod object_account_tests {
             object: "map".into(),
             fact,
         }
+    }
+
+    #[test]
+    fn self_claims_name_both_people_and_leave_ownership_unsettled() {
+        let mut h = Accounts::default();
+        h.add(claim(0, Owner(CAST[0].into())), Some(1), false);
+        h.add(claim(2, Owner(CAST[2].into())), Some(4), false);
+        let reply = answer(&h, LISTENER, None, None, false, true).unwrap();
+        assert!(reply.lines.iter().all(|line| line
+            .contains("Mira Day and Kai Hall each claim the map as their own")
+            && !line.contains("belongs to them")));
     }
 
     #[test]

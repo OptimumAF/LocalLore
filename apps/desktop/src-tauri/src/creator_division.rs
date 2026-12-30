@@ -1851,6 +1851,114 @@ pub(super) fn recent_question(
     Some((format!("Open scene: {wire}"), None))
 }
 
+fn named_account(
+    account: &locallore::engine::NamedDutyAccount,
+    speaker: &str,
+    draft: &str,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<(String, Option<u64>)> {
+    let name = &account.helper;
+    let (line, source) = match (&account.receipt, &account.unconfirmed) {
+        (Some((source, answer)), _) => {
+            let perspective = ask_model(
+                format!("As {speaker} answer {}. You heard {name} say {}. Should you stress that you heard it yourself (witness), or simply quote the speaker (quote)?", json!(draft), json!(answer)),
+                "voice", &["witness", "quote"], 14, &mut generate,
+            )?;
+            let line = match perspective.as_str() {
+                "witness" => format!("I heard {name} say, “{answer}”"),
+                "quote" => format!("{name} said, “{answer}”"),
+                _ => return None,
+            };
+            (line, Some(*source))
+        }
+        (None, Some(lines)) => {
+            let choice = ask_model(
+                format!("As {speaker}, choose the reply that sounds most natural to you. The visitor asks {}. Your only answers are 0: {} or 1: {}.", json!(draft), json!(lines[0]), json!(lines[1])),
+                "answer", &["0", "1"], 14, &mut generate,
+            )?;
+            let line = match choice.as_str() {
+                "0" => &lines[0],
+                "1" => &lines[1],
+                _ => return None,
+            };
+            (line.clone(), None)
+        }
+        (None, None) => {
+            let subject = if account.asks_terms { "what was agreed" } else { "whether the work actually happened" };
+            // A three-word admission of uncertainty is a complete answer.
+            let line = utter_with_minimum(
+                format!("As {speaker} reply to {}. You can't verify {subject} for {name}. Answer briefly in first person beginning I don't know. Refer to {name} without inventing any task or result.",json!(draft)),
+                2, &mut generate,
+            )?;
+            // Keep the speaker's standalone uncertainty. A possible next
+            // step after it is neither a witnessed fact nor an agreement.
+            let answer = line.split([',', ';', '—', '.', '!']).next()?.trim();
+            let line = if ["i don't know", "i don’t know", "i can't say", "i’m not sure"]
+                .iter().any(|s| answer.eq_ignore_ascii_case(s))
+            {
+                format!("{answer}.")
+            } else {
+                line
+            };
+            (line, None)
+        }
+    };
+    let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
+        "division":{"step":"named_account","source":source}});
+    Some((format!("Open scene: {wire}"), source))
+}
+
+#[cfg(test)]
+mod named_account_tests {
+    use super::*;
+    use locallore::engine::NamedDutyAccount;
+
+    #[test]
+    fn named_account_limits_unconfirmed_answers_to_engine_choices() {
+        let lines = ["I can’t confirm that turn.".to_owned(), "I don’t know which way.".to_owned()];
+        let account = NamedDutyAccount {
+            helper: "Inez Vale".into(),
+            asks_terms: false,
+            specific_action: true,
+            receipt: None,
+            unconfirmed: Some(lines.clone()),
+        };
+        let draft = "Which way did Inez turn the map?";
+        for (index, expected) in lines.iter().enumerate() {
+            let (text, source) = named_account(&account, "Jo", draft, |request| {
+                assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
+                Ok(json!({"answer": index.to_string()}).to_string())
+            })
+            .unwrap();
+            assert_eq!(source, None);
+            let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+            assert_eq!(wire["original"], draft);
+            assert_eq!(wire["line"].as_str(), Some(expected.as_str()));
+            assert_eq!(wire["division"], json!({"step":"named_account","source":null}));
+        }
+        for raw in [r#"{"answer":"I saw her turn it to the left."}"#, r#"{"answer":"2"}"#, "{}"] {
+            assert!(named_account(&account, "Jo", draft, |_| Ok(raw.into())).is_none());
+        }
+    }
+
+    #[test]
+    fn named_account_keeps_witnessed_words_and_source() {
+        let account = NamedDutyAccount {
+            helper: "Inez Vale".into(),
+            asks_terms: false,
+            specific_action: true,
+            receipt: Some((29, "I turned the map toward the door.".into())),
+            unconfirmed: None,
+        };
+        let draft = "Which way did Inez turn the map?";
+        let (text, source) = named_account(&account, "Jo", draft, |_| Ok(json!({"voice":"quote"}).to_string())).unwrap();
+        assert_eq!(source, Some(29));
+        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+        assert_eq!(wire["line"], "Inez Vale said, “I turned the map toward the door.”");
+        assert_eq!(wire["division"], json!({"step":"named_account","source":29}));
+    }
+}
+
 /// Asking whether a question arrived is not an invitation to answer it.
 /// Match the person in the room, but use only this listener's receipts.
 pub(super) fn question_receipt(
@@ -1862,51 +1970,15 @@ pub(super) fn question_receipt(
     if body.contains(['?', '!', '.', ';', '"', '“', '\n']) {
         return None;
     }
+    if let Some(account) = &scene.named_duty {
+        return named_account(account, &scene.speaker, draft, generate);
+    }
     let words = named_parties::tokens(body);
     let mut query = words.iter().map(String::as_str).collect::<Vec<_>>();
     if let Some(name) = scene.speaker.split_whitespace().next() {
         if query.first().is_some_and(|s| s.eq_ignore_ascii_case(name)) {
             query.remove(0);
         }
-    }
-    if let Some(account) = &scene.named_duty {
-        let name = &account.helper;
-        let (line, source) = match &account.receipt {
-            Some((source, answer)) => {
-                let perspective = ask_model(
-                    format!("As {} answer {}. You heard {name} say {}. Should you stress that you heard it yourself (witness), or simply quote the speaker (quote)?", scene.speaker,json!(draft), json!(answer)),
-                    "voice", &["witness", "quote"], 14, &mut generate,
-                )?;
-                let line = match perspective.as_str() {
-                    "witness" => format!("I heard {name} say, “{answer}”"),
-                    "quote" => format!("{name} said, “{answer}”"),
-                    _ => return None,
-                };
-                (line, Some(*source))
-            }
-            None => {
-                let subject = if account.asks_terms { "what was agreed" } else { "whether the work actually happened" };
-                // A three-word admission of uncertainty is a complete answer.
-                let line = utter_with_minimum(
-                    format!("As {} reply to {}. You can't verify {subject} for {name}. Answer briefly in first person beginning I don't know. Refer to {name} without inventing any task or result.",scene.speaker,json!(draft)),
-                    2, &mut generate,
-                )?;
-                // Keep the speaker's standalone uncertainty. A possible next
-                // step after it is neither a witnessed fact nor an agreement.
-                let answer = line.split([',', ';', '—', '.', '!']).next()?.trim();
-                let line = if ["i don't know", "i don’t know", "i can't say", "i’m not sure"]
-                    .iter().any(|s| answer.eq_ignore_ascii_case(s))
-                {
-                    format!("{answer}.")
-                } else {
-                    line
-                };
-                (line, None)
-            }
-        };
-        let wire = json!({"act":"respond","original":draft,"basis":draft,"line":line,
-            "division":{"step":"named_account","source":source}});
-        return Some((format!("Open scene: {wire}"),source));
     }
     let ask = query.iter().position(|s| matches!(*s, "ask" | "asked"))?;
     if !matches!(query.first()?, &"did" | &"has" | &"what") || ask < 2

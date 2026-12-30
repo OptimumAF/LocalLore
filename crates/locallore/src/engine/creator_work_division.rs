@@ -10,7 +10,168 @@ use crate::engine::creator_scene_position::view_checks::{
 pub struct NamedDutyAccount {
     pub helper: String,
     pub asks_terms: bool,
+    /// Only these questions have been checked as a complete, single action query.
+    pub specific_action: bool,
     pub receipt: Option<(u64, String)>,
+    /// Exact alternatives when the current audience has no matching account.
+    pub unconfirmed: Option<[String; 2]>,
+}
+
+impl NamedDutyAccount {
+    fn accepts(&self, source: Option<u64>, line: &str) -> bool {
+        match &self.receipt {
+            Some((prior, answer)) => source == Some(*prior)
+                && line.strip_suffix(&format!("“{answer}”")).is_some_and(|intro| {
+                    let who = intro.trim_end_matches([',', ':', ' ']);
+                    who == format!("{} said", self.helper) || who == format!("I heard {} say", self.helper)
+                }),
+            None => source.is_none() && self.unconfirmed.as_ref().map_or_else(
+                || unknown_account(line),
+                |options| options.iter().any(|option| option == line),
+            ),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DutyQuestion {
+    Direction,
+    Witness,
+    Action,
+}
+
+impl DutyQuestion {
+    fn replies(self, name: &str, group: bool) -> [String; 2] {
+        if group {
+            return ["I can’t answer that here.".into(), "I’d leave that for another conversation.".into()];
+        }
+        match self {
+            Self::Direction => [
+                format!("I’m not sure which way. I’d ask {name}."),
+                "I can’t say which way.".into(),
+            ],
+            Self::Witness => [
+                "I can’t say I saw that.".into(),
+                "I didn’t see that myself.".into(),
+            ],
+            Self::Action => [
+                format!("I’m not sure. I’d ask {name}."),
+                "I can’t say for sure.".into(),
+            ],
+        }
+    }
+
+    // None means an unrelated task. Stop on a plausible but ambiguous
+    // match rather than quoting an older performance as the latest one.
+    fn match_task(self, verb: &str, object: &str, role: &WorkDivisionView) -> Option<bool> {
+        let task = normalized(Engine::work_action_for_helper(&role.helper_task, &role.helper));
+        let (action, rest) = task.split_once(' ')?;
+        let turning = matches!(verb, "turn" | "rotate") && matches!(action, "turn" | "rotate");
+        if verb != action && !turning { return None; }
+        let target = rest.strip_prefix("the ").or_else(|| rest.strip_prefix("a "))
+            .or_else(|| rest.strip_prefix("an ")).unwrap_or(rest);
+        let tail = target.strip_prefix(object)?;
+        if tail.is_empty() {
+            return Some(!matches!(self, Self::Direction));
+        }
+        let destination = tail.strip_prefix(' ')?;
+        if !turning && !matches!(verb, "move" | "point" | "face" | "orient") {
+            return Some(verb == "hold" && matches!(destination, "steady" | "still" | "upright"));
+        }
+        let parts = destination.split_whitespace().collect::<Vec<_>>();
+        Some(matches!(parts.as_slice(),
+            ["toward" | "towards" | "to", place @ ..] if !place.is_empty()
+                && !place.iter().any(|w| matches!(*w, "and" | "or" | "then" | "but" | "instead"))
+        ) || matches!(parts.as_slice(),
+            ["left" | "right" | "up" | "down" | "clockwise" | "counterclockwise"]
+            | ["my" | "your", "way"]
+        ))
+    }
+}
+
+// Resolve the grammatical subject before looking for work. An unanswered
+// question and a private exchange give this audience the same options.
+fn named_performance<'a>(
+    question: &str,
+    speaker: &str,
+    names: impl Iterator<Item = &'a str>,
+    player: &str,
+    audience: &BTreeSet<String>,
+    history: impl Iterator<Item = (&'a WorkDivisionView, &'a BTreeSet<String>)>,
+) -> Option<NamedDutyAccount> {
+    let question = if let Some((body, address)) = question.split_once(',') {
+        if address.trim().eq_ignore_ascii_case(speaker)
+            || speaker.split_whitespace().next().is_some_and(|first| address.trim().eq_ignore_ascii_case(first))
+        {
+            body.trim()
+        } else {
+            after_helper_name(question, speaker)?.trim()
+        }
+    } else {
+        question
+    };
+    if !question.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’')) {
+        return None;
+    }
+    let lower = question.to_lowercase();
+    let tokens = lower.split_whitespace().collect::<Vec<_>>();
+    let (kind, rest) = match tokens.as_slice() {
+        ["which" | "what", "way" | "direction", "did", rest @ ..] => (DutyQuestion::Direction, rest),
+        ["did", "you", "see" | "watch", rest @ ..] => (DutyQuestion::Witness, rest),
+        ["did", rest @ ..] => (DutyQuestion::Action, rest),
+        _ => return None,
+    };
+    let at = rest.iter().position(|term| matches!(*term,
+        "turn" | "rotate" | "move" | "point" | "face" | "orient" | "lift" | "inspect"
+        | "check" | "hold" | "show" | "fold" | "open" | "close"
+    ))?;
+    let (name, action) = rest.split_at(at);
+    let name = name.strip_suffix(&["actually"]).unwrap_or(name);
+    let [verb, "the", object @ ..] = action else { return None };
+    // A proposed direction in a question is not evidence. Look up the
+    // action itself and use only the actual words of its shared receipt.
+    let object = match object {
+        [target @ .., "left" | "right" | "clockwise" | "counterclockwise"]
+        | [target @ .., "toward" | "towards", "me" | "you"]
+            if matches!(*verb, "turn" | "rotate" | "move" | "point" | "face" | "orient") => target,
+        _ => object,
+    };
+    if name.is_empty() || matches!(name[0], "you" | "i" | "they" | "he" | "she")
+        || matches!(kind, DutyQuestion::Direction) && !matches!(*verb, "turn" | "rotate" | "move" | "point" | "face" | "orient")
+        || !(1..=3).contains(&object.len())
+        || object.iter().any(|word| matches!(*word,
+            "and" | "then" | "but" | "or" | "if" | "when" | "before" | "after" | "for"
+            | "over" | "toward" | "towards" | "to" | "in" | "on" | "at" | "with" | "now" | "again"
+            | "i" | "you" | "it" | "thing" | "one" | "other" | "please" | "instead"))
+    {
+        return None;
+    }
+    let mut helpers = names.filter(|person| {
+        let full = person.to_lowercase();
+        full.split_whitespace().eq(name.iter().copied())
+            || name.len() == 1 && full.split_whitespace().next() == Some(name[0])
+    });
+    let helper = helpers.next()?;
+    if helpers.next().is_some() || helper == speaker { return None; }
+
+    // A private repetition cannot mask an earlier, shared performance.
+    let object = object.join(" ");
+    let receipt = history
+        .filter(|(_, seen)| seen.contains(player) && audience.is_subset(seen))
+        .map(|(entry, _)| entry)
+        .filter(|entry| entry.step == "perform" && entry.speaker == helper && entry.helper == helper)
+        .find_map(|entry| kind.match_task(verb, &object, entry).map(|exact| (entry, exact)))
+        .and_then(|(entry, exact)| (exact && !entry.answer.is_empty()).then_some(entry))
+        .map(|entry| (entry.source, entry.answer.clone()));
+    let supplied_name = helper.split_whitespace().take(name.len()).collect::<Vec<_>>().join(" ");
+    let unconfirmed = receipt.is_none().then(|| kind.replies(&supplied_name, audience.len() > 1));
+    Some(NamedDutyAccount {
+        helper: if receipt.is_some() { helper.to_owned() } else { supplied_name },
+        asks_terms: false,
+        specific_action: true,
+        receipt,
+        unconfirmed,
+    })
 }
 
 fn supposes_waiting(question: &[String], recipe: CreatorRecipe) -> bool {
@@ -2911,6 +3072,17 @@ impl Engine {
         if question.contains(['?', '.', '!', ';', '"', '“']) || !audience.contains(speaker) {
             return None;
         }
+        if let Some(account) = named_performance(
+            question,
+            &self.state.actors.get(speaker)?.name,
+            self.state.actors.iter().filter(|(id, _)| *id != &self.seed.player)
+                .map(|(_, actor)| actor.name.as_str()),
+            &self.seed.player,
+            audience,
+            self.division_history(),
+        ) {
+            return Some(account);
+        }
         let terms: Vec<_> = words(question).collect();
         let has = |word: &str| terms.iter().any(|w| w == word);
         if !has("what") || !terms.iter().any(|w| matches!(w.as_str(), "did" | "had" | "has" | "was"))
@@ -2953,7 +3125,10 @@ impl Engine {
                     .then(|| (latest.source, latest.answer.clone()))
             }
         });
-        Some(NamedDutyAccount { helper: actor.name.clone(), asks_terms, receipt: quoted })
+        Some(NamedDutyAccount {
+            helper: actor.name.clone(), asks_terms, specific_action: false,
+            receipt: quoted, unconfirmed: None,
+        })
     }
 
     fn division_history(&self) -> impl Iterator<Item = (&WorkDivisionView, &BTreeSet<String>)> {
@@ -8009,16 +8184,8 @@ pub(super) fn accept(
         {
             return Err(Error::Rule);
         }
-        let NamedDutyAccount { helper: name, receipt, .. } = engine.named_duty_account(speaker, audience, original).ok_or(Error::Rule)?;
-        let valid = match receipt {
-            Some((prior, words)) => r.source == Some(prior) &&
-                line.strip_suffix(&format!("“{words}”")).is_some_and(|intro| {
-                    let who = intro.trim_end_matches([',', ':', ' ']);
-                    who == format!("{name} said") || who == format!("I heard {name} say")
-                }),
-            None => r.source.is_none() && unknown_account(line),
-        };
-        if !valid { return Err(Error::Rule); }
+        let account = engine.named_duty_account(speaker, audience, original).ok_or(Error::Rule)?;
+        if !account.accepts(r.source, line) { return Err(Error::Rule); }
         let mut turn = GameplayTurn::recall(original, recipe);
         turn.social_reply = true;
         turn.reply = Some(line.into());
@@ -8880,5 +9047,136 @@ mod pair_context_tests {
         ] {
             assert!(!addressed_work_aside(query, helper), "{query}");
         }
+    }
+}
+
+#[cfg(test)]
+mod named_duty_tests {
+    use super::{named_performance, NamedDutyAccount, WorkDivisionView};
+    use std::collections::BTreeSet;
+
+    fn duty(action: &str, reply: &str) -> WorkDivisionView {
+        WorkDivisionView {
+            relay: None, relay_intent: None, cover_line: None, shift: None,
+            source: 12, origin: 2, step: "perform".into(),
+            speaker: "Mira Lake".into(), helper: "Mira Lake".into(),
+            helper_task: action.into(), player_task: "block the light".into(),
+            answer: reply.into(), recipient: None, recipient_location: None,
+            recipient_here: false, choice: None, condition: None, trial_reference: None,
+        }
+    }
+
+    fn people(ids: &[&str]) -> BTreeSet<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    fn ask<'a>(
+        text: &str,
+        audience: &BTreeSet<String>,
+        history: impl IntoIterator<Item = (&'a WorkDivisionView, &'a BTreeSet<String>)>,
+    ) -> Option<NamedDutyAccount> {
+        named_performance(text, "Jo Reed", ["Mira Lake", "Jo Reed", "Kai"].into_iter(),
+            "player", audience, history.into_iter())
+    }
+
+    #[test]
+    fn private_performance_and_no_performance_give_the_same_answer_and_no_link() {
+        let private = people(&["player", "helper"]);
+        let audience = people(&["listener"]);
+        let role = duty("rotate the drawing toward me", "I rotated the drawing toward you.");
+        for query in [
+            "Which way did Mira turn the drawing",
+            "Jo, what direction did Mira rotate the drawing",
+            "Jo Reed, did you watch Mira turn the drawing",
+            "Did you see Mira Lake turn the drawing",
+            "Did Mira turn the drawing",
+        ] {
+            let unknown = ask(query, &audience, []).unwrap();
+            assert_eq!(ask(query, &audience, [(&role, &private)]), Some(unknown.clone()));
+            assert!(unknown.receipt.is_none());
+            for line in unknown.unconfirmed.as_ref().unwrap() {
+                assert!(unknown.accepts(None, line));
+                assert!(!unknown.accepts(Some(role.source), line));
+                assert!(!line.contains("toward"));
+            }
+            assert!(!unknown.accepts(None, "I don’t know, but she turned it toward you."));
+            assert!(!unknown.accepts(Some(role.source), "Mira Lake said, “I rotated the drawing toward you.”"));
+        }
+    }
+
+    #[test]
+    fn a_shared_performance_survives_a_later_private_change_and_needs_the_exact_quote() {
+        let visible = people(&["player", "helper", "listener"]);
+        let private = people(&["player", "helper"]);
+        let audience = people(&["listener"]);
+        let role = duty("rotate the small paper drawing to the left", "I rotated the small paper drawing to the left.");
+        let mut later = duty("turn the small paper drawing right", "I turned the small paper drawing right.");
+        later.source = 27;
+        let query = "Which way did Mira turn the small paper drawing";
+        let known = ask(query, &audience, [(&later, &private), (&role, &visible)]).unwrap();
+        assert_eq!(known.receipt, Some((role.source, role.answer.clone())));
+        assert!(known.unconfirmed.is_none());
+        let quote = format!("I heard Mira Lake say, “{}”", role.answer);
+        assert!(known.accepts(Some(role.source), &quote));
+        assert!(!known.accepts(Some(later.source), &quote));
+        assert!(!known.accepts(Some(role.source), &format!("Mira Lake said, “{}”", later.answer)));
+        let group = people(&["listener", "guest"]);
+        let missing = ask(query, &group, [(&role, &visible)]).unwrap();
+        assert_eq!(missing, ask(query, &group, []).unwrap());
+        assert_eq!(missing.unconfirmed.as_ref().unwrap()[0], "I can’t answer that here.");
+        assert!(!missing.accepts(Some(role.source), &quote));
+    }
+
+    #[test]
+    fn a_newer_shared_direction_beats_an_older_one_even_with_a_named_destination() {
+        let visible = people(&["player", "helper", "listener"]);
+        let audience = people(&["listener"]);
+        let first = duty("turn the map to the left", "I turned the map to the left.");
+        let mut next = duty("rotate the map toward the door", "I rotated the map toward the door.");
+        next.source = 20;
+        for query in [
+            "Which way did Mira turn the map",
+            "Did Mira turn the map left",
+            "Did Mira turn the map, Jo",
+            "Did Mira actually turn the map toward me",
+        ] {
+            let got = ask(query, &audience, [(&next, &visible), (&first, &visible)]).unwrap();
+            assert_eq!(got.receipt, Some((20, next.answer.clone())), "{query}");
+        }
+        next.helper_task = "turn the map".into();
+        let got = ask("Which way did Mira turn the map", &audience, [(&next, &visible), (&first, &visible)]).unwrap();
+        assert!(got.receipt.is_none());
+        let lamp = duty("hold the lamp steady", "I held the lamp steady.");
+        let got = ask("Did you see Mira hold the lamp", &audience, [(&lamp, &visible)]).unwrap();
+        assert_eq!(got.receipt, Some((lamp.source, lamp.answer)));
+    }
+
+    #[test]
+    fn duty_questions_require_the_right_helper_action_object_and_completion() {
+        let visible = people(&["player", "listener", "helper"]);
+        let audience = people(&["listener"]);
+        let query = "Did Mira turn the card";
+        for action in ["turn the card holder", "turn the card over", "turn the card and wave",
+            "turn the card toward me then leave", "fold the card"] {
+            let role = duty(action, "I finished.");
+            assert!(ask(query, &audience, [(&role, &visible)]).unwrap().receipt.is_none(), "{action}");
+        }
+        let mut role = duty("fold the old card", "I folded the old card.");
+        let check = "Did you see Mira fold the old card";
+        assert!(ask(check, &audience, [(&role, &visible)]).unwrap().receipt.is_some());
+        role.step = "accept".into();
+        assert!(ask(check, &audience, [(&role, &visible)]).unwrap().receipt.is_none());
+        role.step = "perform".into();
+        role.speaker = "Kai".into();
+        assert!(ask(check, &audience, [(&role, &visible)]).unwrap().receipt.is_none());
+        for invalid in ["Did Mira turn the card and leave", "Did Mira read the card",
+            "Did Mira turn it", "Who did Mira ask to turn the card",
+            "Jo, did Kai ask Mira to turn the card", "Kai, did Mira turn the card",
+            "Did Jo turn the card", "Did you turn the card", "Did Mira turn the card over",
+            "Did Mira turn the card, then leave", "What direction did Mira inspect the card"] {
+            assert!(ask(invalid, &audience, []).is_none(), "{invalid}");
+        }
+        assert!(named_performance(query, "Jo Reed", ["Mira Lake", "Mira Dale"].into_iter(),
+            "player", &audience, std::iter::empty()).is_none());
     }
 }

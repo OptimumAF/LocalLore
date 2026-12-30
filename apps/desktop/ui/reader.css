@@ -524,10 +524,9 @@
 }
 
 .authored-reader .reader-latest-source[hidden],
-.authored-reader:not(:has(.reader-turn-response [data-reader-source]))
-    .reader-latest-source,
-.authored-reader:not(:has(.reader-turn-response [data-reader-source]))
-    .authored-reader-navigation:not(:has(button:not(.reader-latest-source))) {
+.authored-reader:not(:has(.reader-transcript > li:last-child .reader-turn-response [data-reader-source]))
+    :is(.reader-latest-source, .authored-reader-navigation:has(> .reader-latest-source:only-child)),
+.authored-reader .authored-reader-navigation:has(> .reader-latest-source:only-child[hidden]) {
     display: none;
 }
 

@@ -22,7 +22,21 @@ const bundle = await build({
         contents: `
             import { createRoot } from "react-dom/client";
             import { StoryReader, StoryComposer } from "./StoryReader";
-            createRoot(document.querySelector("main")).render(
+            import { EarlierExchangeContext } from "./AuthoredStoryRecord";
+            import { AuthoredResponse } from "./AuthoredResponse";
+            const fern = {id: "fern", name: "Fern Vale"};
+            const sol = {id: "sol", name: "Sol Fen"};
+            const history = {
+                participants: [fern, sol],
+                citedExchanges: [
+                    {actor: fern, listenerIds: ["fern", "sol"], eventIds: [4, 5, 6], after: 6},
+                ],
+                exchanges: [
+                    {actor: sol, listenerIds: ["sol"], eventIds: [7, 8, 9], after: 9},
+                ],
+            };
+            const root = createRoot(document.querySelector("main"));
+            window.showAccount = (source) => root.render(
                 <StoryReader className="authored-reader" header={
                     <div className="reader-location authored-location">
                         <button className="reader-speaker-link reader-speaker-portrait">
@@ -46,13 +60,35 @@ const bundle = await build({
                     </div>
                 } composer={
                     <StoryComposer draft="Could we try another way?" onDraftChange={()=>{}} onSend={()=>{}}
-                        status={<div className="reader-model-line">Local dialogue ready</div>}
+                        status={<>
+                            <div className="reader-model-line">Local dialogue ready</div>
+                            {source !== null && <div className="reader-navigation authored-reader-navigation">
+                                <button className="reader-jump reader-latest-source">Read linked exchange</button>
+                            </div>}
+                        </>}
                         suggestions={{choices: [{text: "Wait", disabled: false}], onUse: ()=>{}}}
                         tools={<span>Tools</span>}/>
                 }>
+                    {source !== null && <EarlierExchangeContext.Provider value={{ history, open: boundary => window.opened = boundary }}>
+                        <ol className="reader-transcript">
+                            <li><div className="reader-turn-response"><button data-reader-source="3">Older link</button></div></li>
+                            <li><AuthoredResponse
+                                exchange={{
+                                    id: "turn", before: 9, after: 12, actor: sol, eventIds: [10, 11, 12],
+                                    input: "How do you know?", response: "You told me that.", reply: true,
+                                    creator: { notes: [], stats: [], gameplay: [
+                                        { kind: "lead", title: "Work account", detail: "You told me that.", source: 11, agreement: source },
+                                    ] },
+                                }}
+                                session={null} scope={{story: "river", branch: "main"}}
+                                speaker={sol.name} title={{}} playerId="you" onOpenProfile={() => {}}
+                            /></li>
+                        </ol>
+                    </EarlierExchangeContext.Provider>}
                     {Array.from({length: 12}, (_, i) => <p key={i}>Earlier exchange {i}</p>)}
                 </StoryReader>
             );
+            window.showAccount(null);
         `,
     },
     jsx: "automatic",
@@ -275,6 +311,30 @@ try {
                 "keyboard focus reveals the private audience",
             );
         }
+        // The cited event can be the player's report or a response from a
+        // group conversation. Both lead to the boundary of the original turn.
+        const source = page.locator(".authored-account-source");
+        const jump = page.locator(".reader-latest-source");
+        await page.evaluate(() => window.showAccount(7));
+        await source.waitFor();
+        assert.equal(await source.innerText(), "Read your exchange with Sol Fen");
+        await source.press("Enter");
+        assert.equal(await page.evaluate(() => window.opened), 9);
+        await page.evaluate(() => window.showAccount(5));
+        await page.getByRole("button", { name: /Read your exchange with Fern Vale.*Also heard by Sol Fen/ }).waitFor();
+        assert.ok(await source.evaluate(button => button.scrollWidth <= button.clientWidth + 1));
+        await source.click();
+        assert.equal(await page.evaluate(() => window.opened), 6);
+        assert.ok(await jump.isVisible());
+        await page.evaluate(() => window.showAccount(1));
+        await source.waitFor({ state: "detached" });
+        assert.ok(await jump.isHidden(), "a missing source cannot borrow an older reply’s link");
+        await page.evaluate(() => window.showAccount(7));
+        await source.waitFor();
+        await page.evaluate(() => window.showAccount(undefined));
+        await source.waitFor({ state: "detached" });
+        assert.ok(await jump.isHidden(), "an older citation cannot explain the latest reply");
+        assert.ok(await page.locator('[data-reader-source="3"]').isVisible());
         await page.close();
     }
 } finally {

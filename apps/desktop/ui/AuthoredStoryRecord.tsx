@@ -215,14 +215,19 @@ const accountTitles = new Set([
 function accountExchanges(history: CreatorHistory, exchange?: CreatorExchange) {
     if (!exchange) return [];
     const turns = new Map<number, { turn: CreatorExchange; event: number }>();
+    const audience = [exchange.actor.id, ...(exchange.listenerIds ?? [])];
     for (const effect of exchange.creator?.gameplay ?? []) {
         const event = effect.agreement;
         if (effect.kind !== "lead" || !accountTitles.has(effect.title) ||
             event === undefined || event > exchange.before) continue;
         const turn = sourceExchange(history, event);
-        if (turn && turn.after <= exchange.before && !turns.has(turn.after)) {
-            turns.set(turn.after, { turn, event });
-        }
+        if (!turn || turn.after > exchange.before || turns.has(turn.after)) continue;
+        // The reader can revisit a private exchange in the transcript. Keep
+        // citations underneath this reply within its shared audience.
+        if (!audience.every(id => turn.actor.id === id || turn.listenerIds?.includes(id))) continue;
+        const witnesses = turn.creator?.gameplay?.find(g => g.source === event)?.event_witness_ids;
+        if (witnesses && !audience.every(id => witnesses.includes(id))) continue;
+        turns.set(turn.after, { turn, event });
     }
     return [...turns.values()].sort((a, b) => a.turn.after - b.turn.after);
 }
@@ -233,6 +238,25 @@ function accountExcerpt(words: string) {
     // The direction that separates the two versions often comes at the end.
     if (characters.length <= 88) return text;
     return characters.slice(0, 49).join("").trimEnd() + "…" + characters.slice(-32).join("").trimStart();
+}
+
+// Match the accepted transfer kinds in creator_object_evidence::recorded.
+// A permission, offer or player report can name the same object.
+function recordedAction(turn: CreatorExchange, event: number) {
+    if (turn.creator?.source !== event) return;
+    for (const { kind, title, detail, source, division, trust } of turn.creator.gameplay ?? []) {
+        if (source !== event || division) continue;
+        if (kind === "performed" && title === "Action witnessed") return { label: "the action", detail };
+        if (kind === "entrusted" && trust?.subject === turn.actor.id &&
+            ((title === "Agreed handoff" && trust.kind === "loan_kept") ||
+             (title === "Loan terms broken" && trust.kind === "loan_diverted"))) {
+            return { label: "the handoff", detail };
+        }
+        if (kind === "entrusted" && title === "Custody entrusted") return { label: "the handoff", detail };
+        if (kind === "returned" && title === "Custody returned") return { label: "the return", detail };
+        if (kind === "entrusted" && title === "Support lent") return { label: "the loan", detail };
+        if (kind === "returned" && title === "Loan repaid") return { label: "the repayment", detail };
+    }
 }
 
 export function AccountExchanges({ exchange, scope }: { exchange: CreatorExchange; scope: Scope }) {
@@ -248,14 +272,17 @@ export function AccountExchanges({ exchange, scope }: { exchange: CreatorExchang
                 const effects = turn.creator?.gameplay ?? [];
                 const action = effects.find(g => g.source === event && g.division?.step === "perform")?.division;
                 const choice = effects.some(g => g.title === "Player judgment" && g.kind === "lead");
-                const label = action ? action.speaker + "’s reply" : choice ? "your decision" : "your account";
-                const line = accountExcerpt(action ? action.answer : historyWords(scope, history.playerId, turn, ""));
+                const actionRecord = recordedAction(turn, event);
+                const label = actionRecord?.label ?? (action ? action.speaker + "’s reply" :
+                    choice ? "your decision" : "your account");
+                const line = actionRecord?.detail ??
+                    accountExcerpt(action ? action.answer : historyWords(scope, history.playerId, turn, ""));
                 return (
                     <button type="button" key={turn.after} className="sheet-source authored-account-source"
                         data-reader-source={turn.after}
                         onClick={(e) => reader.open(turn.after, e.currentTarget)}>
                         <span>Read {label}</span>
-                        {line && <small>“{line}”</small>}
+                        {line && <small>{actionRecord ? line : `“${line}”`}</small>}
                     </button>
                 );
             })}

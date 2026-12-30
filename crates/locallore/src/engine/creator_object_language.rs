@@ -182,6 +182,13 @@ impl Context<'_> {
     }
 
     fn transfer(&self, from: &str, rest: &str) -> Option<(String, ObjectFact)> {
+        // The particle may precede the recipient or the item.
+        fn without_particle(s: &str) -> &str {
+            s.strip_prefix("on ")
+                .or_else(|| s.strip_prefix("back "))
+                .unwrap_or(s)
+        }
+        let rest = without_particle(rest);
         let (object, recipient) = if let Some((object, to)) = rest.split_once(" to ") {
             (object, self.participant(to)?)
         } else {
@@ -189,6 +196,12 @@ impl Context<'_> {
             rest.rmatch_indices(' ')
                 .find_map(|(n, _)| Some((&rest[n + 1..], self.participant(&rest[..n])?)))?
         };
+        let object = without_particle(object);
+        let object = object
+            .strip_suffix(" back")
+            .or_else(|| object.strip_suffix(" on"))
+            .or_else(|| object.strip_suffix(" over"))
+            .unwrap_or(object);
         self.handoff(self.participant(from)?, recipient, object)
     }
 
@@ -420,6 +433,193 @@ pub(super) fn followup(
     report(words, speaker, names, Some(previous))
 }
 
+// A witness claim by the player is still something the listener heard from
+// the player. An actual witnessed action has a separate gameplay receipt.
+fn player_transfer(clause: &str) -> Option<String> {
+    if let Some(words) = clause.strip_prefix("i heard ") {
+        return (!words.contains(" say "))
+            .then(|| words.strip_prefix("that ").unwrap_or(words).to_owned());
+    }
+    let seen = clause.strip_prefix("i saw ")?;
+    for (verb, past) in [
+        (" give ", " gave "),
+        (" hand ", " handed "),
+        (" pass ", " passed "),
+        (" lend ", " lent "),
+        (" return ", " returned "),
+        (" send ", " sent "),
+        (" deliver ", " delivered "),
+        (" transfer ", " transferred "),
+    ] {
+        if let Some((actor, rest)) = seen.split_once(verb) {
+            return Some(format!("{actor}{past}{rest}"));
+        }
+    }
+    None
+}
+
+fn leg(
+    clause: &str,
+    speaker: &str,
+    names: &[&str],
+    previous: Option<&ObjectClaim>,
+    linked: bool,
+    relative: bool,
+) -> Option<ObjectClaim> {
+    if !relative {
+        if let Some(claim) = report(clause, speaker, names, previous) {
+            return matches!(claim.fact, ObjectFact::Transfer { .. }).then_some(claim);
+        }
+    }
+    // In an inherited clause the teller and the earlier giver may
+    // be different people. Don't guess which one "back to him" means.
+    if clause
+        .split_whitespace()
+        .any(|w| matches!(w, "him" | "her" | "them"))
+        && matches!(previous, Some(ObjectClaim {fact: ObjectFact::Transfer {from,..}, teller, ..}) if from != teller)
+    {
+        return None;
+    }
+    let player = player_transfer(clause);
+    let teller = if player.is_some() {
+        "you"
+    } else {
+        if !linked {
+            return None;
+        }
+        &previous?.teller
+    };
+    let context = Context {
+        names,
+        listener: speaker,
+        teller: (teller != "you").then_some(teller),
+        quoted: false,
+        previous,
+    };
+    let subject;
+    let text = if relative {
+        let ObjectFact::Transfer { to, .. } = &previous?.fact else {
+            return None;
+        };
+        let recipient = if to == "you" {
+            "i".into()
+        } else {
+            to.to_lowercase()
+        };
+        subject = format!("{recipient} {clause}");
+        subject.as_str()
+    } else {
+        let words = player.as_deref().unwrap_or(clause);
+        // In a bare continuation the subject pronoun is unsafe whenever
+        // the previous teller and recipient are different people.
+        if ["he ", "she ", "they "]
+            .iter()
+            .any(|p| words.starts_with(p))
+            && !matches!(&previous?.fact, ObjectFact::Transfer { to, .. } if to == teller)
+        {
+            return None;
+        }
+        words
+    };
+    let (object, fact) = context.fact(text)?;
+    if !matches!(fact, ObjectFact::Transfer { .. }) {
+        return None;
+    }
+    Some(ObjectClaim {
+        teller: teller.into(),
+        object,
+        fact,
+    })
+}
+
+fn chronological(words: &str) -> Option<&str> {
+    [
+        "after that",
+        "afterwards",
+        "and then",
+        "and later",
+        "and afterwards",
+        "then",
+        "later",
+        "next",
+        "finally",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        let rest = words.strip_prefix(prefix)?;
+        rest.strip_prefix(", ").or_else(|| rest.strip_prefix(' '))
+    })
+}
+
+/// A leading “then” connects the opening report to the prior exchange.
+/// “First” introduces a new account and supplies no such link.
+pub(super) fn timed(text: &str) -> bool {
+    normalize(text).is_some_and(|line| chronological(&line).is_some())
+}
+
+// A bare pair of competing reports still belongs to parse(). Only a time
+// marker or a relative clause supplies the order of reported events. The
+// caller can then check whether the recipient and next giver match.
+pub(super) fn transfers(
+    text: &str,
+    speaker: &str,
+    names: &[&str],
+    previous: Option<&ObjectClaim>,
+) -> Option<Vec<ObjectClaim>> {
+    let line = normalize(text)?;
+    let words = statements(&line, speaker, names)?;
+    let start = words
+        .strip_prefix("first, ")
+        .or_else(|| words.strip_prefix("first "))
+        .or_else(|| chronological(words));
+    let mut tail = start.unwrap_or(words);
+    let mut relative = false;
+    let mut claims: Vec<ObjectClaim> = Vec::new();
+    loop {
+        // Split only at a sequencing word. Other commas can still be
+        // part of an attribution such as “According to Bo, ...”.
+        let next = tail.match_indices(' ').find_map(|(index, _)| {
+            let rest = &tail[index + 1..];
+            if let Some(relative) = rest.strip_prefix("who ") {
+                return Some((
+                    &tail[..index],
+                    chronological(relative).unwrap_or(relative),
+                    true,
+                ));
+            }
+            Some((&tail[..index], chronological(rest)?, false))
+        });
+        let head = next
+            .map_or(tail, |(first, _, _)| first)
+            .trim_end_matches([',', ';', '.', '!']);
+        let prior = claims.last().or(previous);
+        let claim = leg(
+            head,
+            speaker,
+            names,
+            prior,
+            start.is_some() || !claims.is_empty(),
+            relative,
+        )?;
+        if claims
+            .first()
+            .is_some_and(|first| first.object != claim.object)
+        {
+            return None;
+        }
+        claims.push(claim);
+        let Some((_, following, who)) = next else {
+            break;
+        };
+        if claims.len() == 3 {
+            return None;
+        }
+        relative = who;
+        tail = following;
+    }
+    (start.is_some() || claims.len() > 1 || claims[0].teller == "you").then_some(claims)
+}
+
 pub(super) fn preference(
     text: &str,
     speaker: &str,
@@ -462,6 +662,188 @@ mod tests {
 
     fn read(line: &str) -> Vec<ObjectClaim> {
         parse(line, BO, NAMES).unwrap_or_else(|| panic!("unparsed {line}"))
+    }
+
+    fn chain(line: &str, previous: Option<&ObjectClaim>) -> Vec<ObjectClaim> {
+        transfers(line, BO, NAMES, previous).unwrap_or_else(|| panic!("unparsed {line}"))
+    }
+
+    fn move_claim(teller: &str, from: &str, to: &str) -> ObjectClaim {
+        ObjectClaim {
+            teller: teller.into(),
+            object: "drawing".into(),
+            fact: Transfer {
+                from: from.into(),
+                to: to.into(),
+            },
+        }
+    }
+
+    #[test]
+    fn chronology_keeps_separate_reports_and_inherits_the_object() {
+        let out = move_claim(CLEO, CLEO, ELI);
+        let back = move_claim(ELI, ELI, CLEO);
+        for line in [
+            "Cleo says she gave the drawing to Eli. Then Eli says he gave it back to Cleo.",
+            "Cleo says she gave the drawing to Eli, and then Eli says he returned it to Cleo.",
+            "Cleo says she lent Eli the drawing; later, Eli told me he handed it back to Cleo.",
+            "First, Cleo says she gave the drawing to Eli. After that Eli says he gave it back to Cleo.",
+        ]{
+            assert_eq!(chain(line,None),[out.clone(),back.clone()],"{line}");
+        }
+        assert_eq!(
+            chain("Then Eli says he passed it to Bo.", Some(&out)),
+            [move_claim(ELI, ELI, BO)]
+        );
+        assert_eq!(
+            chain(
+                "Later, Cleo told me Bo handed the drawing back to her.",
+                Some(&out)
+            ),
+            [move_claim(CLEO, BO, CLEO)]
+        );
+        assert_eq!(
+            chain(
+                "Cleo says she gave the drawing to Eli, then Eli passed it to Bo.",
+                None
+            ),
+            [out.clone(), move_claim(CLEO, ELI, BO)]
+        );
+        assert_eq!(
+            chain(
+                "Cleo says she handed the drawing to Eli, who passed it on to Bo.",
+                None
+            ),
+            [out.clone(), move_claim(CLEO, ELI, BO)]
+        );
+        let detail = "Cleo says she gave the drawing to Eli, then Eli passed it to Bo, who returned it to Cleo.";
+        assert_eq!(
+            chain(detail, None),
+            [
+                out.clone(),
+                move_claim(CLEO, ELI, BO),
+                move_claim(CLEO, BO, CLEO)
+            ]
+        );
+        assert_eq!(
+            chain(
+                "Cleo says she gave the drawing to Eli, who then passed it on to Bo.",
+                None
+            ),
+            [out.clone(), move_claim(CLEO, ELI, BO)]
+        );
+        assert!(timed("After that, Eli gave it to Bo."));
+        assert!(timed("Then he handed it to Bo."));
+        assert!(!timed("First, Eli gave the drawing to Bo."));
+        assert!(!timed(detail));
+        assert_eq!(
+            chain("Later, Cleo says Eli returned it to her.", Some(&out)),
+            [move_claim(CLEO, ELI, CLEO)]
+        );
+        assert_eq!(
+            chain(
+                "Then he passed it on to Bo.",
+                Some(&move_claim(ELI, CLEO, ELI))
+            ),
+            [move_claim(ELI, ELI, BO)]
+        );
+    }
+
+    #[test]
+    fn the_listener_knows_a_player_witness_only_by_report() {
+        for line in [
+            "I saw Cleo hand the drawing to Eli.",
+            "I heard Cleo gave the drawing to Eli.",
+            "I heard that Cleo passed the drawing to Eli.",
+            "I saw Cleo pass Eli the drawing.",
+        ] {
+            assert_eq!(chain(line, None), [move_claim("you", CLEO, ELI)], "{line}");
+        }
+        assert_eq!(
+            chain("I heard Eli passed the drawing to Bo.", None),
+            [move_claim("you", ELI, BO)]
+        );
+        assert_eq!(
+            chain(
+                "I saw Cleo hand the drawing to Eli. Then I heard Eli gave it back to Cleo.",
+                None
+            ),
+            [move_claim("you", CLEO, ELI), move_claim("you", ELI, CLEO)]
+        );
+        assert_eq!(
+            chain(
+                "I heard Cleo say she gave the drawing to Eli. Then Eli handed it to Pip.",
+                None
+            ),
+            [move_claim(CLEO, CLEO, ELI), move_claim(CLEO, ELI, NAMES[3])]
+        );
+    }
+
+    #[test]
+    fn single_claims_and_disagreements_are_independent_of_chronology() {
+        for line in [
+            "Cleo says she returned the drawing to me.",
+            "Cleo says she handed the drawing over to me.",
+            "Cleo says she handed me back the drawing.",
+            "Cleo says she gave me the drawing back.",
+            "Cleo says she passed the drawing on to me.",
+        ] {
+            assert!(transfers(line, BO, NAMES, None).is_none());
+            assert_eq!(read(line), [move_claim(CLEO, CLEO, "you")], "{line}");
+        }
+        let rhea = parse("Rhea says she returned the key to me.", BO, &["Rhea", BO]).unwrap();
+        assert_eq!(
+            rhea[0].fact,
+            Transfer {
+                from: "Rhea".into(),
+                to: "you".into()
+            }
+        );
+        let claim = &read("Cleo says Eli passed the drawing to Bo.")[0];
+        assert_eq!(
+            followup("Eli says he gave it back to Cleo.", BO, NAMES, claim),
+            Some(move_claim(ELI, ELI, CLEO))
+        );
+        let rivals = "Cleo says she gave the drawing to Eli, but Eli says Cleo gave it to Bo.";
+        assert!(transfers(rivals, BO, NAMES, None).is_none());
+        assert_eq!(read(rivals).len(), 2);
+    }
+
+    #[test]
+    fn uncertain_sequencing_and_unrelated_objects_do_not_bind() {
+        let claim = &read("Cleo says she gave the drawing to Eli.")[0];
+        for line in [
+            "Cleo says Bo gave the drawing to Eli, who gave it back to him.",
+            "Cleo says Bo gave the drawing to Eli, then Eli gave it back to him.",
+            "Give the drawing to Eli, then hand it to Bo.",
+            "Cleo says she gave the drawing to Eli. Then pass it to Bo.",
+            "Cleo says she gave the drawing to Eli. Then he passed it to Bo.",
+            "Cleo says she gave the drawing to Eli. Then Eli gave the book to Bo.",
+            "Cleo says she gave the drawing to Eli. Then Eli might give it to Bo.",
+            "Cleo says she gave the drawing to Eli, then Eli owned the drawing.",
+            "Cleo says she gave the drawing to Eli, who might have given it to Bo.",
+            "Cleo says she handed the drawing to Eli and Bo.",
+            "Cleo says she gave the drawing to Eli, who passed it to Bo. Unlock the door.",
+            "Then I heard she passed it to Bo.",
+            "I saw someone hand the drawing to Bo.",
+            "I saw Cleo hand the drawing to Eli?",
+            "I saw Cleo draw the drawing then grab it.",
+            "I heard Pip might give the drawing to Eli.",
+            "I saw Cleo hand the drawing to Eli if he asked.",
+            "I heard Cleo never gave the drawing to Eli.",
+            "Later Eli told me he never returned it.",
+            "Cleo says she gave the drawing to Eli. Then Eli gave it to Pip, then Pip gave it to Bo, then Bo gave it to Cleo.",
+        ] {
+            assert!(transfers(line, BO, NAMES, Some(claim)).is_none(), "{line}");
+        }
+        assert!(transfers(
+            "I saw Cleo hand the drawing to Eli.",
+            BO,
+            &["Cleo Ace", "Cleo Bee", ELI, BO],
+            None
+        )
+        .is_none());
+        assert!(transfers("Then Eli gave it back to Cleo.", BO, NAMES, None).is_none());
     }
 
     #[test]

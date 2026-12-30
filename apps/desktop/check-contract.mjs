@@ -28,17 +28,29 @@ const envelope = (command) => ({ version: 1, command });
 const read = (file) =>
     JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8"));
 const ajv = new Ajv2020();
-for (const [format, maximum] of [
-    ["uint16", 65535],
-    ["uint64", Number.MAX_SAFE_INTEGER],
+for (const [format, minimum, maximum] of [
+    ["int32", -2_147_483_648, 2_147_483_647],
+    ["uint16", 0, 65535],
+    ["uint64", 0, Number.MAX_SAFE_INTEGER],
 ]) {
     ajv.addFormat(format, {
         type: "number",
         validate: (value) =>
-            Number.isSafeInteger(value) && value >= 0 && value <= maximum,
+            Number.isSafeInteger(value) && value >= minimum && value <= maximum,
     });
 }
-const validate = ajv.compile(read("./host-v1.schema.json"));
+const schema = read("./host-v1.schema.json");
+const validate = ajv.compile(schema);
+const validMarks = ajv.compile(
+    schema.$defs.CreatorAdvancementRule.properties.marks,
+);
+for (const value of [-(2 ** 31), 0, 2 ** 31 - 1])
+    assert(validMarks(value), JSON.stringify(validMarks.errors));
+for (const value of [-(2 ** 31) - 1, 2 ** 31, 0.5, "1"])
+    assert(
+        !validMarks(value),
+        `invalid marks accepted: ${JSON.stringify(value)}`,
+    );
 const steps = read("./ui/smoke-requests.json");
 for (const step of steps)
     assert(validate(step), JSON.stringify(validate.errors));

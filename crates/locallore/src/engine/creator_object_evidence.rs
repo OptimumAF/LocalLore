@@ -71,6 +71,43 @@ fn performed(task: &str, helper: &str) -> Option<(String, ObjectFact)> {
     action(verb, helper, object)
 }
 
+fn transfer(label: &str, from: &str, to: &str) -> Option<(String, ObjectFact)> {
+    Some((
+        item(label)?,
+        ObjectFact::Transfer {
+            from: from.into(),
+            to: to.into(),
+        },
+    ))
+}
+
+// A lender can agree to a future handoff without the borrower following
+// through. Only the recipient's accepted action changes custody.
+fn redirected_loan(
+    title: &str,
+    detail: &str,
+    loan: &trust::TrustRecord,
+    recipient: &str,
+    respondent: &str,
+    lender: Option<&str>,
+) -> Option<(String, ObjectFact)> {
+    use trust::TrustKind;
+    if loan.subject.as_deref() != Some(recipient) || loan.observer == recipient {
+        return None;
+    }
+    let rest = detail.strip_prefix("I have the ")?;
+    let label = match (loan.kind, title) {
+        (TrustKind::LoanKept, "Agreed handoff") => {
+            rest.strip_suffix(&format!(". {} saw it change hands.", lender?))?
+        }
+        (TrustKind::LoanDiverted, "Loan terms broken") => {
+            rest.strip_suffix(" now. That changes who is holding it.")?
+        }
+        _ => return None,
+    };
+    transfer(label, PLAYER, respondent)
+}
+
 // These are the fixed record formats emitted by creator_gameplay::perform,
 // returned and creator_cooperation. The kind alone also includes permission
 // to relay a report, reserved shares and joint work with no change of hands.
@@ -81,15 +118,6 @@ fn recorded(
     respondent: &str,
 ) -> Option<(String, ObjectFact)> {
     use CreatorGameplayKind as K;
-    let transfer = |label: &str, from: &str, to: &str| {
-        Some((
-            item(label)?,
-            ObjectFact::Transfer {
-                from: from.into(),
-                to: to.into(),
-            },
-        ))
-    };
     match (kind, title) {
         (K::Entrusted, "Custody entrusted") => {
             let label = detail
@@ -196,6 +224,21 @@ pub(super) fn witnessed(
             performed(
                 Engine::work_action_for_helper(&role.helper_task, respondent),
                 respondent,
+            )
+        } else if let (CreatorGameplayKind::Entrusted, Some(loan)) = (step.kind, &step.trust) {
+            if change.input_kind != Some(CreatorInputKind::Action) {
+                continue;
+            }
+            let lender = name(&loan.observer)
+                .filter(|_| ask.audience.contains(&loan.observer))
+                .map(String::as_str);
+            redirected_loan(
+                &step.title,
+                &step.detail,
+                loan,
+                &reply.speaker,
+                respondent,
+                lender,
             )
         } else {
             recorded(step.kind, &step.title, &step.detail, respondent)
@@ -336,10 +379,50 @@ mod object_evidence_tests {
         assert!(performed("give the drawing to Mira", "Kai").is_none());
         assert!(performed("fold the drawing and hide it", "Kai").is_none());
     }
+    #[test]
+    fn loan_permission_and_actual_reassignment_are_distinct() {
+        use trust::TrustKind;
+        let mut loan = trust::TrustRecord {
+            kind: TrustKind::LoanRedirectAgreed,
+            observer: "lender".into(),
+            subject: Some("recipient".into()),
+            basis: Some(2),
+        };
+        let approved = |record: &trust::TrustRecord, lender: Option<&str>| {
+            redirected_loan(
+                "Agreed handoff",
+                "I have the key. Rhea saw it change hands.",
+                record,
+                "recipient",
+                "Kai",
+                lender,
+            )
+        };
+        assert!(approved(&loan, Some("Rhea")).is_none());
+        loan.kind = TrustKind::LoanKept;
+        assert!(approved(&loan, None).is_none());
+        assert!(approved(&loan, Some("Mira")).is_none());
+        let expected = transfer("key", PLAYER, "Kai");
+        assert_eq!(approved(&loan, Some("Rhea")), expected);
+        loan.kind = TrustKind::LoanDiverted;
+        let diverted = |recipient| {
+            redirected_loan(
+                "Loan terms broken",
+                "I have the key now. That changes who is holding it.",
+                &loan,
+                recipient,
+                "Kai",
+                None,
+            )
+        };
+        assert_eq!(diverted("recipient"), expected);
+        assert!(diverted("another").is_none());
+    }
+
     #[cfg(feature = "host")]
     #[test]
     fn witnessed_handoff_and_private_return_are_distinct_events() {
-        use crate::contracts::{Intent, Request, Scope};
+        use crate::contracts::{DialogueInterpretation, Intent, Request, Scope};
         use crate::story_authoring::{materialize, CreatorKindV1, InitialWorldOriginV1};
         use serde_json::{from_value, json};
 
@@ -374,7 +457,7 @@ mod object_evidence_tests {
             story: "original-test".into(),
             branch: "main".into(),
         };
-        let seed = materialize(&origin, scope.clone()).unwrap();
+        let seed = materialize(&origin, scope).unwrap();
         let id = |name: &str| {
             seed.actors
                 .iter()
@@ -388,10 +471,10 @@ mod object_evidence_tests {
         let mut engine = Engine::new(seed).unwrap();
         let group = BTreeSet::from([rhea.clone(), kai.clone()]);
         let private = BTreeSet::from([rhea.clone()]);
-        let mut speak = |intent| {
+        let speak = |engine: &mut Engine, intent| {
             let request = Request {
                 version: 1,
-                scope: scope.clone(),
+                scope: engine.scope().clone(),
                 turn: format!("exchange-{}", engine.revision()),
                 expected_revision: engine.revision(),
                 intent,
@@ -402,17 +485,38 @@ mod object_evidence_tests {
                 .commit(&request, &proposal, preview.narration())
                 .unwrap()
         };
-        let sent = speak(Intent::GroupDialogue {
-            text: "I entrust the key to you.".into(),
-            speaker: rhea.clone(),
-            audience: group.clone(),
-            interpretation: None,
-        });
-        let back = speak(Intent::Dialogue {
-            text: "Return the key.".into(),
-            audience: private.clone(),
-            interpretation: None,
-        });
+        let sent = speak(
+            &mut engine,
+            Intent::GroupDialogue {
+                text: "I entrust the key to you.".into(),
+                speaker: rhea.clone(),
+                audience: group.clone(),
+                interpretation: None,
+            },
+        );
+        let kai_only = BTreeSet::from([kai.clone()]);
+        let check = |engine: &Engine,
+                     who: &str,
+                     audience: &BTreeSet<String>,
+                     question: &str,
+                     sources: &[u64]| {
+            let answer = engine
+                .account_comparison(who, audience, question)
+                .unwrap_or_else(|| panic!("missing answer to {question}"));
+            assert_eq!(answer.title, "Account reported", "{question}");
+            assert_eq!(answer.sources, sources, "{question}");
+            answer
+        };
+        let second = "Did you see the second handoff of the key?";
+        let unknown = check(&engine, &kai, &kai_only, second, &[]);
+        let back = speak(
+            &mut engine,
+            Intent::Dialogue {
+                text: "Return the key.".into(),
+                audience: private.clone(),
+                interpretation: None,
+            },
+        );
         // The private return changes actual custody but cannot change Kai's
         // earlier observation or grant him a view of the return.
         let seen = witnessed(&engine, &sent, &kai, &group);
@@ -439,7 +543,6 @@ mod object_evidence_tests {
                         to: "you".into()
                     }));
 
-        let kai_only = BTreeSet::from([kai.clone()]);
         let reply = engine
             .account_comparison(&kai, &kai_only, "Rhea says I gave the key to Kai.")
             .unwrap();
@@ -470,5 +573,72 @@ mod object_evidence_tests {
             .account_comparison(&rhea, &private, "Who owns the key?")
             .is_none());
         assert_eq!(engine.revision(), 6);
+        assert_eq!(check(&engine, &kai, &kai_only, second, &[]), unknown);
+
+        // From the same private return, contrast a new physical transfer
+        // with an attributed report that only Kai hears.
+        let mut reported = engine.fork("reported", 6).unwrap();
+        let next = speak(
+            &mut engine,
+            Intent::GroupDialogue {
+                text: "I entrust the key to you.".into(),
+                speaker: kai.clone(),
+                audience: group.clone(),
+                interpretation: None,
+            },
+        );
+        assert!(witnessed(&engine, &next, &rhea, &group)
+            .iter()
+            .any(|(id, c)| *id == 8
+                && c.object == "key"
+                && c.fact
+                    == ObjectFact::Transfer {
+                        from: PLAYER.into(),
+                        to: "Kai".into()
+                    }));
+        assert!(engine
+            .state()
+            .creator
+            .as_ref()
+            .unwrap()
+            .custody
+            .iter()
+            .any(|asset| asset.source == 8
+                && asset.holder_id == kai
+                && asset.name.eq_ignore_ascii_case("key")));
+        let first = "Who got the key first?";
+        let last = "Who got the key last?";
+        let history = "Walk me through the handoffs of the key.";
+        check(&engine, &kai, &kai_only, first, &[2]);
+        check(&engine, &kai, &kai_only, last, &[8]);
+        check(&engine, &rhea, &private, history, &[2, 5, 8]);
+        check(&engine, &kai, &kai_only, history, &[2, 8]);
+        check(&engine, &rhea, &group, history, &[2, 8]);
+
+        let words = "Rhea says she returned the key to me.";
+        let reply = check(&reported, &kai, &kai_only, words, &[2]);
+        let wire = json!({"act":"respond","original":words,"line":reply.lines[0],
+            "division":{"step":"compare_accounts","source":2}});
+        let before = reported.state().creator.as_ref().unwrap().custody.clone();
+        let claim = speak(
+            &mut reported,
+            Intent::Dialogue {
+                text: format!("Open scene: {wire}"),
+                audience: kai_only.clone(),
+                interpretation: Some(DialogueInterpretation {
+                    original: words.into(),
+                    label: "Discuss the accounts".into(),
+                    // Use an explicitly synthetic interpretation. The checked
+                    // open-scene path requires a profile and the original text.
+                    model_profile: Some("deterministic-fake-v1".into()),
+                }),
+            },
+        );
+        assert!(matches!(claim.events()[0].outcome(), Effect::Said(ask) if ask.text == words));
+        assert!(witnessed(&reported, &claim, &kai, &kai_only).is_empty());
+        assert_eq!(reported.state().creator.as_ref().unwrap().custody, before);
+        check(&reported, &kai, &kai_only, last, &[7]);
+        check(&reported, &kai, &kai_only, history, &[2, 7]);
+        check(&reported, &rhea, &group, history, &[2]);
     }
 }

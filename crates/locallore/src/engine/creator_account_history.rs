@@ -13,7 +13,7 @@ const CONTRAST: &str = "Accounts differ";
 const DECISION: &str = "Player judgment";
 const MEMORY: &str = "Judgment recalled";
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Account<R = Report> {
     report: R,
     // A new player statement has no event ID yet. Two reports in the same

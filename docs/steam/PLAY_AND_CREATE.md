@@ -18,6 +18,10 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Check a source.** Choose **Read your account** to revisit what you told someone. For a completed exchange, **Read the handoff**, **Read the return**, **Read the loan** or **Read the repayment** takes you to the recorded action. When other people are listening, the reply links only to exchanges they shared.
 
+**Trace several handoffs.** Try telling Bo “Cleo says she handed the drawing to Eli, who passed it on to Bo.” Ask “Who got the drawing first?” and then “Who got it next?” You can ask “Did you see that yourself?” about either step. If the same people pass the drawing back and forth, use “then” or “later” to make a new exchange clear.
+
+**Look for a missing step.** Tell Sol “I saw Fern hand the swatch to Pip.” Then say “Later, Fern says Sol handed the swatch back to her.” Ask “Who got it after Pip?” Try adding “I heard Pip passed the swatch to Sol.” Ask “Walk me through the handoffs of the swatch.” The recap covers up to three recent exchanges. You can still ask about earlier ones. If two people disagree about a step, ask about that step and decide whose account you believe.
+
 **Separate holding from owning.** Tell Sol “Fern says she owns the swatch, but Pip says it belongs to him.” Ask “Who has it?” Then try “Pip says Sol has the swatch.” You can come back to “Who owns the swatch?” The two questions can have different answers.
 
 **Ask who did it.** Try “Fern told me Pip hid the swatch” followed by “Pip says Fern hid it.” Ask Sol “Did Pip see it?” to check the source, or “Did you see that yourself?” to check what Sol witnessed. You can say “I think Fern hid it” without taking Pip’s side on anything else. Use names when a pronoun could mean more than one person. In an indirect report like “Fern says she hid it,” “she” means Fern.

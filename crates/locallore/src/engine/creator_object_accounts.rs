@@ -1,6 +1,8 @@
 //! Separate what changed hands, who held it, who owned it, and who acted.
 //! None of the words below authorize an inventory or scene operation.
 use super::*;
+#[path = "creator_handoff_history.rs"]
+mod handoffs;
 use ObjectFact::{Action, Holder, Owner, Transfer};
 
 impl Version for ObjectClaim {
@@ -105,6 +107,8 @@ impl Entry {
             } else {
                 format!("I saw that {what}.")
             }
+        } else if claim.teller == "you" {
+            format!("You said {what}.")
         } else if claim.teller == listener {
             format!("You remember me saying {what}.")
         } else {
@@ -115,7 +119,13 @@ impl Entry {
 
 fn contrast(pair: &Pair<'_, ObjectClaim>, listener: &str) -> String {
     let [a, b] = pair.0;
-    if a.direct || b.direct || a.report.teller == listener || b.report.teller == listener {
+    if a.direct
+        || b.direct
+        || a.report.teller == listener
+        || b.report.teller == listener
+        || a.report.teller == "you"
+        || b.report.teller == "you"
+    {
         return format!("{} {}", a.account(listener), b.account(listener));
     }
     let one = &a.report.teller;
@@ -359,21 +369,29 @@ fn answer(
             return None;
         }
         if let Some(same) = h.agreement() {
+            let entries = h.topics.get(h.focus.as_ref()?)?;
+            if let Some(witness) = entries.iter().find(|a| a.direct) {
+                let line = witness.account(listener);
+                let mut sources = same.sources();
+                if let Some(id) = witness.source.filter(|id| !sources.contains(id)) {
+                    sources.insert(0, id);
+                }
+                return response(
+                    REPORT,
+                    sources,
+                    [
+                        format!("{line} That matches what you told me."),
+                        format!("That fits what I saw. {line}"),
+                    ],
+                );
+            }
             let what = latest.report.statement(listener);
             return response(
                 REPORT,
                 same.sources(),
                 [
-                    if reported {
-                        format!("That changes things. Both accounts now say {what}.")
-                    } else {
-                        format!("The two versions agree that {what}.")
-                    },
-                    if reported {
-                        format!("That clears up the disagreement. Both accounts say {what}.")
-                    } else {
-                        format!("Both say {what}. That’s what I know from you.")
-                    },
+                    format!("The two versions agree that {what}."),
+                    format!("Both say {what}. That’s what I know from you."),
                 ],
             );
         }
@@ -553,50 +571,26 @@ fn answer(
     )
 }
 
-fn directed_question(h: &Accounts, words: &str, listener: &str, names: &[&str]) -> bool {
-    let Some(key) = h.focus.as_ref() else {
-        return false;
-    };
-    let (kind, item) = key;
-    if kind != "handoff" {
-        return false;
+// Only words heard by the entire group can supply an omitted referent.
+// A player reporting a sighting does not make the listener an eyewitness.
+fn transfers(
+    text: &str,
+    listener: &str,
+    names: &[&str],
+    prior: Option<&ObjectClaim>,
+    group: bool,
+) -> Option<Vec<ObjectClaim>> {
+    if group
+        && normalized(text).split_whitespace().any(|w| {
+            matches!(
+                w.trim_matches(|c: char| !c.is_alphabetic()),
+                "you" | "your" | "yours"
+            )
+        })
+    {
+        return None;
     }
-    let q = words.trim_end_matches(['?', '.', '!']).trim();
-    let Some(entries) = h.topics.get(key) else {
-        return false;
-    };
-    for verb in ["gave", "handed", "passed"] {
-        for noun in [format!("the {item}"), "it".to_string()] {
-            if let Some(name) = q.strip_prefix(&format!("who {verb} {noun} to ")) {
-                let recipient = if name == "me" {
-                    Some("you")
-                } else {
-                    account_language::person(name, listener, names)
-                };
-                return entries.iter().any(
-                    |a| matches!(&a.report.fact,Transfer{to,..} if Some(to.as_str())==recipient),
-                );
-            }
-        }
-    }
-    for verb in ["give", "hand", "pass"] {
-        if let Some((name, noun)) = q
-            .strip_prefix("who did ")
-            .and_then(|s| s.split_once(&format!(" {verb} ")))
-        {
-            if noun == "it to" || noun == format!("the {item} to") {
-                let giver = if name == "i" {
-                    Some("you")
-                } else {
-                    account_language::person(name, listener, names)
-                };
-                return entries.iter().any(
-                    |a| matches!(&a.report.fact,Transfer{from,..} if Some(from.as_str())==giver),
-                );
-            }
-        }
-    }
-    false
+    object_language::transfers(text, listener, names, prior)
 }
 
 pub(super) fn resolve(
@@ -613,10 +607,22 @@ pub(super) fn resolve(
     }
     let text = normalized(draft.trim());
     let full = attribution(draft, listener, names, None, audience.len() > 1);
+    let timed = transfers(draft, listener, names, None, audience.len() > 1);
     // Ordinary scene commands should not cause another scan of the branch.
     if full.is_none()
+        && timed.is_none()
         && intent.is_none()
         && !source_question(&text)
+        && !text.contains("handoff")
+        && !text.contains("hand-off")
+        && !text.contains("change hands")
+        && !text.starts_with("trace ")
+        && !text.starts_with("what happened")
+        && !text.starts_with("where is ")
+        && !text.starts_with("walk me ")
+        && !text.starts_with("can you ")
+        && !text.starts_with("and then")
+        && !text.starts_with("what was the order")
         && !text.contains(" it")
         && !text.contains("it ")
         && !text.starts_with("who")
@@ -628,12 +634,19 @@ pub(super) fn resolve(
         return None;
     }
     let mut h = Accounts::default();
+    let mut trail = handoffs::Trail::default();
     let mut prior_speaker = None;
     for turn in engine.receipts() {
         let previous = prior_speaker.take();
         h.continuing = false;
         for (id, direct) in object_evidence::witnessed(engine, turn, speaker, audience) {
-            h.add(direct, Some(id), true);
+            if matches!(direct.fact, Transfer { .. }) {
+                trail.add(&mut h, direct, Some(id), true, true);
+                prior_speaker = Some(speaker);
+                h.continuing = true;
+            } else {
+                h.add(direct, Some(id), true);
+            }
         }
         let Some((id, words, respondent, change)) =
             engine.shared_duty_exchange(turn, audience).filter(|_| {
@@ -660,15 +673,15 @@ pub(super) fn resolve(
         } else {
             None
         };
-        if let Some(claims) = attribution(
-            words,
-            &actor.name,
-            names,
-            prior,
-            turn.events()[0].witnesses().len() > 2,
-        ) {
+        let group = turn.events()[0].witnesses().len() > 2;
+        if let Some(claims) = transfers(words, &actor.name, names, prior, group) {
+            for (i, report) in claims.into_iter().enumerate() {
+                let ordered = i > 0 || object_language::timed(words);
+                trail.add(&mut h, report, Some(id), false, ordered);
+            }
+        } else if let Some(claims) = attribution(words, &actor.name, names, prior, group) {
             for report in claims {
-                h.add(report, Some(id), false)
+                trail.add(&mut h, report, Some(id), false, false);
             }
         } else if matches!(parse(words, &actor.name, names), Some(Intent::Reports(_))) {
             // A different subject now owns unqualified questions and choices.
@@ -684,7 +697,11 @@ pub(super) fn resolve(
                     .collect::<Vec<_>>();
                 h.remember(id, choice, &links);
             }
-        } else if scoped {
+        } else if scoped
+            && trail
+                .ask(&mut h, words, adjacent, &actor.name, names)
+                .is_none()
+        {
             h.select(words, adjacent);
         }
         if scoped && h.latest().is_some() {
@@ -693,6 +710,38 @@ pub(super) fn resolve(
         }
     }
     let adjacent = h.continuing;
+    let timed = timed.or_else(|| {
+        if !adjacent {
+            return None;
+        }
+        transfers(
+            draft,
+            listener,
+            names,
+            Some(&h.latest()?.report),
+            audience.len() > 1,
+        )
+    });
+    if let Some(claims) = timed {
+        let recap = claims.len() > 2;
+        let mut advanced = false;
+        for (i, claim) in claims.into_iter().enumerate() {
+            advanced = trail.add(
+                &mut h,
+                claim,
+                None,
+                false,
+                i > 0 || object_language::timed(draft),
+            );
+        }
+        if recap {
+            return trail.recap(listener);
+        }
+        if advanced || h.pair().is_none() {
+            return trail.updated(listener);
+        }
+        return answer(&h, listener, None, None, true, text.ends_with('?'));
+    }
     let reports = full.or_else(|| {
         if !adjacent {
             return None;
@@ -706,10 +755,17 @@ pub(super) fn resolve(
         )
     });
     if let Some(reports) = reports {
+        let mut advanced = false;
         for report in reports {
-            h.add(report, None, false)
+            advanced = trail.add(&mut h, report, None, false, false);
+        }
+        if advanced {
+            return trail.updated(listener);
         }
         return answer(&h, listener, None, None, true, text.ends_with('?'));
+    }
+    if let Some(reply) = trail.ask(&mut h, draft, adjacent, listener, names) {
+        return Some(reply);
     }
     // Possession is historical evidence. Even direct observation that a
     // person held an object cannot answer an ownership question.
@@ -771,7 +827,11 @@ pub(super) fn resolve(
         if let Some(missing) = ["ownership", "possession", "handoff"]
             .into_iter()
             .find(|kind| {
-                topic_question(&text, kind, &entry.report.object, true)
+                // Physical custody supplies a referent for "it", but is
+                // never itself an ownership account. Leave those questions
+                // to the scene's own ownership evidence.
+                !(entry.direct && *kind == "ownership")
+                    && topic_question(&text, kind, &entry.report.object, true)
                     && !h
                         .topics
                         .contains_key(&(kind.to_string(), entry.report.object.clone()))
@@ -796,8 +856,7 @@ pub(super) fn resolve(
             );
         }
     }
-    let question = h.select(&text, adjacent)
-        || adjacent && (source_question(&text) || directed_question(&h, &text, listener, names));
+    let question = h.select(&text, adjacent) || adjacent && source_question(&text);
     if question {
         return answer(&h, listener, None, None, false, true);
     }

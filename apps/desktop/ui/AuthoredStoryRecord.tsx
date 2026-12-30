@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type ReactNode, type RefObject } from "react";
 import { creatorParticipantLabels, historyWords, playerWords } from "./creator-play";
 import type { CreatorTitle } from "./creator-library";
 import type {
@@ -205,6 +205,96 @@ export const EarlierExchangeContext = createContext<{
     history: CreatorHistory | null;
     open: (boundary: number, origin: HTMLButtonElement) => void;
 } | null>(null);
+
+const accountTitles = new Set([
+    "Accounts differ", "Player judgment", "Judgment recalled", "Account reported", "Related account",
+]);
+
+// One exchange can contain both reports, or cite the action and its reply.
+// Resolve the original turns in reading order, including saved older citations.
+function accountExchanges(history: CreatorHistory, exchange?: CreatorExchange) {
+    if (!exchange) return [];
+    const turns = new Map<number, { turn: CreatorExchange; event: number }>();
+    for (const effect of exchange.creator?.gameplay ?? []) {
+        const event = effect.agreement;
+        if (effect.kind !== "lead" || !accountTitles.has(effect.title) ||
+            event === undefined || event > exchange.before) continue;
+        const turn = sourceExchange(history, event);
+        if (turn && turn.after <= exchange.before && !turns.has(turn.after)) {
+            turns.set(turn.after, { turn, event });
+        }
+    }
+    return [...turns.values()].sort((a, b) => a.turn.after - b.turn.after);
+}
+
+function accountExcerpt(words: string) {
+    const text = words.trim().replace(/\s+/gu, " ");
+    const characters = Array.from(text);
+    // The direction that separates the two versions often comes at the end.
+    if (characters.length <= 88) return text;
+    return characters.slice(0, 49).join("").trimEnd() + "…" + characters.slice(-32).join("").trimStart();
+}
+
+export function AccountExchanges({ exchange, scope }: { exchange: CreatorExchange; scope: Scope }) {
+    const reader = useContext(EarlierExchangeContext);
+    if (!reader?.history) return null;
+    const { history } = reader;
+    const sources = accountExchanges(history, exchange);
+    if (!sources.length) return null;
+    return (
+        <div className="authored-account-links" role="group" aria-label="Earlier exchanges">
+            {sources.map(({ turn, event }) => {
+                // A player's retelling and a saved reply have different speakers.
+                const effects = turn.creator?.gameplay ?? [];
+                const action = effects.find(g => g.source === event && g.division?.step === "perform")?.division;
+                const choice = effects.some(g => g.title === "Player judgment" && g.kind === "lead");
+                const label = action ? action.speaker + "’s reply" : choice ? "your decision" : "your account";
+                const line = accountExcerpt(action ? action.answer : historyWords(scope, history.playerId, turn, ""));
+                return (
+                    <button type="button" key={turn.after} className="sheet-source authored-account-source"
+                        data-reader-source={turn.after}
+                        onClick={(e) => reader.open(turn.after, e.currentTarget)}>
+                        <span>Read {label}</span>
+                        {line && <small>“{line}”</small>}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
+
+export function LatestExchangeLink({ feed, hidden }: {
+    feed: RefObject<HTMLDivElement | null>;
+    hidden: boolean;
+}) {
+    const reader = useContext(EarlierExchangeContext);
+    if (!reader?.history) return null;
+    const history = reader.history;
+    const accounts = accountExchanges(history, history.exchanges.at(-1));
+    return (
+        <button type="button" className="reader-jump reader-latest-source" hidden={hidden}
+            onClick={(event) => {
+                if (accounts.length > 1) {
+                    // Start with the earlier account. Tab moves to the next
+                    // one without opening a separate chooser over the draft.
+                    const first = feed.current?.querySelector<HTMLButtonElement>(
+                        ".reader-transcript > li:last-child .authored-account-links button",
+                    );
+                    first?.focus({ preventScroll: true });
+                    first?.scrollIntoView({ block: "start" });
+                    return;
+                }
+                const sources = feed.current?.querySelectorAll<HTMLButtonElement>(
+                    ".reader-transcript > li:last-child .reader-turn-response [data-reader-source]",
+                );
+                const last = sources?.item(sources.length - 1);
+                if (last) reader.open(Number(last.dataset.readerSource), event.currentTarget);
+            }}
+        >
+            {accounts.length > 1 ? "Compare accounts" : "Read linked exchange"}
+        </button>
+    );
+}
 
 export function EarlierExchange({
     event,

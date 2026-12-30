@@ -622,14 +622,14 @@ export function creatorTurnInterpretationKey(
 
 // Old confirmations can live only in this player's scoped preferences.
 // Use the same accepted-input check as the transcript, including on forks.
-export function historyWords(scope: Scope, playerId: string, exchange: CreatorExchange) {
+export function historyWords(scope: Scope, playerId: string, exchange: CreatorExchange, unavailable?: string) {
     if (!exchange.interpretation?.original) {
         const confirmed = parseConfirmedCreatorInterpretation(
             getPlayerPreferenceEdit(creatorTurnInterpretationKey(scope, playerId, exchange)).value,
         );
         if (confirmed?.accepted === exchange.input) return confirmed.original;
     }
-    return playerWords(exchange);
+    return playerWords(exchange, unavailable);
 }
 
 export function parseSavedCreatorTurnVoice(value: string | null) {

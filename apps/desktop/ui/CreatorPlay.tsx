@@ -23,6 +23,7 @@ import {
     AuthoredTurnControls,
 } from "./AuthoredResponse";
 import {
+    LatestExchangeLink,
     AuthoredSceneArt,
     AuthoredStoryRecord,
     EarlierExchangeContext,
@@ -2363,24 +2364,7 @@ function CreatorConversation({
                             Return to reading position
                         </button>
                     )}
-                    <button
-                        type="button"
-                        className="reader-jump reader-latest-source"
-                        hidden={locked || Boolean(sourceReturn)}
-                        onClick={(event) => {
-                            const sources = feed.current?.querySelectorAll<HTMLButtonElement>(
-                                ".reader-transcript > li:last-child .reader-turn-response [data-reader-source]",
-                            );
-                            const last = sources?.item(sources.length - 1);
-                            if (last)
-                                openExchange(
-                                    Number(last.dataset.readerSource),
-                                    event.currentTarget,
-                                );
-                        }}
-                    >
-                        Read linked exchange
-                    </button>
+                    <LatestExchangeLink feed={feed} hidden={locked || Boolean(sourceReturn)} />
                 </div>
             )}
         </>

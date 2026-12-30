@@ -147,6 +147,34 @@
     white-space: normal;
 }
 
+.reader-shell button.authored-account-source {
+    justify-self: start;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.75rem;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0.35rem 0.62rem;
+    border-color: transparent;
+    background: transparent;
+    color: var(--reader-accent);
+    text-align: start;
+    font-size: 0.88em;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.authored-account-source span {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+.authored-account-source small {
+    color: var(--reader-muted);
+    font-size: inherit;
+}
+
 .reader-shell .authored-turn-controls {
     display: grid;
     gap: 0.35rem;
@@ -506,7 +534,7 @@
     }
 
     /* A linked exchange can share the ready row. Alerts keep their own rows. */
-    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
+    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-transcript > li:last-child .reader-turn-response [data-reader-source])
         .reader-compose:has(> .reader-model-line + .authored-reader-navigation
             > .reader-latest-source:only-child:not([hidden])) {
         grid-template-columns: minmax(0, 1fr) auto;
@@ -517,13 +545,13 @@
         grid-column: 1 / -1;
     }
 
-    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
+    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-transcript > li:last-child .reader-turn-response [data-reader-source])
         .reader-compose > .reader-model-line:has(+ .authored-reader-navigation
             > .reader-latest-source:only-child:not([hidden])) {
         grid-column: 1;
     }
 
-    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-turn-response [data-reader-source])
+    .shell:is(.text-150, .text-200) .authored-reader:has(.reader-transcript > li:last-child .reader-turn-response [data-reader-source])
         .reader-compose > .reader-model-line + .authored-reader-navigation:has(
             > .reader-latest-source:only-child:not([hidden])) {
         grid-column: 2;

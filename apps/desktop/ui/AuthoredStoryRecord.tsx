@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { historyWords, playerWords } from "./creator-play";
+import { creatorParticipantLabels, historyWords, playerWords } from "./creator-play";
 import type { CreatorTitle } from "./creator-library";
 import type {
     CreatorExchange,
@@ -209,21 +209,35 @@ export const EarlierExchangeContext = createContext<{
 export function EarlierExchange({
     event,
     label = "Read earlier exchange",
+    showAudience = false,
 }: {
     event: number;
     label?: string;
+    showAudience?: boolean;
 }) {
     const reader = useContext(EarlierExchangeContext);
     const earlier = sourceExchange(reader?.history, event);
     if (!reader || !earlier) return null;
+    // A citation can point to either side of the conversation. Show who
+    // was there without claiming that anyone saw the action being discussed.
+    const audience = showAudience && earlier.listenerIds?.includes(earlier.actor.id);
+    const participants = reader.history?.participants ?? [];
+    const names = audience && participants.length ? creatorParticipantLabels(participants) : null;
+    const others = names
+        ? participants.filter(person => person.id !== earlier.actor.id && earlier.listenerIds?.includes(person.id))
+              .map(person => names.get(person.id) ?? person.name)
+        : earlier.witnesses;
     return (
         <button
             type="button"
-            className="sheet-source"
+            className={showAudience ? "sheet-source authored-account-source" : "sheet-source"}
             data-reader-source={earlier.after}
             onClick={(e) => reader.open(earlier.after, e.currentTarget)}
         >
-            {label}
+            {audience ? <>
+                <span>Read your exchange with {names?.get(earlier.actor.id) ?? earlier.actor.name}</span>
+                {!!others?.length && <small>Also heard by {others.join(", ")}</small>}
+            </> : label}
         </button>
     );
 }

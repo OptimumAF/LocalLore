@@ -2366,10 +2366,10 @@ function CreatorConversation({
                     <button
                         type="button"
                         className="reader-jump reader-latest-source"
-                        hidden={Boolean(sourceReturn)}
+                        hidden={locked || Boolean(sourceReturn)}
                         onClick={(event) => {
                             const sources = feed.current?.querySelectorAll<HTMLButtonElement>(
-                                ".reader-turn-response [data-reader-source]",
+                                ".reader-transcript > li:last-child .reader-turn-response [data-reader-source]",
                             );
                             const last = sources?.item(sources.length - 1);
                             if (last)

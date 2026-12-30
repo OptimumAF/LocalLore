@@ -68,7 +68,7 @@ const accountSourceLabel: Record<string, string> = {
     "Holder’s opinion": "See who took the item",
     "Item positioned": "See who took the item",
     "Placement declined": "See who took the item",
-    "Work account": "Read the exchange they heard",
+    "Work account": "Read earlier exchange",
     "Recalled own performance": "Read their original response",
     "Visual cue recalled": "Read the cue count",
     "Role carried out": "Read the agreement",
@@ -655,7 +655,8 @@ export function AuthoredResponse({
                     const key = e.division?.relay ? e.division.step : e.title;
                     if (!Object.hasOwn(accountSourceLabel, key) || e.agreement === undefined || e.agreement > exchange.before ||
                         e.agreement === localVoice?.witnessed_event) return null;
-                    return <EarlierExchange key={e.source} event={e.agreement} label={accountSourceLabel[key]} />;
+                    return <EarlierExchange key={e.source} event={e.agreement}
+                        label={accountSourceLabel[key]} showAudience={key === "Work account"} />;
                 })}
                 {localVoice?.witnessed_event !== undefined && localVoice.witnessed_event <= exchange.before && (
                     <EarlierExchange event={localVoice.witnessed_event} label="What they remember" />

@@ -1006,7 +1006,7 @@ pub(super) fn resolve(
                     adjacent
                         || (previous_topic
                             && respondent == speaker
-                            && corrections::withdraws_correction(words)),
+                            && corrections::withdrawal_followup(words)),
                     &actor.name,
                     names,
                     group,
@@ -1118,12 +1118,13 @@ pub(super) fn resolve(
         &mut trail,
         &mut h,
         draft,
-        adjacent || (recent_topic && corrections::withdraws_correction(draft)),
+        adjacent || (recent_topic && corrections::withdrawal_followup(draft)),
         listener,
         names,
         audience.len() > 1,
         None,
     ) {
+        let reply = changes.describe_withdrawals(reply, listener, submitted);
         if reply.title == CONTRAST && !corrections::earlier_contrast(draft) {
             return Some(reply);
         }

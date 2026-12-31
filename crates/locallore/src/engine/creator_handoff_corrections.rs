@@ -89,6 +89,10 @@ pub(super) fn withdraws_correction(text: &str) -> bool {
     relay_language::withdraws_correction(text)
 }
 
+pub(super) fn withdrawal_followup(text: &str) -> bool {
+    withdraws_correction(text) || relay_language::denies_withdrawal(text)
+}
+
 pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) -> Option<&'a str> {
     let label = q.trim_end_matches(['.', '!']);
     let label = label
@@ -147,7 +151,7 @@ pub(super) fn relevant(text: &str) -> bool {
         || questions::parse(text).is_some()
         || relay_language::parse(text).is_some()
         || named_recall(text).is_some()
-        || withdraws_correction(text)
+        || withdrawal_followup(text)
         || handoffs::followup(text)
         || object_language::split_amendment(text).is_some()
         || object_language::correction(text).is_some()
@@ -305,6 +309,49 @@ impl Changes {
         }
     }
 
+    // The handoff summary knows who passed a version on. Only its linked
+    // revision can tell us whether that version restored a previous account.
+    // Keep the exact regenerated legacy line valid when opening an old save.
+    pub(super) fn describe_withdrawals(
+        &self,
+        mut reply: AccountComparison,
+        listener: &str,
+        submitted: Option<&str>,
+    ) -> AccountComparison {
+        if !matches!(reply.title, REPORT | CONTRAST)
+            || reply
+                .lines
+                .iter()
+                .any(|line| Some(line.as_str()) == submitted)
+        {
+            return reply;
+        }
+        for revision in self.history.iter().filter(|r| r.retracted) {
+            let entry = &revision.amended;
+            let Some(via) = entry.via.as_deref() else {
+                continue;
+            };
+            if !entry.source.is_some_and(|id| reply.sources.contains(&id)) {
+                continue;
+            }
+            let old = entry.account(listener);
+            let speaker = if via == listener { "I" } else { via };
+            let detail = entry.report.statement(listener);
+            let new = format!(
+                "{speaker} said the correction was withdrawn. The account now is that {detail}."
+            );
+            for line in &mut reply.lines {
+                if line.contains(&old) {
+                    let revised = line.replacen(&old, &new, 1);
+                    if revised.len() <= 320 {
+                        *line = revised;
+                    }
+                }
+            }
+        }
+        reply
+    }
+
     pub(super) fn heard(&mut self, source: u64, witnesses: &BTreeSet<String>) {
         self.audiences.insert(source, witnesses.clone());
     }
@@ -442,6 +489,17 @@ impl Changes {
         }
         let q = normalized(text.trim());
         let in_focus = adjacent && h.focus.as_ref().is_some_and(|k| k.0 == "handoff");
+        if in_focus && relay_language::denies_withdrawal(text) {
+            self.reset(trail);
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "Understood. I won’t take that as a withdrawal.".into(),
+                    "All right. I’ll leave the account as it was.".into(),
+                ],
+            );
+        }
         if let Some(reply) = self.relay_question(h, text, listener, names, replay) {
             return Some(reply);
         }
@@ -2262,7 +2320,20 @@ mod tests {
             );
         }
         assert_eq!(eli.trace(1, "Who heard my first correction?").sources, [10]);
-        assert_eq!(eli.trace(1, FIRST).sources, [22]);
+        let summary = eli.trace(1, FIRST);
+        assert_eq!(summary.sources, [22]);
+        let current = eli
+            .changes
+            .describe_withdrawals(summary.clone(), CAST[1], None);
+        assert!(current
+            .lines
+            .iter()
+            .all(|l| l.contains("withdrawn") && l.contains("Cleo Moss")));
+        assert_eq!(
+            eli.changes
+                .describe_withdrawals(summary.clone(), CAST[1], Some(&summary.lines[0])),
+            summary
+        );
     }
 
     #[test]

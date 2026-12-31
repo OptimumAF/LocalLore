@@ -159,6 +159,20 @@ struct Context<'a> {
     previous: Option<&'a ObjectClaim>,
 }
 
+const GIVING: &[&str] = &[
+    " gave ",
+    " handed over ",
+    " handed ",
+    " passed ",
+    " lent ",
+    " loaned ",
+    " returned ",
+    " sent ",
+    " delivered ",
+    " transferred ",
+];
+const RECEIVING: &[&str] = &[" received ", " got ", " accepted ", " borrowed "];
+
 impl Context<'_> {
     fn participant(&self, text: &str) -> Option<String> {
         let name = match text {
@@ -216,25 +230,14 @@ impl Context<'_> {
     }
 
     fn fact(&self, text: &str) -> Option<(String, ObjectFact)> {
-        for verb in [
-            " gave ",
-            " handed over ",
-            " handed ",
-            " passed ",
-            " lent ",
-            " loaned ",
-            " returned ",
-            " sent ",
-            " delivered ",
-            " transferred ",
-        ] {
+        for &verb in GIVING {
             if let Some((from, rest)) = text.split_once(verb) {
                 return self.transfer(from, rest);
             }
         }
         // Reverse the grammatical subject for "Bo got the drawing from Cleo".
         // Taking something unilaterally is handled separately as an action.
-        for verb in [" received ", " got ", " accepted ", " borrowed "] {
+        for &verb in RECEIVING {
             if let Some((to, rest)) = text.split_once(verb) {
                 let (object, from) = rest.split_once(" from ")?;
                 return self.handoff(self.participant(from)?, self.participant(to)?, object);
@@ -670,6 +673,7 @@ pub(super) enum CorrectionTarget {
     Last,
     FirstFrom(String),
     FirstTo(String),
+    Between(String, String),
 }
 
 pub(super) struct Correction {
@@ -677,7 +681,7 @@ pub(super) struct Correction {
     pub(super) words: String,
 }
 
-fn correction_target(label: &str) -> Option<CorrectionTarget> {
+pub(super) fn correction_target(label: &str) -> Option<CorrectionTarget> {
     use CorrectionTarget::*;
     let label = label.strip_prefix("the ").unwrap_or(label);
     for noun in ["handoff", "hand-off", "transfer", "one"] {
@@ -689,6 +693,9 @@ fn correction_target(label: &str) -> Option<CorrectionTarget> {
         }
         if let Some(rest) = label.strip_prefix(noun).and_then(|s| s.strip_prefix(' ')) {
             if let Some(who) = rest.strip_prefix("from ") {
+                if let Some((from, to)) = who.split_once(" to ") {
+                    return Some(Between(from.into(), to.into()));
+                }
                 return Some(FirstFrom(who.into()));
             }
             if let Some(who) = rest.strip_prefix("to ") {
@@ -709,6 +716,116 @@ fn intended(words: &str) -> Option<&str> {
         .or_else(|| words.strip_prefix("i mean "))
 }
 
+fn contrast(words: &str) -> (&str, Option<&str>) {
+    words
+        .split_once(", not ")
+        .or_else(|| words.split_once(" instead of "))
+        .or_else(|| words.split_once(" not "))
+        .map_or((words, None), |(new, old)| (new, Some(old)))
+}
+
+// A named or ordinal answer can also carry the new account. The trail
+// resolves the whole selector in the actual list of visible options.
+fn selector(words: &str) -> bool {
+    let words = intended(words).unwrap_or(words);
+    let words = words.strip_prefix("the ").unwrap_or(words);
+    let Some(first) = words.split_whitespace().next() else {
+        return false;
+    };
+    matches!(
+        first,
+        "one"
+            | "handoff"
+            | "hand-off"
+            | "earlier"
+            | "earliest"
+            | "later"
+            | "latter"
+            | "former"
+            | "other"
+            | "last"
+            | "latest"
+            | "most"
+    ) || ordinal(first).is_some()
+}
+
+fn recipient(words: &str) -> Option<(&str, &str)> {
+    if let Some(to) = words
+        .strip_prefix("it was ")
+        .or_else(|| words.strip_prefix("it went to "))
+    {
+        return Some((to, "it"));
+    }
+    let (to, object) = words
+        .split_once(" got ")
+        .or_else(|| words.split_once(" received "))?;
+    (!object.contains(" from ")).then_some((to, object))
+}
+
+fn amendment_body(words: &str) -> bool {
+    // The cast, item and denied recipient are validated by replacement().
+    // Don't interrupt scene questions or speculation with a correction prompt.
+    if selector(words)
+        || words.split_whitespace().any(|word| {
+            matches!(
+                word,
+                "if" | "unless"
+                    | "maybe"
+                    | "might"
+                    | "would"
+                    | "could"
+                    | "perhaps"
+                    | "probably"
+                    | "should"
+                    | "who"
+                    | "what"
+                    | "did"
+                    | "does"
+                    | "why"
+                    | "when"
+                    | "suppose"
+                    | "imagine"
+            )
+        })
+    {
+        return false;
+    }
+    intended(words).is_some()
+        || recipient(words).is_some()
+        || GIVING
+            .iter()
+            .chain(RECEIVING)
+            .any(|verb| words.contains(verb))
+        || player_transfer(words).is_some()
+}
+
+pub(super) fn split_amendment(text: &str) -> Option<(String, String)> {
+    let line = normalize(text)?;
+    if line.contains('?') {
+        return None;
+    }
+    let line = line.strip_prefix("no, ").unwrap_or(&line);
+    let line = line.replace(" - ", " — ");
+    let (label, body) = line.split_once(['—', '–', ':', '.', ','])?;
+    let label = label.trim_end();
+    if !selector(label) {
+        return None;
+    }
+    let body = body.trim_start();
+    let words = if let Some(edit) = correction(body) {
+        if edit.target != CorrectionTarget::Selected {
+            return None;
+        }
+        edit.words
+    } else {
+        body.to_string()
+    };
+    if !amendment_body(&words) {
+        return None;
+    }
+    Some((label.to_owned(), format!("correction: {words}")))
+}
+
 // Parse the reference before filling in "it". A correction may point to
 // a different handoff than the one most recently discussed.
 pub(super) fn correction(text: &str) -> Option<Correction> {
@@ -717,10 +834,10 @@ pub(super) fn correction(text: &str) -> Option<Correction> {
     if line.contains('?') {
         return None;
     }
-    let line = line
-        .strip_prefix("no, ")
-        .or_else(|| line.strip_prefix("sorry, "))
-        .unwrap_or(line);
+    let lead = ["no, ", "sorry, ", "wait, "]
+        .iter()
+        .find_map(|p| line.strip_prefix(p));
+    let line = lead.unwrap_or(line);
     let (target, words) = if let Some(rest) = line
         .strip_prefix("correction to ")
         .or_else(|| line.strip_prefix("correction for "))
@@ -748,18 +865,12 @@ pub(super) fn correction(text: &str) -> Option<Correction> {
         ]
         .iter()
         .find_map(|prefix| line.strip_prefix(prefix))
-        .or_else(|| intended(line).map(|_| line))?;
+        .or_else(|| intended(line).map(|_| line))
+        .or_else(|| (lead.is_some() || contrast(line).1.is_some()).then_some(line))?;
         // “I meant the second one” answers a question about which step.
         // Let that exchange finish selecting a step before taking any edit.
-        if let Some(label) = intended(body) {
-            let first = label.trim_start_matches("the ").split_whitespace().next()?;
-            if matches!(
-                first,
-                "one" | "handoff" | "hand-off" | "last" | "latest" | "most"
-            ) || ordinal(first).is_some()
-            {
-                return None;
-            }
+        if !amendment_body(body) {
+            return None;
         }
         (CorrectionTarget::Selected, body)
     };
@@ -782,13 +893,9 @@ pub(super) fn replacement(
     };
     let line = normalize(words)?;
     let words = line.trim_end_matches(['.', '!']);
-    let meant = intended(words).or_else(|| words.strip_prefix("it was "));
+    let meant = intended(words);
     let text = meant.unwrap_or(words);
-    let (text, denied) = text
-        .split_once(", not ")
-        .or_else(|| text.split_once(" instead of "))
-        .or_else(|| text.split_once(" not "))
-        .map_or((text, None), |(new, old)| (new, Some(old)));
+    let (text, denied) = contrast(text);
     let context = Context {
         listener: speaker,
         names,
@@ -813,7 +920,9 @@ pub(super) fn replacement(
     } else {
         // A short recipient correction keeps the giver and the teller.
         // Unqualified third-person subjects need one clear antecedent.
-        let (object, fact) = if let Some(name) = context
+        let (object, fact) = if let Some((who, what)) = recipient(text) {
+            context.handoff(from.clone(), context.participant(who)?, what)?
+        } else if let Some(name) = context
             .participant(text)
             .filter(|_| meant.is_some() || denied.is_some())
         {
@@ -831,10 +940,14 @@ pub(super) fn replacement(
             fact,
         }
     };
-    let ObjectFact::Transfer { to: revised, .. } = &next.fact else {
+    let ObjectFact::Transfer {
+        from: giver,
+        to: revised,
+    } = &next.fact
+    else {
         return None;
     };
-    ((denied.is_none() || revised != to)
+    ((denied.is_none() || (revised != to && giver == from))
         && next.teller == previous.teller
         && next.object == previous.object
         && next.fact != previous.fact)
@@ -909,6 +1022,16 @@ mod tests {
             ("No, I meant Bo, not Eli.", Selected),
             ("Sorry, I mean Bo.", Selected),
             ("I meant Bo instead of Eli.", Selected),
+            ("Wait, it was Bo, not Eli.", Selected),
+            ("Sorry, I meant Bo instead of Eli.", Selected),
+            ("Actually, Bo got it, not Eli.", Selected),
+            ("No, she gave it to Bo.", Selected),
+            ("Cleo gave it to Bo, not Eli.", Selected),
+            ("I got the first one wrong, it went to Bo.", Index(0)),
+            (
+                "Correction to the one from Cleo to Eli: it went to Bo.",
+                Between("cleo".into(), "eli".into()),
+            ),
             (
                 "Correction to the first handoff: Cleo gave it to Bo.",
                 Index(0),
@@ -952,6 +1075,18 @@ mod tests {
         for text in [
             "Who got it first?",
             "I meant the second one.",
+            "I meant the earlier one.",
+            "Sorry, I meant the later one.",
+            "No, she gave it to Bo?",
+            "Cleo gave it to Bo.",
+            "It went to Bo.",
+            "Bo got it.",
+            "Wait, give it to Bo.",
+            "No, give it to Bo, not Eli.",
+            "If Cleo gave it to Bo, not Eli.",
+            "Wait, maybe Bo got it, not Eli.",
+            "No, who gave it to Bo, not Eli.",
+            "Actually, I believe Eli.",
             "I mean the one from Cleo.",
             "I meant the handoff to Eli.",
             "I mean the last time.",
@@ -964,6 +1099,66 @@ mod tests {
             "Correction: Cleo gave it to Bo.\nChange the subject.",
         ] {
             assert!(correction(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_answer_can_choose_one_handoff_and_revise_it_in_the_same_turn() {
+        let prior = move_claim(CLEO, CLEO, ELI);
+        for (text, selector) in [
+            (
+                "The first one — she gave it to Bo, not Eli.",
+                "the first one",
+            ),
+            ("The one to Eli. Actually, I meant Bo.", "the one to eli"),
+            ("No, the earlier one, it went to Bo.", "the earlier one"),
+            ("The later one: Bo got it instead of Eli.", "the later one"),
+            (
+                "I mean the 2nd one—wait, it was Bo, not Eli.",
+                "i mean the 2nd one",
+            ),
+        ] {
+            let (label, words) = split_amendment(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(label, selector);
+            let edit = correction(&words).unwrap();
+            assert_eq!(edit.target, CorrectionTarget::Selected);
+            assert_eq!(
+                replacement(&edit.words, BO, NAMES, &prior),
+                Some(move_claim(CLEO, CLEO, BO)),
+                "{text}"
+            );
+        }
+        let river = ["Fern Vale", "Pip Arden", "Sol Fen"];
+        let swatch = |to: &str| ObjectClaim {
+            object: "swatch".into(),
+            teller: river[0].into(),
+            fact: Transfer {
+                from: river[0].into(),
+                to: to.into(),
+            },
+        };
+        let (_, line) = split_amendment("The first one — she gave it to Sol, not Pip.").unwrap();
+        for text in [&line[..], "Wait, it was Sol, not Pip."] {
+            let edit = correction(text).unwrap();
+            assert_eq!(
+                replacement(&edit.words, river[2], &river, &swatch(river[1])),
+                Some(swatch(river[2])),
+            );
+        }
+        for text in [
+            "The first one.",
+            "The earlier one, please.",
+            "The first one. If Cleo gave it to Bo.",
+            "The later one, maybe Bo got it instead of Eli.",
+            "The later one, give it to Bo.",
+            "Wait, it went to Bo.",
+            "Cleo gave it to Eli. Actually, it went to Bo.",
+            "The one to Eli. Did it go to Bo?",
+            "The last one, I meant the first one.",
+            "The first one, correction to the second handoff: it went to Bo.",
+            "The first one.\nIt went to Bo.",
+        ] {
+            assert!(split_amendment(text).is_none(), "{text}");
         }
     }
 
@@ -982,6 +1177,14 @@ mod tests {
             "Actually, Cleo said, “I handed it to Bo.”",
             "I meant Bo Wren, not Eli Fen.",
             "Actually, Bo received it from Cleo.",
+            "Wait, it was Bo, not Eli.",
+            "Sorry, I meant Bo instead of Eli.",
+            "Actually, Bo got it, not Eli.",
+            "No, she gave it to Bo.",
+            "I got the first one wrong, it went to Bo.",
+            "Cleo gave it to Bo, not Eli.",
+            "Correction to the one from Cleo to Eli: it went to Bo.",
+            "No, Bo received the drawing.",
         ] {
             let edit = correction(text).unwrap();
             assert_eq!(
@@ -1031,6 +1234,14 @@ mod tests {
             "Cleo passed it to Bo?",
             "Cleo gave it to Bo if he agreed",
             "I meant Bo instead of Eli or Pip",
+            "Bo got the book, not Eli",
+            "Bo got it, not Pip",
+            "it went to Bo, not Cleo",
+            "it went to Bo if Eli let go",
+            "Bo got it from Pip, not Eli",
+            "Cleo might have passed it to Bo, not Eli",
+            "Bo got it, not Eli, then open the door",
+            "he got it, not Eli",
         ] {
             assert!(replacement(words, BO, NAMES, &prior).is_none(), "{words}");
         }

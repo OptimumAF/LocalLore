@@ -22,13 +22,34 @@ const bundle = await build({
         contents: `
             import { createRoot } from "react-dom/client";
             import { StoryReader, StoryComposer } from "./StoryReader";
-            import { EarlierExchangeContext, LatestExchangeLink } from "./AuthoredStoryRecord";
-            import { createRef } from "react";
+            import { EarlierExchangeContext, HandoffReplies, LatestExchangeLink } from "./AuthoredStoryRecord";
+            import { createRef, useState } from "react";
             import { AuthoredResponse } from "./AuthoredResponse";
             const fern = {id: "fern", name: "Fern Vale"};
             const sol = {id: "sol", name: "Sol Fen"};
             const feed = createRef();
             const root = createRoot(document.querySelector("main"));
+            const composer = createRef();
+            function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9 }) {
+                const [draft, setDraft] = useState("");
+                const latest = { actor: sol, after: 9, reply: true, listenerIds: ["sol"], response: prompt,
+                    creator: {source: 8, gameplay: [{
+                        kind: "lead", title, detail: prompt, source: 8
+                    }]} };
+                const history = {actor: sol, exchanges: [latest]};
+                return <EarlierExchangeContext.Provider value={{ history }}>
+                    <StoryReader className="authored-reader" historyRef={feed} composer={
+                    <StoryComposer draft={draft} draftRef={composer} onDraftChange={setDraft}
+                        onSend={() => {window.sent = draft;}}
+                        status={<div className="reader-navigation authored-reader-navigation">
+                            <HandoffReplies revision={revision} listeners={listeners} draft={draft}
+                                onChoose={text => {setDraft(text); composer.current?.focus();}} />
+                            <button type="button">Compare accounts</button>
+                        </div>} />
+                    }><p>{prompt}</p></StoryReader>
+                </EarlierExchangeContext.Provider>;
+            }
+            window.showChoices = (props) => root.render(<HandoffFixture {...props}/>);
             window.showAccount = (source, title = "Work account", receipts = []) => {
                 const accounts = Array.isArray(source) ? source : [source];
                 const earlier = receipts.map(({ input, gameplay, listeners = ["fern", "sol"] }, i) => {
@@ -461,6 +482,39 @@ try {
         await page.evaluate(() => window.showAccount([3], "Account reported"));
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());
+        const prompt = "Which handoff of the swatch do you mean? The earlier one from Fern to Pip or the later one from Fern to me?";
+        const group = page.getByRole("group", {name: "Draft a reply about the handoff"});
+        const showChoices = async (props) => {
+            await page.evaluate(options => window.showChoices(options), props);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+        await showChoices({prompt});
+        await group.waitFor();
+        const field = page.locator("textarea");
+        await group.getByRole("button", {name: "Later one"}).press("Enter");
+        assert.equal(await field.inputValue(), "The later one.");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("A different idea.");
+        assert.equal(await group.count(), 0);
+        await field.fill("");
+        await group.getByRole("button", {name: "Earlier one"}).click();
+        assert.equal(await field.inputValue(), "The earlier one.");
+        await field.fill("");
+        for (const options of [
+            {prompt, revision: 12}, {prompt, listeners: ["fern"]}, {prompt, title: "Work account"},
+            {prompt: "Do you remember the earlier one or the later one?"},
+        ]) {
+            await showChoices(options);
+            assert.equal(await group.count(), 0);
+        }
+        await showChoices({prompt: "I know of more than one handoff of the swatch. Which did you mean? The first one from Fern to me, the second from Sol to Pip, or the third from Pip to Fern?"});
+        await group.waitFor();
+        assert.equal(await group.getByRole("button").count(), 3);
+        assert.ok(await group.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await group.getByRole("button", {name: "Third"}).click();
+        assert.equal(await field.inputValue(), "The third one.");
+        assert.equal(await page.evaluate(() => window.sent), undefined);
         await page.close();
     }
 } finally {

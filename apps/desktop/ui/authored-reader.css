@@ -31,6 +31,21 @@
     gap: 0.4rem;
 }
 
+.authored-handoff-replies {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-inline-end: auto;
+}
+
+.reader-shell .authored-handoff-replies button {
+    color: var(--reader-voice-accent);
+    min-height: 2.5rem;
+    padding: 0.35rem 0.85rem;
+    border-color: #564b3e;
+    border-radius: 1.35rem;
+}
+
 .authored-reply-length {
     display: inline-flex;
     align-items: center;

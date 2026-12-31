@@ -615,6 +615,7 @@ pub(super) fn resolve(
         && timed.is_none()
         && intent.is_none()
         && !corrections::relevant(&text)
+        && corrections::named_teller(&text, listener, names).is_none()
         && !source_question(&text)
         && !text.contains("handoff")
         && !text.contains("hand-off")

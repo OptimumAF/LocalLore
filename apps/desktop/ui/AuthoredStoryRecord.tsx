@@ -371,7 +371,7 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
         }
     }
     if (history && verified && comparison.title === "Accounts differ" &&
-        comparison.detail.includes("passed on the correction") &&
+        /(?:passed on the correction|said the correction was (?:withdrawn|reinstated)\.)/u.test(comparison.detail) &&
         !/^who (?:said what|told you what)\??$/iu.test(playerWords(latest, "").trim())) {
         const accounts = accountExchanges(history, latest);
         if (accounts.length > 1 && accounts.some(({ turn, event }) => correctionReply(turn, event))) {

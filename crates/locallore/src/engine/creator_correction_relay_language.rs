@@ -209,6 +209,37 @@ pub(super) fn reinstates_correction(text: &str) -> bool {
     reinstates(change_of_mind.unwrap_or(statement))
 }
 
+// A refusal to restore an account is dialogue. Keep it out of the
+// general intent picker, where “I don’t want to” can mean leaving a job.
+pub(super) fn declines_reinstatement(text: &str) -> bool {
+    normalize(text).is_some_and(|line| refuses(line.trim_end_matches(['.', '!']).trim_end()))
+}
+
+fn refuses(q: &str) -> bool {
+    let Some(action) = after_prefix(
+        q,
+        &[
+            "i don't want to ",
+            "i do not want to ",
+            "i won't ",
+            "i will not ",
+            "i don't ",
+            "i do not ",
+            "please don't ",
+            "don't ",
+            "do not ",
+        ],
+    ) else {
+        return false;
+    };
+    matches!(
+        action,
+        "take back my withdrawal" | "undo my withdrawal" | "stand by my correction again"
+    ) || ["reinstate ", "restore "]
+        .iter()
+        .any(|verb| action.strip_prefix(verb).is_some_and(correction))
+}
+
 fn reinstates(q: &str) -> bool {
     matches!(
         q,
@@ -951,6 +982,9 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     let line = normalize(text)?;
     let q = line.trim_end_matches(['?', '.', '!']).trim_end();
     if !line.contains('?') {
+        if refuses(q) {
+            return Some(Query::Hold);
+        }
         if let Some(query) = updated_report(q) {
             return Some(query);
         }
@@ -1181,6 +1215,28 @@ mod tests {
             "Tell Cleo my correction stands again.",
         ] {
             assert!(!reinstates_correction(draft), "{draft}");
+        }
+    }
+
+    #[test]
+    fn declining_a_reinstatement_is_a_conversation_not_a_job_change() {
+        for line in [
+            "I don’t want to reinstate my correction.",
+            "I won't take back my withdrawal.",
+            "Don't restore that correction!",
+        ] {
+            assert!(declines_reinstatement(line));
+            assert_eq!(parse(line), Some(Query::Hold));
+            assert_eq!(Engine::correction_relay_target(line), None);
+            assert!(!reinstates_correction(line));
+        }
+        for line in [
+            "I don't want to light the beacon.",
+            "I won't restore my membership.",
+            "Don't tell Bo my correction stands again.",
+            "I don't want to reinstate my correction?",
+        ] {
+            assert!(!declines_reinstatement(line));
         }
     }
 

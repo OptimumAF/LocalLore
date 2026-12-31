@@ -739,18 +739,21 @@ impl Changes {
                 r.route.len() > 1 && r.route.last() == route.last() && r.route != route
             });
         let independent = new_path || !score.2;
-        // The sender's own projection keeps the private amendment and its
-        // original audience. A listener who missed it gets a new source.
+        // Only the sender can remember delivering this message. The
+        // recipient may already know identical words, even firsthand,
+        // without having heard an intervening change of mind.
+        let outgoing = if self.legacy_projection {
+            !(kind == Amendment::Reinstatement && prior.via.as_deref() == Some(sender))
+        } else {
+            self.observer == sender
+        };
         if let Some(rev) = self.history.iter_mut().rev().find(|r| {
-            !independent
+            outgoing
+                && !independent
                 && r.amended.source == prior.source
                 && r.amended.report == report
                 && prior.report == report
                 && r.kind == kind
-                // The same correction can stand again after another
-                // withdrawal this listener missed. The sender records
-                // delivery, the recipient records a new incoming message.
-                && !(kind == Amendment::Reinstatement && prior.via.as_deref() == Some(sender))
         }) {
             rev.deliveries.push((id, to.to_owned()));
         } else {
@@ -902,6 +905,34 @@ impl Changes {
             format!("{heard} You’re saying you didn’t. Which version should I go with?"),
             format!("{heard} That’s different from what you’re telling me now. Can you clear it up?"),
         ]).or_else(unknown)
+    }
+
+    // An explicit question about the current notice ends an earlier
+    // audience lookup. Keep that lookup if the answer actually concerns
+    // an older notice or the speaker needs more detail.
+    fn focus_status(
+        &mut self,
+        h: &Accounts,
+        listener: &str,
+        query: &Query,
+        target: Option<&str>,
+    ) -> Option<AccountComparison> {
+        let answer = self.revision_status(h, listener, query, target)?;
+        if !self.legacy_projection
+            && self.hearing.is_some()
+            && answer.title == REPORT
+            && self.current(h).is_some_and(|r| {
+                r.amended
+                    .source
+                    .is_some_and(|id| answer.sources.contains(&id))
+                    || r.deliveries
+                        .iter()
+                        .any(|(id, _)| answer.sources.contains(id))
+            })
+        {
+            self.hearing = None;
+        }
+        Some(answer)
     }
 
     // A downstream listener can only cite the message they heard. In
@@ -1244,7 +1275,7 @@ impl Changes {
             Query::WithdrawalAudience
             | Query::Withdrawn
             | Query::ReinstatementAudience
-            | Query::Reinstated => self.revision_status(h, listener, &query, None),
+            | Query::Reinstated => self.focus_status(h, listener, &query, None),
             Query::HeardWithdrawal(ref label) | Query::HeardReinstatement(ref label) => {
                 let Some(who) = name(label, listener, names) else {
                     return response(
@@ -1256,7 +1287,7 @@ impl Changes {
                         ],
                     );
                 };
-                self.revision_status(h, listener, &query, (who != listener).then_some(who))
+                self.focus_status(h, listener, &query, (who != listener).then_some(who))
             }
             Query::Via(label) => {
                 if rev.is_none() {
@@ -1398,6 +1429,14 @@ impl Changes {
                     )
                 }
             }
+            Query::Hold if relay_language::declines_reinstatement(text) => response(
+                REPORT,
+                vec![],
+                [
+                    "I’ll leave your account as it is.".into(),
+                    "All right. I won’t change anything.".into(),
+                ],
+            ),
             Query::Hold => response(
                 REPORT,
                 vec![],

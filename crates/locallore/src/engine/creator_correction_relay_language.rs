@@ -7,6 +7,7 @@ pub(super) enum Query {
     Relay(String),
     Old(String),
     Still(String),
+    Updated(String),
     Source,
     Hold,
 }
@@ -223,6 +224,52 @@ fn old_report(q: &str, question: bool) -> Option<Query> {
     Some(Query::Still(name.to_owned()))
 }
 
+// The player must explicitly attribute the change of mind. Hearing a
+// correction, asking about it or wondering what might happen isn't assent.
+fn updated_report(q: &str) -> Option<Query> {
+    let (subject, topic) = [
+        " believes ",
+        " believe ",
+        " trusts ",
+        " trust ",
+        " accepts ",
+        " accept ",
+    ]
+    .iter()
+    .find_map(|verb| q.split_once(verb))?;
+    let (name, topic) = if let Some(name) = subject.strip_suffix(" now") {
+        (name, topic)
+    } else {
+        (subject, topic.strip_suffix(" now")?)
+    };
+    if !correction(topic)
+        || name.split_whitespace().any(|word| {
+            word.ends_with("n't")
+                || matches!(
+                    word,
+                    "does"
+                        | "is"
+                        | "are"
+                        | "can"
+                        | "will"
+                        | "might"
+                        | "may"
+                        | "should"
+                        | "no"
+                        | "whether"
+                        | "suppose"
+                        | "perhaps"
+                        | "still"
+                        | "think"
+                        | "guess"
+                )
+        })
+    {
+        return None;
+    }
+    Some(Query::Updated(recipient(name)?.to_owned()))
+}
+
 pub(super) fn parse(text: &str) -> Option<Query> {
     if text.len() > 512 || text.contains(['\n', '\r']) {
         return None;
@@ -234,7 +281,12 @@ pub(super) fn parse(text: &str) -> Option<Query> {
         .collect::<Vec<_>>()
         .join(" ");
     let q = line.trim_end_matches(['?', '.', '!']).trim_end();
-    if let Some(query) = old_report(q, line.ends_with('?')) {
+    if !line.contains('?') {
+        if let Some(query) = updated_report(q) {
+            return Some(query);
+        }
+    }
+    if let Some(query) = old_report(q, line.contains('?')) {
         return Some(query);
     }
     if matches!(q, "who told you that" | "who passed it on to you")
@@ -319,6 +371,39 @@ mod tests {
             assert_eq!(parse(line), Some(Query::Still(person.into())), "{line}");
             assert!(Engine::asks_about_correction_relay(line));
             assert_eq!(Engine::correction_relay_target(line), None);
+        }
+    }
+
+    #[test]
+    fn taking_the_correction_requires_explicit_and_unqualified_assent() {
+        for (line, person) in [
+            ("Cleo believes the correction now.", "cleo"),
+            ("Cleo now believes the corrected version.", "cleo"),
+            ("I believe the corrected version now.", "i"),
+            ("I believe the correction now.", "i"),
+            ("Cleo Moss now trusts the corrected account.", "cleo moss"),
+            ("I now accept what I corrected.", "i"),
+        ] {
+            assert_eq!(parse(line), Some(Query::Updated(person.into())), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "Cleo believes the correction now?",
+            "Cleo now believes the corrected version?!",
+            "Does Cleo now believe the corrected version?",
+            "Does Cleo believe the correction now",
+            "I don't believe the correction now.",
+            "Cleo doesn’t believe the correction now.",
+            "Cleo never trusts the corrected account now.",
+            "Cleo would believe the correction now.",
+            "If Cleo now believes the corrected version.",
+            "Cleo believes the correction now if Bo confirms it.",
+            "Cleo heard the correction now.",
+            "Cleo believes the correction to the second handoff now.",
+            "Cleo now believes the corrected version and Bo agrees.",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
         }
     }
 

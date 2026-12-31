@@ -85,15 +85,8 @@ fn named_recall(text: &str) -> Option<&str> {
     .then_some(item)
 }
 
-fn retract(text: &str) -> bool {
-    matches!(
-        text.trim_end_matches(['.', '!']),
-        "undo that correction"
-            | "undo my last correction"
-            | "take that correction back"
-            | "i take that correction back"
-            | "scratch that correction"
-    )
+pub(super) fn withdraws_correction(text: &str) -> bool {
+    relay_language::withdraws_correction(text)
 }
 
 pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) -> Option<&'a str> {
@@ -132,6 +125,9 @@ pub(super) fn needs_recent_message(text: &str) -> bool {
                     | Query::Origin
                     | Query::Versions
                     | Query::Via(_)
+                    | Query::Withdrawn
+                    | Query::WithdrawalAudience
+                    | Query::HeardWithdrawal(_)
             )
         )
 }
@@ -151,7 +147,7 @@ pub(super) fn relevant(text: &str) -> bool {
         || questions::parse(text).is_some()
         || relay_language::parse(text).is_some()
         || named_recall(text).is_some()
-        || retract(text)
+        || withdraws_correction(text)
         || handoffs::followup(text)
         || object_language::split_amendment(text).is_some()
         || object_language::correction(text).is_some()
@@ -485,7 +481,17 @@ impl Changes {
                 ),
             );
         }
-        let undo = in_focus && retract(&q);
+        let withdrawal = withdraws_correction(&q);
+        let undo = in_focus && withdrawal;
+        // A bare “I take it back” can also refer to something else.
+        if withdrawal
+            && (!undo || !self.pointed || h.pair().is_some())
+            && relay_language::implicit_withdrawal(
+                &q.split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        {
+            return None;
+        }
         let mut request = None;
         let mut teller = None;
         let named = named_teller(&q, listener, names);

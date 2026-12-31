@@ -2377,6 +2377,7 @@ function CreatorConversation({
                     {session && nearLatest && !sourceReturn && !composerLocked && !interpreting &&
                         !waitingForModel && !retryAudience && !needsNewGoal && !sheet && (
                         <HandoffReplies revision={session.revision} listeners={listeners} draft={draft}
+                            present={present} cast={cast}
                             onChoose={text => {
                                 if (!sending.current && composer.current?.value === "") useSuggestion(text);
                             }} />

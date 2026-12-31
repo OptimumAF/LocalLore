@@ -831,7 +831,8 @@ pub(super) fn resolve(
     };
     let mut h = Accounts::default();
     let mut trail = handoffs::Trail::default();
-    let mut changes = corrections::Changes::for_engine(engine, listener, submitted);
+    let mut changes =
+        corrections::Changes::for_engine(engine, listener, submitted, audience.len() > 1);
     let mut prior_speaker = None;
     let mut recent_topic = false;
     let mut preference = None;
@@ -1284,6 +1285,10 @@ mod object_account_tests {
 
         impl Conversation {
             fn new() -> Self {
+                Self::opening(false)
+            }
+
+            fn opening(include_eli: bool) -> Self {
                 let cast = json!([
                     {"name":"Bo","description":"A gallery keeper."},
                     {"name":"Cleo","description":"An artist."},
@@ -1335,7 +1340,15 @@ mod object_account_tests {
                     cleo,
                     eli,
                 };
-                scene.together("Cleo says she gave the drawing to Eli.");
+                let mut audience = BTreeSet::from([scene.bo.clone(), scene.cleo.clone()]);
+                if include_eli {
+                    audience.insert(scene.eli.clone());
+                }
+                scene.say(
+                    scene.bo.clone(),
+                    audience,
+                    "Cleo says she gave the drawing to Eli.",
+                );
                 scene
             }
 
@@ -1401,6 +1414,62 @@ mod object_account_tests {
                 self.engine
                     .account_comparison(&self.cleo, &BTreeSet::from([self.cleo.clone()]), words)
                     .unwrap()
+            }
+        }
+
+        #[test]
+        fn a_changed_timeline_reaches_the_listener_only_on_redelivery_after_replay() {
+            let mut scene = Conversation::opening(true);
+            let (bo, cleo, eli) = (scene.bo.clone(), scene.cleo.clone(), scene.eli.clone());
+            let pair = BTreeSet::from([cleo.clone(), eli.clone()]);
+            scene.privately(bo.clone(), "No, I meant Bo, not Eli.");
+            scene.together("Pass that correction on to Cleo.");
+            scene.privately(bo.clone(), "Undo that correction.");
+            scene.together("Tell Cleo I took it back.");
+            scene.privately(bo.clone(), "I stand by my correction again.");
+            scene.say(
+                bo.clone(),
+                BTreeSet::from([bo, eli.clone()]),
+                "Tell Eli my correction stands again.",
+            );
+            scene.say(cleo, pair.clone(), "Pass Bo’s withdrawal on to Eli.");
+            scene.privately(eli.clone(), "The withdrawal came first.");
+            let share = "Tell Cleo which came first.";
+            let first = scene.say(eli.clone(), pair.clone(), share);
+            for question in [
+                "Was that correction reinstated?",
+                "Who got the drawing first?",
+            ] {
+                let answer = scene
+                    .engine
+                    .account_comparison(&eli, &pair, question)
+                    .unwrap();
+                assert_eq!(answer.sources, [first]);
+                assert!(answer
+                    .lines
+                    .iter()
+                    .all(|s| s.contains("I told Cleo") && s.contains("reinstated")));
+            }
+            scene.privately(eli.clone(), "The reinstatement came first.");
+            scene.engine =
+                Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+            let current = "Which version stands now?";
+            assert_eq!(scene.ask_cleo(current).sources, [first]);
+            assert!(scene.ask_cleo(current).lines[0].contains("reinstated"));
+            let second = scene.say(eli, pair, share);
+            scene.engine =
+                Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+            for question in [
+                current,
+                "Who told you which came first?",
+                "Who got the drawing first?",
+            ] {
+                let answer = scene.ask_cleo(question);
+                assert_eq!(answer.sources, [second]);
+                assert!(answer
+                    .lines
+                    .iter()
+                    .all(|s| s.contains("Eli told me") && s.contains("withdrawn")));
             }
         }
 

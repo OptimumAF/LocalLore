@@ -192,7 +192,7 @@ fn read_route<'a>(
 // reinstatement asks for that exact kind of message, never creates one.
 fn request(draft: &str) -> Option<(String, Option<String>, Option<Amendment>)> {
     match relay_language::parse(draft)? {
-        Query::Relay(to) => Some((to, None, None)),
+        Query::Relay(to) | Query::PassTimeline(to) => Some((to, None, None)),
         Query::Forward { from, to } => Some((to, Some(from), None)),
         Query::PassWithdrawal { from, to } => Some((to, from, Some(Amendment::Withdrawal))),
         Query::PassReinstatement { from, to } => Some((to, from, Some(Amendment::Reinstatement))),
@@ -248,7 +248,7 @@ impl Changes {
         None
     }
 
-    fn current<'a>(&'a self, h: &Accounts) -> Option<&'a Revision> {
+    pub(super) fn current<'a>(&'a self, h: &Accounts) -> Option<&'a Revision> {
         let key = h.focus.as_ref().filter(|k| k.0 == "handoff")?;
         let versions = h.topics.get(key)?;
         self.history.iter().rev().find(|r| {
@@ -399,7 +399,7 @@ impl Changes {
         if !recent_topic
             && (matches!(
                 relay_language::parse(draft),
-                Some(Query::PassReinstatement { .. })
+                Some(Query::PassReinstatement { .. } | Query::PassTimeline(_))
             ) || self
                 .current(h)
                 .is_some_and(|r| r.kind == Amendment::Reinstatement))
@@ -485,8 +485,19 @@ impl Changes {
         let Some(mut rev) = self.current(h) else {
             return unavailable();
         };
+        let timeline = matches!(relay_language::parse(draft), Some(Query::PassTimeline(_)));
         let disputed = self.rivals(h).is_some();
-        if let Some(kind) = requested {
+        let mut path = &[][..];
+        if timeline {
+            let Some((chosen, route)) = self.timeline_to_share(h) else {
+                return response(REPORT,vec![],[
+                    "I haven’t passed anything on. Which change came first?".into(),
+                    "I don’t know the order yet. Did the withdrawal or the reinstatement come first?".into(),
+                ]);
+            };
+            rev = chosen;
+            path = route;
+        } else if let Some(kind) = requested {
             let mut candidates =
                 h.topics
                     .get(h.focus.as_ref()?)?
@@ -566,6 +577,16 @@ impl Changes {
                 ],
             );
         }
+        if !timeline
+            && self
+                .timeline_to_share(h)
+                .is_some_and(|(active, via)| !via.is_empty() && active.kind != rev.kind)
+        {
+            return response(REPORT,vec![],[
+                "I heard that came first. Do you want me to pass on the later news?".into(),
+                "That’s the older version according to the order I heard. Should I share the newer one?".into(),
+            ]);
+        }
         if self.superseded(h, rev) {
             return response(
                 REPORT,
@@ -594,7 +615,18 @@ impl Changes {
         {
             return unavailable();
         }
-        if rev.deliveries.iter().any(|(_, who)| who == to)
+        if timeline {
+            if self.already_told(rev, sender, to) || path.iter().any(|n| n == to) {
+                return response(
+                    REPORT,
+                    vec![],
+                    [
+                        format!("{to} already heard that order. I don’t know whether they agree."),
+                        format!("I haven’t repeated it. {to} already knows that version."),
+                    ],
+                );
+            }
+        } else if rev.deliveries.iter().any(|(_, who)| who == to)
             || rev.route.iter().any(|n| n == to)
             || self.shared(&rev.amended, group)
                 && rev.request.is_none_or(|id| {
@@ -629,7 +661,15 @@ impl Changes {
         } else {
             introductions(original, sender, to, rev.kind).map(|start| format!("{start}{new}."))
         };
-        let route = if from.is_some() {
+        let lines = if timeline {
+            let first = timeline::earlier(rev.kind)?;
+            lines.map(|line| format!("{line} I was told the {first} came first."))
+        } else {
+            lines
+        };
+        let route = if timeline {
+            path
+        } else if from.is_some() {
             rev.route.as_slice()
         } else {
             &[]
@@ -661,7 +701,11 @@ impl Changes {
                 let Some((body, path)) = read_route(line, sender, to, names) else {
                     return false;
                 };
+                let Some((body, expected)) = timeline::decode(body, timeline) else {
+                    return false;
+                };
                 path == route
+                    && expected.is_none_or(|kind| kind == rev.kind)
                     && delivered(original, sender, to, names, body)
                         .is_some_and(|(r, kind)| r == rev.amended.report && kind == rev.kind)
             })
@@ -687,7 +731,11 @@ impl Changes {
         let (label, from, requested) = request(draft)?;
         let to = self.recipient(&label, sender, names, group)?;
         let (detail, mut route) = read_route(detail, sender, to, names)?;
+        let timeline = matches!(relay_language::parse(draft), Some(Query::PassTimeline(_)));
+        let (detail, expected) = timeline::decode(detail, timeline)?;
+        let requested = expected.or(requested);
         match from {
+            None if timeline => (),
             Some(label) if requested.is_some() && label == "you" && route.is_empty() => (),
             Some(label) if name(&label, sender, names)? == route.last()? => (),
             None if route.is_empty() => (),
@@ -735,6 +783,24 @@ impl Changes {
             return None;
         }
         let (item, i, j, report, kind, score) = found.iter().max_by_key(|v| v.5)?.clone();
+        if timeline {
+            let message = timeline::Delivery {
+                id,
+                original: origin.clone(),
+                report,
+                kind,
+                route,
+                recipient: to.to_owned(),
+            };
+            let leg = &mut trail.items.get_mut(&item)?[i];
+            self.record_timeline(leg, message);
+            let key = ("handoff".to_string(), item.clone());
+            h.topics.insert(key.clone(), leg.clone());
+            h.focus = Some(key);
+            self.pointed = true;
+            trail.selected = Some((item, i));
+            return Some(());
+        }
         if score.2 && found.iter().filter(|v| v.5 == score).count() > 1 {
             return None;
         }
@@ -1277,6 +1343,20 @@ impl Changes {
         let rev = self.current(h);
         if matches!(
             &query,
+            Query::TimelineSource
+                | Query::Order
+                | Query::CurrentVersion
+                | Query::Reinstated
+                | Query::Withdrawn
+        ) {
+            if let Some(answer) =
+                self.timeline_answer(h, listener, None, matches!(&query, Query::TimelineSource))
+            {
+                return Some(answer);
+            }
+        }
+        if matches!(
+            &query,
             Query::Versions | Query::Source | Query::Chain | Query::Confidence | Query::Origin
         ) || matches!(&query,Query::Old(who) if who=="you")
         {
@@ -1285,11 +1365,42 @@ impl Changes {
             }
         }
         match query {
+            Query::TimelineSource => {
+                if let Some((_, turn, _)) = self.clarification(h) {
+                    return response(
+                        REPORT,
+                        vec![turn],
+                        [
+                            "You told me which change came first.".into(),
+                            "I heard the order from you.".into(),
+                        ],
+                    );
+                }
+                if let Some(ids) = self.direct_dates(h) {
+                    return response(
+                        REPORT,
+                        ids.to_vec(),
+                        [
+                            "You told me directly both times.".into(),
+                            "I heard both changes from you.".into(),
+                        ],
+                    );
+                }
+                response(
+                    REPORT,
+                    vec![],
+                    [
+                        "I haven’t heard the order of those changes.".into(),
+                        "Nobody’s told me which came first.".into(),
+                    ],
+                )
+            }
             Query::Order
             | Query::CurrentVersion
             | Query::WithdrawalFirst
             | Query::ReinstatementFirst => self.order_answer(h, listener, &query, replay),
             Query::Relay(_)
+            | Query::PassTimeline(_)
             | Query::Forward { .. }
             | Query::PassWithdrawal { .. }
             | Query::PassReinstatement { .. } => None,

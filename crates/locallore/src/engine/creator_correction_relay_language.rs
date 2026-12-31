@@ -15,6 +15,8 @@ pub(super) enum Query {
     ReinstatementAudience,
     HeardReinstatement(String),
     Order,
+    PassTimeline(String),
+    TimelineSource,
     CurrentVersion,
     WithdrawalFirst,
     ReinstatementFirst,
@@ -37,6 +39,7 @@ impl Engine {
         match parse(draft)? {
             Query::Relay(name)
             | Query::Forward { to: name, .. }
+            | Query::PassTimeline(name)
             | Query::PassWithdrawal { to: name, .. }
             | Query::PassReinstatement { to: name, .. } => Some(name),
             _ => None,
@@ -56,6 +59,14 @@ impl Engine {
             .split(|c: char| !c.is_alphabetic())
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>();
+        let mentions_timing = words.contains(&"timeline")
+            || words.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    ["the" | "correct" | "right" | "real", "order"]
+                        | ["came" | "happened", "first" | "last"]
+                )
+            });
         let mentions_edit = words.iter().any(|w| {
             matches!(
                 *w,
@@ -112,7 +123,7 @@ impl Engine {
             "recount",
             "recounted",
         ];
-        mentions_edit && words.iter().any(|word| DELIVERY_WORDS.contains(word))
+        (mentions_edit || mentions_timing) && words.iter().any(|word| DELIVERY_WORDS.contains(word))
     }
 }
 
@@ -417,17 +428,73 @@ fn messenger(topic: &str) -> Option<&str> {
     None
 }
 
+// The timeline describes which change came first, not the order in which
+// a messenger heard the two reports. Only deliver an explicit request for it.
+fn timeline(topic: &str) -> bool {
+    matches!(
+        topic,
+        "which came first"
+            | "which one came first"
+            | "which happened first"
+            | "what happened first"
+            | "what came first"
+            | "which came last"
+            | "which happened last"
+            | "what happened last"
+            | "the order of events"
+            | "the order they happened in"
+            | "the right order"
+            | "the correct order"
+            | "the real order"
+            | "the timeline"
+            | "that timeline"
+            | "this timeline"
+            | "the corrected timeline"
+    )
+}
+
+fn timeline_source(q: &str) -> bool {
+    let topic = after_prefix(
+        q,
+        &[
+            "who told you about ",
+            "who told you ",
+            "who gave you ",
+            "who explained ",
+            "who passed on ",
+            "who shared ",
+            "how do you know ",
+            "how did you find out ",
+            "where did you get ",
+        ],
+    )
+    .or_else(|| {
+        after_prefix(
+            q,
+            &[
+                "who did you hear ",
+                "who did you get ",
+                "who did you learn ",
+            ],
+        )?
+        .strip_suffix(" from")
+    })
+    .or_else(|| q.strip_prefix("who passed ")?.strip_suffix(" on to you"));
+    topic.is_some_and(|rest| {
+        let message = rest
+            .strip_suffix(" to you")
+            .or_else(|| rest.strip_suffix(" with you"))
+            .unwrap_or(rest);
+        timeline(message)
+    }) || q == "who put those in order for you"
+}
+
+const REQUEST_PREFIXES: &[&str] = &["can you ", "could you ", "would you ", "will you "];
+
 fn relay(q: &str) -> Option<Query> {
-    let request = [
-        "can you ",
-        "could you ",
-        "would you ",
-        "will you ",
-        "i want you to ",
-    ]
-    .iter()
-    .find_map(|prefix| q.strip_prefix(prefix))
-    .unwrap_or(q);
+    let request = after_prefix(q, REQUEST_PREFIXES)
+        .or_else(|| q.strip_prefix("i want you to "))
+        .unwrap_or(q);
     let request = request.strip_prefix("please ").unwrap_or(request);
     let request = request
         .strip_suffix(", please")
@@ -449,6 +516,13 @@ fn relay(q: &str) -> Option<Query> {
             return None;
         }
         let to = recipient(name)?;
+        if timeline(topic) {
+            return Some(if held.is_some() {
+                Query::Hold
+            } else {
+                Query::PassTimeline(to.into())
+            });
+        }
         if let Some(from) = reinstatement_source(topic) {
             return Some(if held.is_some() {
                 Query::Hold
@@ -1022,6 +1096,9 @@ fn change_question(q: &str) -> Option<Query> {
 }
 
 fn ask(q: &str) -> Option<Query> {
+    if timeline_source(q) {
+        return Some(Query::TimelineSource);
+    }
     if let Some(query) = timing_question(q).or_else(|| change_question(q)) {
         return Some(query);
     }
@@ -1122,13 +1199,21 @@ pub(super) fn parse(text: &str) -> Option<Query> {
         return Some(query);
     }
     let query = ask(q).or_else(|| past_delivery(q)).or_else(|| relay(q))?;
-    if line.contains('?')
-        && matches!(
-            query,
-            Query::PassWithdrawal { .. } | Query::PassReinstatement { .. }
-        )
-    {
-        return None;
+    if line.contains('?') {
+        match query {
+            Query::PassWithdrawal { .. } | Query::PassReinstatement { .. } => return None,
+            // “Can you tell Cleo which came first?” requests delivery.
+            // “Tell Cleo which came first?” needs confirmation.
+            Query::PassTimeline(_)
+                if after_prefix(q, REQUEST_PREFIXES).is_none()
+                    || line
+                        .strip_suffix('?')
+                        .is_none_or(|request| request.trim_end() != q) =>
+            {
+                return None
+            }
+            _ => {}
+        }
     }
     Some(query)
 }
@@ -1136,6 +1221,121 @@ pub(super) fn parse(text: &str) -> Option<Query> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn give_the_timeline_to_a_single_named_recipient_only_on_request() {
+        for draft in [
+            "Tell Cleo which came first.",
+            "Tell Cleo the right order.",
+            "Could you please tell Cleo what happened first?",
+            "Can you tell Cleo which came first?",
+            "Pass the timeline on to Cleo.",
+            "Would you pass along the order of events to Cleo, please?",
+            "Let Cleo know which one came first!",
+            "Tell Cleo about the timeline.",
+            "Please share the corrected timeline with Cleo.",
+            "Explain which happened first to Cleo.",
+            "Forward the correct order to Cleo.",
+        ] {
+            assert_eq!(
+                parse(draft),
+                Some(Query::PassTimeline("cleo".into())),
+                "{draft}"
+            );
+            assert_eq!(
+                Engine::correction_relay_target(draft).as_deref(),
+                Some("cleo"),
+                "{draft}"
+            );
+            assert!(Engine::asks_about_correction_relay(draft), "{draft}");
+        }
+        assert_eq!(
+            parse("Pass the timeline on to Bo."),
+            Some(Query::PassTimeline("bo".into()))
+        );
+        assert_eq!(
+            parse("Tell Bo what happened first."),
+            Some(Query::PassTimeline("bo".into()))
+        );
+        assert_eq!(
+            parse("  TeLl  Val O’Neil  which came first!"),
+            Some(Query::PassTimeline("val o'neil".into()))
+        );
+        assert_eq!(
+            parse("Don’t tell Cleo which came first."),
+            Some(Query::Hold)
+        );
+        assert_eq!(
+            parse("Please do not pass the timeline on to Eli."),
+            Some(Query::Hold)
+        );
+    }
+
+    #[test]
+    fn a_question_about_the_timeline_source_can_return_to_a_subject_privately() {
+        for question in [
+            "Who told you which came first?",
+            "Who gave you that timeline?",
+            "Who told you the right order?",
+            "How do you know what happened first?",
+            "Who shared the timeline with you?",
+            "Who passed the timeline on to you?",
+            "Who did you hear the order of events from?",
+            "Who explained the correct order to you?",
+        ] {
+            assert_eq!(parse(question), Some(Query::TimelineSource), "{question}");
+            assert!(Engine::asks_about_correction_relay(question));
+            assert_eq!(Engine::correction_relay_target(question), None);
+            let draft = format!("Back to the swatch, {question}");
+            assert_eq!(topic_return(&draft), Some(("swatch", question)));
+            assert!(Engine::asks_about_correction_relay(&draft));
+            assert_eq!(Engine::correction_relay_target(&draft), None);
+        }
+        assert_eq!(parse("Who told you that?"), Some(Query::Source));
+        assert_eq!(parse("Which did you hear first?"), Some(Query::Order));
+        assert_eq!(parse("Who told you which version?"), Some(Query::Versions));
+        assert_eq!(
+            parse("Who told you what happened first on the train?"),
+            None
+        );
+    }
+
+    #[test]
+    fn keep_an_uncertain_or_discussed_timeline_in_the_current_conversation() {
+        for draft in [
+            "Tell Cleo which came first?",
+            "Did you tell Cleo which came first?",
+            "Have you shared that timeline with Cleo?",
+            "Should I tell Cleo which came first?",
+            "Could you tell Cleo which came first? Or Bo?",
+            "Can you tell Cleo which came first??",
+            "Tell Cleo what you think happened first.",
+            "Tell Cleo which came first if Bo agrees.",
+            "Would you tell Cleo the right order unless Bo objects?",
+            "If I trust Bo, tell Cleo what happened first.",
+            "Tell Cleo or Bo which came first.",
+            "Please share the timeline with Bo and Cleo.",
+            "Pass the timeline on to them.",
+            "Pass the timeline on to Bo then tell Cleo.",
+            "Tell Cleo which came first. Pass the correction to Bo.",
+            "“Tell Cleo which came first.”",
+            "Cleo said, ‘Pass the timeline on to Bo.’",
+            "Let Cleo know which came first but only if she asks.",
+            "Back to the drawing, tell Cleo the right order.",
+            "I don't want you to tell Cleo the right order.",
+            "Please tell Cleo which came first.
+Don't tell Bo.",
+        ] {
+            assert!(Engine::asks_about_correction_relay(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
+            assert_eq!(parse(draft), None, "{draft}");
+            assert_eq!(topic_return(draft), None, "{draft}");
+        }
+        assert!(!Engine::asks_about_correction_relay(
+            "Tell Cleo the train is here."
+        ));
+        assert_eq!(parse("Tell Cleo which did you hear first."), None);
+    }
 
     #[test]
     fn ordering_questions_are_private_even_after_a_topic_return() {

@@ -72,7 +72,9 @@ export function needsAudienceCheck(draft: string, present: CreatorActor[], visit
         /\btook\s+(?:it|that)\s+back\b/iu.test(draft) ||
         /\bwhat\s+i\s+(?:just\s+)?changed\b/iu.test(draft) ||
         /\b(?:told\s+you|heard\s+from)\b/iu.test(draft);
-    const relay = amendment && /\b(?:tell|let|pass|share|relay|repeat|explain|give|forward|send)\b/iu.test(draft);
+    const timeline = /\b(?:timeline|(?:the|correct|right|real)\s+order|(?:came|happened)\s+(?:first|last))\b/iu.test(draft);
+    const relay = (amendment || timeline) &&
+        /\b(?:tell|told|let|pass|passed|share|shared|relay|relayed|repeat|repeated|explain|explained|give|gave|given|forward|forwarded|send|sent|show|showed|shown|describe|described|report|reported|recount|recounted)\b/iu.test(draft);
     if (present.length < 2) return relay && draft.includes(",");
     return relay ||
         (visiting && /\bask\s+(him|her|them)\b/iu.test(draft)) ||

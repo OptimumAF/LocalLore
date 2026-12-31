@@ -435,6 +435,12 @@ pub(crate) async fn creator_named_parties_for_player(
     {
         return Ok(None);
     }
+    // Preserve the selected conversation and the exact question. Resolving
+    // these names as recipients or turning the draft into testimony recall
+    // would change which corrections are visible to the speaker.
+    if Engine::asks_about_correction_audience(&draft) {
+        return Ok(None);
+    }
     let epoch = workspace.lease.capture(window_label)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();

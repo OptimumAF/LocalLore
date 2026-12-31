@@ -290,18 +290,31 @@ export function AccountExchanges({ exchange, scope }: { exchange: CreatorExchang
     );
 }
 
-// Keep these optional drafts tied to the two- and three-way questions in
+// Keep these optional drafts tied to the clarification questions in
 // creator_handoff_history::Clarification::prompt. The model can also say
 // something similar in ordinary conversation, so require the accepted lead.
-function handoffChoices(exchange: CreatorExchange) {
+function handoffCount(exchange: CreatorExchange) {
     const lead = exchange.creator?.gameplay?.at(-1);
     if (!exchange.reply || lead?.kind !== "lead" || lead.title !== "Account reported" ||
         lead.source !== exchange.creator?.source || lead.detail !== exchange.response) return;
-    const question = /^(?:Which handoff of the .+? do you mean\?|I know of more than one handoff of the .+?\. Which did you mean\?) (.+)\?$/u.exec(lead.detail)?.[1];
-    if (question?.startsWith("The earlier one ") && question.includes(" or the later one "))
-        return ["Earlier one", "Later one"];
-    if (question?.startsWith("The first one ") && question.includes(", the second ") &&
-        question.includes(", or the third ")) return ["First", "Second", "Third"];
+    const detail = /^(?:Which handoff of the .+? do you mean\?|I know of more than one handoff of the .+?\. Which did you mean\?) (.+)$/u
+        .exec(lead.detail)?.[1];
+    if (detail && /^The earlier one .+ or the later one .+\?$/u.test(detail)) return 2;
+    if (detail && /^The first one .+, the second .+, or the third .+\?$/u.test(detail)) return 3;
+    const count = Number(
+        /^I know of (\d+)\. The first was .+, the last .+\. You can name someone or tell me the order\.$/u.exec(detail ?? "")?.[1] ??
+        // The engine drops both names when the question would exceed its wire limit.
+        /^Which of the (\d+) handoffs of the .+ do you mean\? You can tell me the order\.$/u.exec(lead.detail)?.[1] ??
+        /^I know of (\d+) handoffs of the .+ like that\. Which one did you mean\?$/u.exec(lead.detail)?.[1],
+    );
+    if (Number.isSafeInteger(count) && count >= 2) return count;
+}
+
+function orderLabel(position: number) {
+    const word = ["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth"][position - 1];
+    if (word) return word;
+    const suffix = position >= 11 && position <= 13 ? "th" : (["th", "st", "nd", "rd"][position % 10] ?? "th");
+    return position + suffix;
 }
 
 export function HandoffReplies({ revision, listeners, onChoose, draft }: {
@@ -315,17 +328,37 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
     if (draft || !latest || latest.after !== revision || latest.actor.id !== history?.actor.id ||
         latest.listenerIds?.length !== listeners.length + 1 ||
         ![latest.actor.id, ...listeners].every(id => latest.listenerIds?.includes(id))) return null;
-    const choices = handoffChoices(latest);
-    if (!choices) return null;
+    const count = handoffCount(latest);
+    if (!count) return null;
+    const reply = (label: string) => onChoose(`The ${label.toLowerCase()} one.`);
+    const button = (label: string) => (
+        <button type="button" key={label} onClick={() => reply(label)}>
+            {count === 2 ? `${label} one` : label}
+        </button>
+    );
+    const labels = count === 2 ? ["Earlier", "Later"] :
+        count <= 4 ? Array.from({ length: count }, (_, i) => orderLabel(i + 1)) : undefined;
     return (
         <div role="group" aria-label="Draft a reply about the handoff" className="authored-handoff-replies">
-            {choices.map(label => (
-                <button type="button" key={label} onClick={() =>
-                    onChoose(`The ${label.toLowerCase()}${choices.length === 3 ? " one" : ""}.`)
-                }>
-                    {label}
-                </button>
-            ))}
+            {labels ? labels.map(button) : (
+                <>
+                    {button("First")}
+                    {/* Bound the number of options even for an unusually large count in a saved line. */}
+                    {count <= 100 && (
+                        <select aria-label="Choose a handoff by order" defaultValue=""
+                            onChange={event => {
+                                const order = Number(event.currentTarget.value);
+                                if (order > 1 && order < count) reply(orderLabel(order));
+                            }}>
+                            <option value="" disabled>By order…</option>
+                            {Array.from({ length: count - 2 }, (_, i) =>
+                                <option key={i + 2} value={i + 2}>{orderLabel(i + 2)}</option>
+                            )}
+                        </select>
+                    )}
+                    {button("Last")}
+                </>
+            )}
         </div>
     );
 }

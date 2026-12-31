@@ -5,11 +5,25 @@ use super::*;
 use handoffs::{transfer, Trail};
 use object_language::CorrectionTarget;
 
+#[path = "creator_correction_audience.rs"]
+mod audience;
+
+impl Engine {
+    /// A named listener or teller in a question about an earlier correction
+    /// is a subject of conversation, not a request to change the audience.
+    pub fn asks_about_correction_audience(draft: &str) -> bool {
+        questions::parse(draft).is_some()
+    }
+}
+#[path = "creator_correction_questions.rs"]
+mod questions;
+
 struct Revision {
     prior: Entry,
     amended: Entry,
     request: Option<u64>,
     retracted: bool,
+    chose_teller: bool,
 }
 
 #[derive(Default)]
@@ -18,6 +32,9 @@ pub(super) struct Changes {
     // Keep the numbering the player used in the original group, even
     // when the listener knows more handoffs in private.
     audiences: BTreeMap<u64, BTreeSet<String>>,
+    cast: BTreeMap<String, String>,
+    // The particular revision just asked about, including superseded edits.
+    hearing: Option<usize>,
     // Keep an unfinished amendment only for a direct answer to our question.
     pending: Option<(String, u64, Vec<usize>)>,
     pointed: bool,
@@ -86,6 +103,7 @@ pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) ->
 
 pub(super) fn relevant(text: &str) -> bool {
     recall(text)
+        || questions::parse(text).is_some()
         || named_recall(text).is_some()
         || retract(text)
         || handoffs::followup(text)
@@ -113,12 +131,90 @@ fn linked(replay: Option<(u64, &[u64])>, ids: &[u64]) -> bool {
 }
 
 impl Changes {
+    fn shared(&self, a: &Entry, group: &BTreeSet<String>) -> bool {
+        a.source
+            .and_then(|id| self.audiences.get(&id))
+            .is_some_and(|seen| group.is_subset(seen))
+    }
+
+    // In a group the player can amend a shared report even if one of its
+    // listeners has already heard a different revision in private.
+    fn version_for<'a>(
+        &'a self,
+        mut entry: &'a Entry,
+        audience: Option<&BTreeSet<String>>,
+    ) -> Option<&'a Entry> {
+        let Some(group) = audience else {
+            return Some(entry);
+        };
+        if self.shared(entry, group) {
+            return Some(entry);
+        }
+        for earlier in self.history.iter().rev() {
+            if earlier.amended.source == entry.source && earlier.amended.report == entry.report {
+                entry = &earlier.prior;
+                if self.shared(entry, group) {
+                    return Some(entry);
+                }
+            }
+        }
+        None
+    }
+
+    fn replay_scope(&self, replay: Option<(u64, &[u64])>) -> Option<&BTreeSet<String>> {
+        let audience = self.audiences.get(&replay?.0)?;
+        self.audiences
+            .values()
+            .any(|seen| !audience.is_subset(seen))
+            .then_some(audience)
+    }
+
+    fn ask(
+        &self,
+        trail: &mut Trail,
+        h: &mut Accounts,
+        text: &str,
+        adjacent: bool,
+        listener: &str,
+        names: &[&str],
+        replay: Option<(u64, &[u64])>,
+    ) -> Option<AccountComparison> {
+        let Some(group) = self.replay_scope(replay) else {
+            return trail.ask(h, text, adjacent, listener, names);
+        };
+        let reply = trail.scoped(
+            |entry| self.version_for(entry, Some(group)).cloned(),
+            |view| view.ask(h, text, adjacent, listener, names),
+        );
+        if let Some((key, i)) = &trail.selected {
+            if let Some(leg) = trail.items.get(key).and_then(|legs| legs.get(*i)) {
+                h.topics
+                    .insert(("handoff".into(), key.clone()), leg.clone());
+            }
+        }
+        reply
+    }
+    pub(super) fn for_engine(engine: &Engine) -> Self {
+        let cast = engine
+            .state
+            .actors
+            .iter()
+            .filter(|(id, _)| *id != &engine.seed.player)
+            .map(|(id, actor)| (id.clone(), actor.name.clone()))
+            .collect();
+        Self {
+            cast,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn heard(&mut self, source: u64, witnesses: &BTreeSet<String>) {
         self.audiences.insert(source, witnesses.clone());
     }
     pub(super) fn reset(&mut self, trail: &mut Trail) {
         self.pending = None;
         self.pointed = false;
+        self.hearing = None;
         trail.clear_pending();
     }
 
@@ -238,6 +334,12 @@ impl Changes {
         }
         let q = normalized(text.trim());
         let in_focus = adjacent && h.focus.as_ref().is_some_and(|k| k.0 == "handoff");
+        if let Some(query) = questions::parse(&q) {
+            self.pending = None;
+            trail.clear_pending();
+            return self.audience_reply(query, trail, h, listener, names, replay);
+        }
+        self.hearing = None;
         if let Some(item) = named_recall(&q) {
             self.reset(trail);
             let key = ("handoff".to_string(), item.to_string());
@@ -325,7 +427,7 @@ impl Changes {
                     return unknown();
                 }
                 let matches = trail.prepare_edit(&selector, listener, names);
-                let reply = trail.ask(h, &selector, true, listener, names)?;
+                let reply = self.ask(trail, h, &selector, true, listener, names, replay)?;
                 self.pointed =
                     !reply.sources.is_empty() && !trail.pending() && trail.selected.is_some();
                 if !self.pointed {
@@ -341,7 +443,7 @@ impl Changes {
             }
             Some(edit)
         } else if handoffs::followup(&q) {
-            if trail.pending() && second_person(&q) {
+            if second_person(&q) {
                 return unknown();
             }
             None
@@ -350,7 +452,7 @@ impl Changes {
         };
         if correction.is_none() {
             let resolving = adjacent && trail.pending() && handoffs::followup(&q);
-            let reply = trail.ask(h, text, adjacent, listener, names);
+            let reply = self.ask(trail, h, text, adjacent, listener, names, replay);
             self.pointed = reply.as_ref().is_some_and(|r| !r.sources.is_empty())
                 && !trail.pending()
                 && trail.selected.is_some();
@@ -401,21 +503,22 @@ impl Changes {
         let mut choices = Vec::new();
         let mut direct = None;
         let audience = replay.and_then(|(id, _)| self.audiences.get(&id));
-        let shared = |a: &Entry| {
-            audience.is_none_or(|group| {
-                a.source
-                    .and_then(|id| self.audiences.get(&id))
-                    .is_some_and(|seen| group.is_subset(seen))
-            })
-        };
+        let shared = |a: &Entry| audience.is_none_or(|group| self.shared(a, group));
         let visible: Vec<_> = legs
             .iter()
             .enumerate()
-            .filter(|(_, leg)| leg.iter().any(shared))
+            .filter_map(|(i, leg)| {
+                let reports: Vec<_> = leg
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pos, a)| self.version_for(a, audience).map(|v| (pos, v)))
+                    .collect();
+                (!reports.is_empty()).then_some((i, reports))
+            })
             .collect();
-        for (ordinal, &(i, leg)) in visible.iter().enumerate() {
-            for (j, entry) in leg.iter().enumerate() {
-                if !shared(entry) || teller.is_some_and(|who| entry.report.teller != who) {
+        for (ordinal, &(i, ref leg)) in visible.iter().enumerate() {
+            for &(j, entry) in leg {
+                if teller.is_some_and(|who| entry.report.teller != who) {
                     continue;
                 }
                 let (from, to) = transfer(entry);
@@ -439,11 +542,17 @@ impl Changes {
                 if undo {
                     // Retraction is itself a new report, never a destructive
                     // rewrite or a search backwards for some other edit.
-                    if let Some(last) = self.history.last().filter(|rev| {
-                        !rev.retracted
-                            && rev.amended.source == entry.source
-                            && rev.amended.report == entry.report
-                    }) {
+                    if let Some(last) = self
+                        .history
+                        .iter()
+                        .rev()
+                        .find(|rev| shared(&rev.amended))
+                        .filter(|rev| {
+                            !rev.retracted
+                                && rev.amended.source == entry.source
+                                && rev.amended.report == entry.report
+                        })
+                    {
                         choices.push((i, j, last.prior.report.clone()));
                     }
                     continue;
@@ -505,7 +614,7 @@ impl Changes {
             return Some(reply);
         }
         let (index, position, report) = choices.pop()?;
-        let prior = legs[index][position].clone();
+        let prior = self.version_for(&legs[index][position], audience)?.clone();
         let mut links = vec![prior.source?];
         links.extend(request);
         if !linked(replay, &links) {
@@ -516,6 +625,7 @@ impl Changes {
         }
         let old = prior.report.statement(listener);
         let new = report.statement(listener);
+        let chose_teller = teller.is_some();
         let teller = &report.teller;
         let name = if teller == "you" {
             "your account".to_owned()
@@ -557,6 +667,7 @@ impl Changes {
             amended,
             request,
             retracted: undo,
+            chose_teller,
         });
         self.reset(trail);
         self.pointed = true;
@@ -618,6 +729,164 @@ mod tests {
             scene.give(7, 0, 1, false);
             scene
         }
+        fn audience(&mut self, id: u64, shared: bool) {
+            self.changes.cast = BTreeMap::from([
+                ("bo".into(), NAMES[2].into()),
+                ("cleo".into(), NAMES[0].into()),
+            ]);
+            let mut witnesses = BTreeSet::from(["bo".into(), "player".into()]);
+            if shared {
+                witnesses.insert("cleo".into());
+            }
+            self.changes.heard(id, &witnesses);
+        }
+    }
+
+    #[test]
+    fn a_named_teller_or_past_listener_is_not_a_delivery_request() {
+        for text in [
+            "Who heard my correction to Cleo’s account?",
+            "Did I tell Fern about my correction?",
+            "Did Bo hear my correction to the first handoff?",
+        ] {
+            assert!(Engine::asks_about_correction_audience(text), "{text}");
+        }
+        for text in [
+            "Tell Cleo what I said.",
+            "Did you hear the bell?",
+            "Cleo, did you hear it?",
+        ] {
+            assert!(!Engine::asks_about_correction_audience(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn who_heard_each_version_is_independent_of_the_original_and_current_audience() {
+        let mut s = Scene::default();
+        s.give(1, 0, 1, false);
+        for (id, shared) in [(1, true), (4, true), (7, false)] {
+            s.audience(id, shared);
+        }
+        s.say(EDIT, Some((4, &[1])));
+        s.say("I meant Eli instead of Bo.", Some((7, &[4])));
+        let shared = s.say("Who heard my first correction?", Some((10, &[4])));
+        assert_eq!(shared.sources, [4]);
+        assert!(shared.lines.iter().all(|l| l.contains("Cleo Moss")));
+        assert_eq!(s.say("Did Cleo hear that correction?", None).sources, [4]);
+        let private = s.say("Who heard my latest correction?", None);
+        assert_eq!(private.sources, [7]);
+        assert!(private.lines.iter().all(|l| !l.contains("Cleo")));
+        assert!(s
+            .say("Did Cleo hear that correction?", None)
+            .lines
+            .iter()
+            .all(|l| l.contains("wasn’t")));
+        assert_eq!(s.say("Who heard the original account?", None).sources, [1]);
+        assert_eq!(s.say("Who heard my second correction?", None).sources, [7]);
+        assert_eq!(
+            s.say("Who heard my previous correction?", None).sources,
+            [4]
+        );
+        assert!(s
+            .say("Who heard my third correction?", None)
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn a_private_clarification_is_only_partly_heard_by_the_group() {
+        let mut s = Scene::repeated();
+        for id in [1, 4, 7, 10] {
+            s.audience(id, true);
+        }
+        s.audience(13, false);
+        s.say(EDIT, Some((10, &[1, 7])));
+        s.say("The earlier one.", Some((13, &[1, 10])));
+        let partial = s.say("Did Cleo hear my correction?", None);
+        assert_eq!(partial.sources, [10, 13]);
+        assert!(partial
+            .lines
+            .iter()
+            .all(|l| l.contains("Cleo") && l.contains("handoff")));
+        let everyone = s.say("Who heard that correction?", None);
+        assert!(everyone
+            .lines
+            .iter()
+            .all(|l| l.contains("Only I") && l.contains("Cleo")));
+        assert_eq!(
+            s.say("Who heard the correction to the first handoff?", None)
+                .sources,
+            [10, 13]
+        );
+        assert!(s
+            .say("Who heard the correction to the last handoff?", None)
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn a_shared_edit_can_supersede_a_private_one_without_losing_either_audience() {
+        let mut s = Scene::default();
+        s.give(1, 0, 1, false);
+        s.audience(1, true);
+        s.audience(4, false);
+        for id in [7, 10, 13] {
+            s.audience(id, true);
+        }
+        s.say(EDIT, Some((4, &[1])));
+        assert_eq!(s.say(FIRST, Some((7, &[1]))).sources, [1]);
+        assert!(s.accounts.focus.is_some());
+        s.say(
+            "The first handoff - it went to Bo, not Eli.",
+            Some((10, &[1])),
+        );
+        assert_eq!(
+            s.say("Who heard my first correction?", Some((13, &[10])))
+                .sources,
+            [10]
+        );
+        assert_eq!(s.say("Did Cleo hear that correction?", None).sources, [10]);
+        assert_eq!(s.say(FIRST, None).sources, [10]);
+        assert_eq!(s.say("Who heard my first correction?", None).sources, [4]);
+        assert_eq!(s.say("Who heard my second correction?", None).sources, [10]);
+        assert_eq!(s.say("Who heard my original account?", None).sources, [1]);
+    }
+
+    #[test]
+    fn audience_questions_cannot_move_a_pending_edit_to_a_different_object() {
+        let mut s = Scene::default();
+        s.give(1, 0, 1, false);
+        s.audience(1, true);
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        for i in 0..2 {
+            s.trail.add(
+                &mut s.accounts,
+                ObjectClaim {
+                    teller: NAMES[i].into(),
+                    object: "key".into(),
+                    fact: Transfer {
+                        from: NAMES[0].into(),
+                        to: NAMES[1].into(),
+                    },
+                },
+                Some(7 + 3 * i as u64),
+                false,
+                false,
+            );
+        }
+        s.say(EDIT, Some((13, &[])));
+        assert!(s.changes.pending.is_some());
+        assert_eq!(
+            s.say(
+                "Who heard my correction about the drawing?",
+                Some((16, &[4]))
+            )
+            .sources,
+            [4]
+        );
+        assert!(s.changes.pending.is_none());
+        assert_eq!(s.say(FIRST, None).sources, [4]);
     }
 
     #[test]

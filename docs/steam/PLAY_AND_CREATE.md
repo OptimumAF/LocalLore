@@ -22,9 +22,11 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Look for a missing step.** Tell Sol “I saw Fern hand the swatch to Pip.” Then say “Later, Fern says Sol handed the swatch back to her.” Ask “Who got it after Pip?” Try adding “I heard Pip passed the swatch to Sol.” Ask “Walk me through the handoffs of the swatch.” The recap covers up to three recent exchanges. You can still ask about earlier ones. If two people disagree about a step, ask about that step and decide whose account you believe.
 
-**Pick the exchange.** Tell Bo “Cleo says she gave the drawing to Eli.” Add “Eli says he gave it back to Cleo” and “Then Cleo says she passed it on to Bo.” Ask “Who did Cleo give it to?” When Bo offers two possibilities, try “The earlier one” or “I mean the one to Eli.” “The second one” picks the second option Bo offered. “The second handoff” counts from the beginning of the history you share.
+**Pick the exchange.** Tell Bo “Cleo says she gave the drawing to Eli.” Add “Eli says he gave it back to Cleo” and “Then Cleo says she passed it on to Bo.” Ask “Who did Cleo give it to?” Choose **Earlier one** to start an editable reply, or type “The one with Eli.” You can still say “No, the other one” right afterward. “The second one” picks the second option Bo offered. “The second handoff” counts from the beginning of the history you share.
 
-**Correct your account.** You can say “No, I meant Bo, not Eli” after picking a handoff. Or name the step directly, as in “I got the second handoff wrong. Eli gave it to Bo.” If several exchanges fit, say which one you meant. Try “What did I correct?” to compare versions, or “What did I say originally?” after several changes. Corrections change the account you told that audience. They leave witnessed events, other people’s accounts and inventory intact.
+**Correct your account.** You can answer Bo in one message. Try “The first one — she gave it to Bo, not Eli.” If Bo asks whose account you’re changing, you can just say “Cleo’s.” To take back the latest change, say “Undo that correction” while you’re discussing it.
+
+**Come back to it later.** Ask “What did I correct about the drawing?” or “What did I say originally?” to compare versions. In *When the River Runs Backwards*, try the same conversation with Sol about Fern passing the swatch to Pip. Each character remembers what you told them. Corrections leave witnessed events, other people’s accounts and inventory intact.
 
 **Separate holding from owning.** Tell Sol “Fern says she owns the swatch, but Pip says it belongs to him.” Ask “Who has it?” Then try “Pip says Sol has the swatch.” You can come back to “Who owns the swatch?” The two questions can have different answers.
 

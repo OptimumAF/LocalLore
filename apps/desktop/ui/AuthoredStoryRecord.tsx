@@ -290,6 +290,46 @@ export function AccountExchanges({ exchange, scope }: { exchange: CreatorExchang
     );
 }
 
+// Keep these optional drafts tied to the two- and three-way questions in
+// creator_handoff_history::Clarification::prompt. The model can also say
+// something similar in ordinary conversation, so require the accepted lead.
+function handoffChoices(exchange: CreatorExchange) {
+    const lead = exchange.creator?.gameplay?.at(-1);
+    if (!exchange.reply || lead?.kind !== "lead" || lead.title !== "Account reported" ||
+        lead.source !== exchange.creator?.source || lead.detail !== exchange.response) return;
+    const question = /^(?:Which handoff of the .+? do you mean\?|I know of more than one handoff of the .+?\. Which did you mean\?) (.+)\?$/u.exec(lead.detail)?.[1];
+    if (question?.startsWith("The earlier one ") && question.includes(" or the later one "))
+        return ["Earlier one", "Later one"];
+    if (question?.startsWith("The first one ") && question.includes(", the second ") &&
+        question.includes(", or the third ")) return ["First", "Second", "Third"];
+}
+
+export function HandoffReplies({ revision, listeners, onChoose, draft }: {
+    revision: number;
+    listeners: string[];
+    onChoose: (text: string) => void;
+    draft: string;
+}) {
+    const history = useContext(EarlierExchangeContext)?.history;
+    const latest = history?.exchanges.at(-1);
+    if (draft || !latest || latest.after !== revision || latest.actor.id !== history?.actor.id ||
+        latest.listenerIds?.length !== listeners.length + 1 ||
+        ![latest.actor.id, ...listeners].every(id => latest.listenerIds?.includes(id))) return null;
+    const choices = handoffChoices(latest);
+    if (!choices) return null;
+    return (
+        <div role="group" aria-label="Draft a reply about the handoff" className="authored-handoff-replies">
+            {choices.map(label => (
+                <button type="button" key={label} onClick={() =>
+                    onChoose(`The ${label.toLowerCase()}${choices.length === 3 ? " one" : ""}.`)
+                }>
+                    {label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 export function LatestExchangeLink({ feed, hidden }: {
     feed: RefObject<HTMLDivElement | null>;
     hidden: boolean;

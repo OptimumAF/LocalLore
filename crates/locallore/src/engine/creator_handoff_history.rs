@@ -22,6 +22,9 @@ pub(super) struct Trail {
     // that was not the most recent one. This is rebuilt from spoken turns.
     pub(super) selected: Option<(String, usize)>,
     pending: Option<Clarification>,
+    // Keep the offered position separate from the answer. For "after Jo"
+    // the answer is one step beyond the position the player selected.
+    recent: Option<(Clarification, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,13 +77,32 @@ fn person(s: &str, listener: &str, names: &[&str]) -> Option<String> {
 }
 
 enum Selection<'a> {
+    Other,
+    With(&'a str),
+    BeforeReturn,
     Absolute(Pick),
     Position(Pick),
     Parties(Option<&'a str>, Option<&'a str>),
 }
 
 fn selection(q: &str) -> Option<Selection<'_>> {
-    let q = q.strip_prefix("no, ").unwrap_or(q);
+    let q = q.trim_matches([' ', ',', '…', '.', '!', '?']);
+    let q = [
+        "no, ",
+        "no — ",
+        "no - ",
+        "no ",
+        "nope, ",
+        "nope ",
+        "sorry, ",
+        "actually, ",
+        "no—",
+    ]
+    .into_iter()
+    .find_map(|prefix| q.strip_prefix(prefix))
+    .unwrap_or(q)
+    .trim_start();
+    let q = q.strip_suffix(" please").unwrap_or(q).trim_end_matches(',');
     let q = [
         "i mean ",
         "i meant ",
@@ -93,6 +115,9 @@ fn selection(q: &str) -> Option<Selection<'_>> {
     .find_map(|p| q.strip_prefix(p))
     .unwrap_or(q);
     let q = q.strip_prefix("the ").unwrap_or(q);
+    if matches!(q, "other" | "other one" | "other time" | "other handoff") {
+        return Some(Selection::Other);
+    }
     if let Some(term) = q.strip_suffix(" handoff") {
         return Some(match term {
             "earlier" | "earliest" => Selection::Position(Pick::Index(0)),
@@ -115,11 +140,29 @@ fn selection(q: &str) -> Option<Selection<'_>> {
         .strip_prefix("one ")
         .or_else(|| q.strip_prefix("handoff "))
         .unwrap_or(q);
-    if let Some(clause) = q.strip_prefix("where ") {
+    if matches!(
+        q,
+        "before it came back" | "before it was returned" | "before it went back"
+    ) {
+        return Some(Selection::BeforeReturn);
+    }
+    if let Some(who) = q.strip_prefix("with ") {
+        return Some(Selection::With(fragment(who)?));
+    }
+    if let Some(clause) = q.strip_prefix("where ").or_else(|| q.strip_prefix("when ")) {
+        if let Some(to) = clause
+            .strip_suffix(" got it")
+            .or_else(|| clause.strip_suffix(" received it"))
+        {
+            return Some(Selection::Parties(None, Some(fragment(to)?)));
+        }
         let (from, to) = [" gave it to ", " passed it to ", " handed it to "]
             .iter()
             .find_map(|verb| clause.split_once(verb))?;
-        return Some(Selection::Parties(Some(from), Some(to)));
+        return Some(Selection::Parties(
+            Some(fragment(from)?),
+            Some(fragment(to)?),
+        ));
     }
     if let Some(who) = q.strip_prefix("to ") {
         return Some(Selection::Parties(None, Some(who)));
@@ -129,6 +172,19 @@ fn selection(q: &str) -> Option<Selection<'_>> {
         .split_once(" to ")
         .map_or((from, None), |(a, b)| (a, Some(b)));
     Some(Selection::Parties(Some(from), to))
+}
+
+// Reject extra instructions before claiming a turn as a short selection.
+// A name still has to resolve uniquely against the listener's cast.
+fn fragment(text: &str) -> Option<&str> {
+    (!text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '\''))
+        && !text
+            .split_whitespace()
+            .any(|s| matches!(s, "and" | "then" | "or" | "but")))
+    .then_some(text)
 }
 
 // Cheap guard for the caller's branch scan. Actual resolution requires a
@@ -454,8 +510,50 @@ impl Clarification {
                 self.indices.get(i).copied().into_iter().collect()
             }
             Selection::Position(Pick::Last) => self.indices.last().copied().into_iter().collect(),
+            Selection::With(who) => {
+                let Some(name) = person(who, listener, names) else {
+                    return vec![];
+                };
+                self.indices
+                    .iter()
+                    .copied()
+                    .filter(|&i| {
+                        legs[i].iter().any(|entry| {
+                            let (a, b) = transfer(entry);
+                            name == a || name == b
+                        })
+                    })
+                    .collect()
+            }
+            Selection::BeforeReturn => self
+                .indices
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    // Require a visible, undisputed round trip. A gap in what
+                    // this listener knows cannot establish a return.
+                    best(&legs[i])
+                        .zip(legs.get(i + 1).and_then(best))
+                        .is_some_and(|(out, back)| {
+                            let (a, b) = transfer(out);
+                            a != b && transfer(back) == (b, a)
+                        })
+                })
+                .collect(),
             Selection::Parties(from, to) => {
-                let giver = from.and_then(|s| person(s, listener, names));
+                let giver = from.and_then(|s| {
+                    if matches!(s, "she" | "he" | "they") {
+                        let mut givers = self
+                            .indices
+                            .iter()
+                            .flat_map(|&i| &legs[i])
+                            .map(|e| transfer(e).0);
+                        let first = givers.next()?;
+                        givers.all(|g| g == first).then(|| first.to_owned())
+                    } else {
+                        person(s, listener, names)
+                    }
+                });
                 let recipient = to.and_then(|s| person(s, listener, names));
                 if from.is_some() != giver.is_some() || to.is_some() != recipient.is_some() {
                     return vec![];
@@ -478,12 +576,35 @@ impl Clarification {
 }
 
 impl Trail {
+    // Carry an edit through one more question only if the description
+    // really matched several options. "The one with an unknown name"
+    // must not attach an edit to whichever choice comes next.
+    pub(super) fn prepare_edit(
+        &mut self,
+        label: &str,
+        listener: &str,
+        names: &[&str],
+    ) -> Option<Vec<usize>> {
+        // "After Eli" would normally advance one step for the answer.
+        // An edit names the offered exchange itself, even if it was last.
+        let pending = self.pending.as_mut()?;
+        pending.after = None;
+        let matches = pending.narrow(
+            selection(label)?,
+            self.items.get(&pending.item)?,
+            listener,
+            names,
+        );
+        (matches.len() > 1).then_some(matches)
+    }
+
     pub(super) fn pending(&self) -> bool {
         self.pending.is_some()
     }
 
     pub(super) fn clear_pending(&mut self) {
         self.pending = None;
+        self.recent = None;
     }
 
     pub(super) fn clarify(
@@ -504,6 +625,7 @@ impl Trail {
             after: None,
         };
         let reply = choices.prompt(legs, listener)?;
+        self.recent = None;
         self.selected = None;
         self.pending = Some(choices);
         Some(reply)
@@ -630,12 +752,33 @@ impl Trail {
     ) -> Option<AccountComparison> {
         let q = question(text);
         let mut chosen = None;
+        let recent = self.recent.take();
+        let mut selector = selection(&q);
+        if adjacent && self.pending.is_none() && matches!(selector, Some(Selection::Other)) {
+            let (options, previous) = recent?;
+            if options.indices.len() == 2 {
+                let other = options.indices.iter().position(|&i| i != previous)?;
+                selector = Some(Selection::Position(Pick::Index(other)));
+            }
+            self.selected = None;
+            self.pending = Some(options);
+        }
         if let Some(mut options) = self.pending.take().filter(|_| adjacent) {
             let legs = self.items.get(&options.item)?;
-            match selection(&q) {
+            match selector {
                 // An explicit handoff number always counts from the start
                 // of the object's history, even while comparing two passes.
-                Some(Selection::Absolute(pick)) => chosen = Some((options.item, pick, None)),
+                Some(Selection::Absolute(pick)) => {
+                    chosen = Some((options.item.clone(), pick, None));
+                    let index = match pick {
+                        Pick::Index(i) => Some(i),
+                        Pick::Last => legs.len().checked_sub(1),
+                        _ => None,
+                    };
+                    if let Some(i) = index.filter(|i| options.indices.contains(i)) {
+                        self.recent = Some((options, i));
+                    }
+                }
                 Some(selector) => {
                     let narrowed = options.narrow(selector, legs, listener, names);
                     if let [i] = narrowed.as_slice() {
@@ -647,7 +790,8 @@ impl Trail {
                         } else {
                             Pick::Index(*i)
                         };
-                        chosen = Some((options.item, pick, None));
+                        chosen = Some((options.item.clone(), pick, None));
+                        self.recent = Some((options, *i));
                     } else {
                         if !narrowed.is_empty() {
                             options.indices = narrowed;
@@ -973,6 +1117,11 @@ mod tests {
             ("I mean the one to Jo.", 1),
             ("The one from Mira Day to Kai.", 7),
             ("The one where Mira gave it to Jo.", 1),
+            ("The one with Jo, please.", 1),
+            ("No, when she gave it to Kai!", 7),
+            ("The one where Kai got it.", 7),
+            ("Before it came back...", 1),
+            ("Sorry, the one before it went back.", 1),
             ("The second handoff.", 4),
         ] {
             assert!(followup(selection));
@@ -1001,6 +1150,48 @@ mod tests {
             [1, 4]
         );
         assert_eq!(ask(&mut t, &mut h, "The later one.").sources, [7]);
+        assert_eq!(ask(&mut t, &mut h, "No, the other one!").sources, [1]);
+    }
+
+    #[test]
+    fn changing_a_choice_requires_two_recent_options_and_no_intervening_turn() {
+        let (mut t, mut h) = (Trail::default(), Accounts::default());
+        for (i, (from, to)) in [(0, 1), (1, 0), (0, 2)].into_iter().enumerate() {
+            t.add(
+                &mut h,
+                claim(from, from, to),
+                Some(i as u64 + 1),
+                false,
+                true,
+            );
+        }
+        let prompt = "Who did Mira give the map to?";
+        ask(&mut t, &mut h, prompt);
+        assert_eq!(ask(&mut t, &mut h, "The other one").sources, [1, 3]);
+        assert!(t.pending() && t.selected.is_none());
+        assert_eq!(ask(&mut t, &mut h, "The one with Jo").sources, [1]);
+        assert_eq!(ask(&mut t, &mut h, "No—the other one.").sources, [3]);
+        assert_eq!(ask(&mut t, &mut h, "Did you see it?").sources, [3]);
+        assert!(t
+            .ask(&mut h, "the other one", true, CAST[3], CAST)
+            .is_none());
+        for adjacent in [true, false] {
+            ask(&mut t, &mut h, prompt);
+            ask(&mut t, &mut h, "The first one");
+            if adjacent {
+                t.clear_pending();
+            }
+            assert!(t
+                .ask(&mut h, "No, the other one", adjacent, CAST[3], CAST)
+                .is_none());
+        }
+        for instruction in [
+            "the one with Jo and give it to Kai",
+            "when she gave it to Jo, go home",
+            "the other one then pass it to Jo",
+        ] {
+            assert!(!followup(instruction));
+        }
     }
 
     #[test]
@@ -1020,6 +1211,14 @@ mod tests {
         }
         let prompt = ask(&mut t, &mut h, "Who handed it to Jo?");
         assert_eq!(prompt.sources, [1, 7, 13]);
+        assert_eq!(
+            ask(&mut t, &mut h, "When she gave it to Jo").sources,
+            [1, 7, 13]
+        );
+        assert_eq!(ask(&mut t, &mut h, "The one with Kai").sources, [7]);
+        assert_eq!(ask(&mut t, &mut h, "No, the other one").sources, [1, 7, 13]);
+        assert!(t.pending() && t.selected.is_none());
+        assert_eq!(ask(&mut t, &mut h, "The one with Mira").sources, [1, 13]);
         let narrower = ask(&mut t, &mut h, "The one from Mira.");
         assert_eq!(narrower.sources, [1, 13]);
         for words in ["The third one.", "The one from Kai.", "Did you see that?"] {

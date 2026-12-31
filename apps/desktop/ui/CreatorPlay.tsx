@@ -23,6 +23,7 @@ import {
     AuthoredTurnControls,
 } from "./AuthoredResponse";
 import {
+    HandoffReplies,
     LatestExchangeLink,
     AuthoredSceneArt,
     AuthoredStoryRecord,
@@ -2363,6 +2364,13 @@ function CreatorConversation({
                         >
                             Return to reading position
                         </button>
+                    )}
+                    {session && nearLatest && !sourceReturn && !composerLocked && !interpreting &&
+                        !waitingForModel && !retryAudience && !needsNewGoal && !sheet && (
+                        <HandoffReplies revision={session.revision} listeners={listeners} draft={draft}
+                            onChoose={text => {
+                                if (!sending.current && composer.current?.value === "") useSuggestion(text);
+                            }} />
                     )}
                     <LatestExchangeLink feed={feed} hidden={locked || Boolean(sourceReturn)} />
                 </div>

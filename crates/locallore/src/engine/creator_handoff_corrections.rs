@@ -115,6 +115,19 @@ pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) ->
     }
 }
 
+// A bare “who told you that?” can refer to a just-delivered message
+// even when the player switches from its sender to its recipient. It
+// shouldn't resurrect the last handoff after a change of subject.
+pub(super) fn needs_recent_message(text: &str) -> bool {
+    use relay_language::Query;
+    !text.contains("correct")
+        && !text.contains("changed")
+        && matches!(
+            relay_language::parse(text),
+            Some(Query::Source | Query::Chain | Query::Confidence | Query::Origin)
+        )
+}
+
 pub(super) fn relevant(text: &str) -> bool {
     recall(text)
         || questions::parse(text).is_some()
@@ -1362,6 +1375,24 @@ mod tests {
         CAST[i].split_whitespace().next().unwrap().to_lowercase()
     }
     #[test]
+    fn broad_questions_require_current_context_but_named_corrections_can_be_recalled() {
+        for query in [
+            "Who told you that?",
+            "Did you hear it firsthand?",
+            "Who told whom?",
+        ] {
+            assert!(needs_recent_message(&normalized(query)));
+        }
+        for query in [
+            FORWARD,
+            "Who told you about that correction?",
+            "Who first corrected that?",
+        ] {
+            assert!(!needs_recent_message(&normalized(query)));
+        }
+    }
+
+    #[test]
     fn only_named_routes_disclose_earlier_links_and_never_their_private_sources() {
         let mut bo = Scene::shared();
         bo.audience(4, false);
@@ -1405,6 +1436,12 @@ mod tests {
             let mut eli = Scene::group_story();
             eli.message(0, 1, 10, FORWARD, &named.lines[variant])
                 .unwrap();
+            let immediate = eli.trace(1, "Who told you that?");
+            assert_eq!(immediate.sources, [10]);
+            assert!(immediate
+                .lines
+                .iter()
+                .all(|line| line.contains("Cleo Moss") && !line.contains("you’d corrected")));
             for question in [
                 "Who told whom?",
                 "Who first corrected that?",

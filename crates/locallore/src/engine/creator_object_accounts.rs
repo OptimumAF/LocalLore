@@ -812,6 +812,9 @@ pub(super) fn resolve(
             .check_recent(&h, draft)
             .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
     }
+    if prior_speaker.is_none() && corrections::needs_recent_message(&text) {
+        return None;
+    }
     let adjacent = h.continuing;
     let timed = timed.or_else(|| {
         if !adjacent {

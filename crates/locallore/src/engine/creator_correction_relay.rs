@@ -751,6 +751,12 @@ impl Changes {
                     ]);
                 }
                 let lines = match via {
+                    Some(sender) if sender != listener && r.route.len() > 1 && !r.retracted => [
+                        format!("{sender} told me about the correction. I heard that {detail}."),
+                        format!(
+                            "I heard it from {sender}. They said the correction was that {detail}."
+                        ),
+                    ],
                     Some(sender) if sender != listener => {
                         let which = if r.retracted {
                             "the correction was withdrawn"

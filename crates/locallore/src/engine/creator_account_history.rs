@@ -195,7 +195,17 @@ impl<R: Version> Pair<'_, R> {
     fn attributed_to<'b>(&self, entry: &'b Account<R>) -> &'b str {
         let teller = entry.report.teller();
         if self.0[0].report.teller() == self.0[1].report.teller() {
-            entry.via.as_deref().unwrap_or(teller)
+            // When the original teller is also the messenger, only the
+            // relayed correction came from them. The other amendment was
+            // heard from the player. Keep witnessed acts distinct.
+            if entry.via.is_none()
+                && !entry.direct
+                && self.0.iter().any(|a| a.via.as_deref() == Some(teller))
+            {
+                "you"
+            } else {
+                entry.via.as_deref().unwrap_or(teller)
+            }
         } else {
             teller
         }
@@ -581,8 +591,9 @@ pub(super) fn resolve(
     speaker: &str,
     audience: &BTreeSet<String>,
     draft: &str,
+    submitted: Option<&str>,
 ) -> Option<AccountComparison> {
-    if !audience.contains(speaker) {
+    if !audience.contains(speaker) || draft.trim().is_empty() {
         return None;
     }
     let listener = &engine.state.actors.get(speaker)?.name;
@@ -603,6 +614,7 @@ pub(super) fn resolve(
             listener,
             &names,
             intent.as_ref(),
+            submitted,
         ) {
             return Some(answer);
         }
@@ -719,6 +731,40 @@ mod account_history_tests {
         history.add(entry(SECOND, "right"), Some(4), false);
         history.continuing = true;
         history
+    }
+
+    #[test]
+    fn a_messenger_repeating_their_own_story_is_distinct_from_the_players_edit() {
+        let edit = Account {
+            report: entry(ACTOR, "left"),
+            source: Some(4),
+            direct: false,
+            via: None,
+        };
+        let forwarded = Account {
+            report: entry(ACTOR, "right"),
+            source: Some(10),
+            direct: false,
+            via: Some(ACTOR.into()),
+        };
+        for pair in [Pair([&edit, &forwarded]), Pair([&forwarded, &edit])] {
+            assert_eq!(pair.by(ACTOR).unwrap().source, Some(10));
+            assert_eq!(pair.by("you").unwrap().source, Some(4));
+            assert!(pair.by(SECOND).is_none());
+        }
+        let separate = Account {
+            via: Some(SECOND.into()),
+            ..forwarded.clone()
+        };
+        let pair = Pair([&edit, &separate]);
+        assert_eq!(pair.by(ACTOR).unwrap().source, Some(4));
+        assert_eq!(pair.by(SECOND).unwrap().source, Some(10));
+        let witnessed = Account {
+            direct: true,
+            ..edit
+        };
+        let pair = Pair([&witnessed, &forwarded]);
+        assert!(pair.by(ACTOR).is_none() && pair.by("you").is_none());
     }
 
     #[test]

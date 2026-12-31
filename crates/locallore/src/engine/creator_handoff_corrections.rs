@@ -11,6 +11,7 @@ mod audience;
 mod relay;
 #[path = "creator_correction_relay_language.rs"]
 mod relay_language;
+pub(super) use relay_language::topic_return;
 
 impl Engine {
     /// A named listener or teller in a question about an earlier correction
@@ -40,7 +41,7 @@ pub(super) struct Changes {
     history: Vec<Revision>,
     // A recipient can have a private amendment and a different shared
     // retelling of the same original. Keep both in their private view.
-    competing: BTreeMap<u64, u64>,
+    competing: BTreeMap<u64, Vec<u64>>,
     // A player's report of a belief is not the character's own testimony.
     beliefs: Vec<relay::BeliefReport>,
     // Keep the numbering the player used in the original group, even
@@ -124,8 +125,25 @@ pub(super) fn needs_recent_message(text: &str) -> bool {
         && !text.contains("changed")
         && matches!(
             relay_language::parse(text),
-            Some(Query::Source | Query::Chain | Query::Confidence | Query::Origin)
+            Some(
+                Query::Source
+                    | Query::Chain
+                    | Query::Confidence
+                    | Query::Origin
+                    | Query::Versions
+                    | Query::Via(_)
+            )
         )
+}
+
+// Only these existing questions used to receive a generic contrast.
+pub(super) fn earlier_contrast(text: &str) -> bool {
+    use relay_language::Query;
+    match relay_language::parse(text) {
+        Some(Query::Source | Query::Chain | Query::Confidence | Query::Origin) => true,
+        Some(Query::Old(label)) => label == "you",
+        _ => false,
+    }
 }
 
 pub(super) fn relevant(text: &str) -> bool {
@@ -159,10 +177,50 @@ fn linked(replay: Option<(u64, &[u64])>, ids: &[u64]) -> bool {
 }
 
 impl Changes {
+    pub(super) fn corrected(&self, leg: &[Entry]) -> bool {
+        leg.iter().any(|entry| self.revision(entry).is_some())
+    }
+
+    fn revision(&self, entry: &Entry) -> Option<&Revision> {
+        self.history
+            .iter()
+            .rev()
+            .find(|r| r.amended.source == entry.source && r.amended.report == entry.report)
+    }
+
     fn shared(&self, a: &Entry, group: &BTreeSet<String>) -> bool {
         a.source
             .and_then(|id| self.audiences.get(&id))
             .is_some_and(|seen| group.is_subset(seen))
+    }
+
+    // Re-index only the live branches of this exchange after each
+    // change. A replaced receipt must not keep hiding its successor.
+    fn index_paths(&mut self, leg: &[Entry]) {
+        if leg.len() < 2 {
+            return;
+        }
+        for entry in leg {
+            let Some(id) = entry.source else {
+                continue;
+            };
+            if self.revision(entry).is_none() {
+                continue;
+            }
+            let origin = self.original(entry);
+            let others = leg
+                .iter()
+                .filter(|other| other.source != Some(id))
+                .filter(|other| {
+                    let old = self.original(other);
+                    old.source == origin.source && old.report == origin.report
+                })
+                .filter_map(|other| other.source)
+                .collect::<Vec<_>>();
+            if !others.is_empty() {
+                self.competing.insert(id, others);
+            }
+        }
     }
 
     // In a group the player can amend a shared report even if one of its
@@ -183,8 +241,13 @@ impl Changes {
         if entry
             .source
             .and_then(|id| self.competing.get(&id))
-            .and_then(|id| self.audiences.get(id))
-            .is_some_and(|seen| group.is_subset(seen))
+            .is_some_and(|others| {
+                others.iter().any(|id| {
+                    self.audiences
+                        .get(id)
+                        .is_some_and(|seen| group.is_subset(seen))
+                })
+            })
         {
             return None;
         }
@@ -711,7 +774,11 @@ impl Changes {
                 let now = target(to,listener);
                 [
                     if !in_focus && now == "you" {
-                        format!("So you’re saying {new}. I had {earlier} down as the recipient.")
+                        if earlier == "me" {
+                            format!("So you’re saying {new}. I thought you meant me.")
+                        } else {
+                            format!("So you’re saying {new}. I had {earlier} down as the recipient.")
+                        }
                     } else {
                         format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}.")
                     },
@@ -743,6 +810,7 @@ impl Changes {
             route: vec![],
             deliveries: vec![],
         });
+        self.index_paths(leg);
         self.reset(trail);
         self.pointed = true;
         trail.selected = Some((item.clone(), index));
@@ -1492,6 +1560,200 @@ mod tests {
                 .sources
                 .is_empty());
         }
+    }
+
+    #[test]
+    fn a_named_relay_and_a_private_edit_keep_their_own_sources() {
+        let mut bo = Scene::group_story();
+        bo.changes
+            .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say(EDIT, Some((4, &[1])));
+        let mut cleo = Scene::group_story();
+        cleo.message(2, 0, 7, SEND, &bo.relay().lines[0]).unwrap();
+        let delivery = cleo.send_to(0, 1, FORWARD);
+        for line in delivery.lines {
+            let mut eli = Scene::group_story();
+            eli.changes
+                .heard(10, &BTreeSet::from(["eli".into(), "player".into()]));
+            let mine = eli
+                .changes
+                .discuss(
+                    &mut eli.trail,
+                    &mut eli.accounts,
+                    "No, I meant me, not Eli.",
+                    false,
+                    CAST[1],
+                    CAST,
+                    false,
+                    Some((10, &[1])),
+                )
+                .unwrap();
+            assert_eq!(mine.sources, [1]);
+            eli.message(0, 1, 13, FORWARD, &line).unwrap();
+            for q in [
+                "Who said what?",
+                "Who told whom?",
+                SOURCE,
+                "Compare the corrections.",
+                "Did you hear it firsthand?",
+            ] {
+                let both = eli.trace(1, q);
+                assert_eq!(both.title, CONTRAST, "{q}");
+                assert_eq!(both.sources, [10, 13]);
+                assert!(
+                    both.lines.iter().all(|s| s.contains("You told me directly")
+                        && s.contains("to you")
+                        && s.contains("Cleo Moss told me it came from Bo Wren")
+                        && s.contains("to Bo Wren")),
+                    "{q} {:?}",
+                    both.lines
+                );
+            }
+            let direct = eli.trace(1, "What did I tell you?");
+            assert_eq!(direct.sources, [10]);
+            assert!(direct
+                .lines
+                .iter()
+                .all(|s| s.contains("to you") && !s.contains("Bo Wren")));
+            for q in ["Which version came from Bo?", "What did Cleo tell you?"] {
+                let via = eli.trace(1, q);
+                assert_eq!(via.sources, [13]);
+                assert!(via
+                    .lines
+                    .iter()
+                    .all(|s| s.contains("from Bo Wren") && !s.contains("to you")));
+            }
+            assert!(eli.trace(1, "What did Ada tell you?").sources.is_empty());
+            let held = eli.send_to(1, 3, "Pass that correction on to Ada.");
+            assert!(held.sources.is_empty());
+            let named = "Tell Ada what Cleo told you.";
+            let passed = eli.send_to(1, 3, named);
+            assert_eq!(passed.sources, [1], "{:?}", passed.lines);
+            let mut ada = Scene::group_story();
+            for participant in [&mut eli, &mut ada] {
+                participant
+                    .message(1, 3, 16, named, &passed.lines[0])
+                    .unwrap();
+            }
+            assert!(eli.send_to(1, 3, named).sources.is_empty());
+            assert_eq!(eli.trace(1, "Who told whom?").sources, [10, 13]);
+            let last = ada.trace(3, "Which version came from Bo?");
+            assert_eq!(last.sources, [16]);
+            assert!(last
+                .lines
+                .iter()
+                .all(|s| s.contains("Bo Wren, via Cleo Moss") && !s.contains("to you")));
+        }
+    }
+
+    #[test]
+    fn independent_routes_from_one_named_source_do_not_settle_the_disagreement() {
+        let mut bo = Scene::group_story();
+        bo.changes
+            .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say(EDIT, Some((4, &[1])));
+        let mut cleo = Scene::group_story();
+        cleo.message(2, 0, 7, SEND, &bo.relay().lines[0]).unwrap();
+        let mut eli = Scene::group_story();
+        eli.message(0, 1, 10, FORWARD, &cleo.send_to(0, 1, FORWARD).lines[0])
+            .unwrap();
+        bo.changes
+            .heard(13, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say("I meant Eli instead of Bo.", Some((13, &[4])));
+        let mut ada = Scene::group_story();
+        let request = "Pass that correction on to Ada.";
+        ada.message(2, 3, 16, request, &bo.send_to(2, 3, request).lines[0])
+            .unwrap();
+        let second = ada.send_to(3, 1, FORWARD);
+        eli.message(3, 1, 19, FORWARD, &second.lines[1]).unwrap();
+        for q in [
+            "Which version came from Bo?",
+            "Who said what?",
+            "How did that correction reach you?",
+        ] {
+            let both = eli.trace(1, q);
+            assert_eq!(both.sources, [10, 19], "{q} {:?}", both.lines);
+            assert_eq!(both.title, CONTRAST);
+            assert!(both
+                .lines
+                .iter()
+                .all(|s| s.contains("Cleo Moss told me it came from Bo Wren")
+                    && s.contains("Ada West told me it came from Bo Wren")));
+        }
+        assert_eq!(eli.trace(1, "What did Cleo tell you?").sources, [10]);
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+        assert!(eli.trace(1, "What did I tell you?").sources.is_empty());
+        assert!(eli
+            .send_to(1, 2, "Tell Bo what Ada told you.")
+            .sources
+            .is_empty());
+        // A later update to the first route must not cite the other path or
+        // the superseded version. Now the messengers agree.
+        cleo.message(2, 0, 22, SEND, &bo.relay().lines[1]).unwrap();
+        let update = cleo.send_to(0, 1, FORWARD);
+        eli.message(0, 1, 25, FORWARD, &update.lines[1]).unwrap();
+        assert_eq!(eli.trace(1, "What did Cleo tell you?").sources, [25]);
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+        assert!(eli.accounts.pair().is_none());
+    }
+
+    #[test]
+    fn one_messenger_can_credit_two_rivals_without_replacing_either() {
+        let mut bo = Scene::group_story();
+        bo.changes
+            .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say(EDIT, Some((4, &[1])));
+        let mut ada = Scene::group_story();
+        ada.changes
+            .heard(7, &BTreeSet::from(["ada".into(), "player".into()]));
+        ada.changes
+            .discuss(
+                &mut ada.trail,
+                &mut ada.accounts,
+                "No, I meant me, not Eli.",
+                true,
+                CAST[3],
+                CAST,
+                false,
+                Some((7, &[1])),
+            )
+            .unwrap();
+        let mut cleo = Scene::group_story();
+        cleo.message(2, 0, 10, SEND, &bo.relay().lines[0]).unwrap();
+        cleo.message(3, 0, 13, SEND, &ada.send_to(3, 0, SEND).lines[0])
+            .unwrap();
+        let mut eli = Scene::group_story();
+        let via_ada = "Tell Eli what Ada told you.";
+        for (id, query) in [(16, FORWARD), (19, via_ada)] {
+            let sent = cleo.send_to(0, 1, query);
+            assert_eq!(sent.sources, [1], "{:?}", sent.lines);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, id, query, &sent.lines[0]).unwrap();
+            }
+        }
+        assert_eq!(cleo.trace(0, "Who said what?").sources, [10, 13]);
+        assert_eq!(eli.trace(1, "What did Bo tell you?").sources, [16]);
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+        let both = eli.trace(1, "What did Cleo tell you?");
+        assert_eq!(both.title, CONTRAST);
+        assert_eq!(both.sources, [16, 19]);
+        assert!(both
+            .lines
+            .iter()
+            .all(|s| s.contains("from Bo Wren") && s.contains("from Ada West")));
+        assert!(eli
+            .send_to(1, 2, "Tell Bo what Cleo told you.")
+            .sources
+            .is_empty());
+
+        bo.changes
+            .heard(22, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say("I meant Eli instead of Bo.", Some((22, &[4])));
+        cleo.message(2, 0, 25, SEND, &bo.relay().lines[1]).unwrap();
+        let newer = cleo.send_to(0, 1, FORWARD);
+        eli.message(0, 1, 28, FORWARD, &newer.lines[0]).unwrap();
+        assert_eq!(eli.trace(1, "What did Bo tell you?").sources, [28]);
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
     }
 
     #[test]

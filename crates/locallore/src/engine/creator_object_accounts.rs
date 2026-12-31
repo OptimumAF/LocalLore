@@ -339,6 +339,14 @@ fn attribution(
     Some(claims)
 }
 
+fn possessive(who: &str, listener: &str) -> String {
+    match who {
+        "you" => "your".into(),
+        _ if who == listener => "my".into(),
+        _ => format!("{who}’s"),
+    }
+}
+
 fn reflect(choice: &Judgment, pair: &Pair<'_, ObjectClaim>, listener: &str) -> Option<String> {
     let item = &pair.0[0].report.object;
     Some(match choice {
@@ -346,11 +354,7 @@ fn reflect(choice: &Judgment, pair: &Pair<'_, ObjectClaim>, listener: &str) -> O
         Judgment::Wait => format!("You left the question about the {item} open."),
         Judgment::ByContent(who) => {
             let what = pair.by(who)?.report.statement(listener);
-            let whose = if who == listener {
-                "my".into()
-            } else {
-                format!("{who}’s")
-            };
+            let whose = possessive(who, listener);
             format!("You thought {what}. That matches {whose} account.")
         }
         Judgment::Lean(who) | Judgment::Back(who) => {
@@ -468,11 +472,7 @@ fn answer(
         let lines = match &choice {
             Judgment::ByContent(who) => {
                 let what = pair.by(who)?.report.statement(listener);
-                let whose = if who == listener {
-                    "my".into()
-                } else {
-                    format!("{who}’s")
-                };
+                let whose = possessive(who, listener);
                 [
                     format!("So you think {what}. That fits {whose} account."),
                     format!("That matches {whose} version. You think {what}."),
@@ -641,6 +641,137 @@ fn keep_topic<'a>(
     active && !audiences.any(|seen| seen.contains(speaker))
 }
 
+// Topic returns are read-only questions. Project the new focus from this
+// audience's current versions, never from the last object mentioned or a
+// messenger's private view. A dispute is one handoff with several accounts.
+#[allow(clippy::too_many_arguments)]
+fn resume_topic(
+    h: &mut Accounts,
+    trail: &mut handoffs::Trail,
+    changes: &mut corrections::Changes,
+    (item, question): (&str, &str),
+    listener: &str,
+    names: &[&str],
+    group: bool,
+    replay: Option<(u64, &[u64])>,
+) -> Option<AccountComparison> {
+    changes.reset(trail);
+    h.focus = None;
+    trail.selected = None;
+    let item = normalized(&item.split_whitespace().collect::<Vec<_>>().join(" "));
+    let matches = trail
+        .items
+        .get(&item)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, leg)| changes.corrected(leg).then_some(i))
+        .collect::<Vec<_>>();
+    let answer = match matches.as_slice() {
+        [] => response(
+            REPORT,
+            vec![],
+            [
+                format!("I haven’t heard a correction about the {item}. What did you hear?"),
+                format!("I don’t know of a correction about the {item}. Can you fill me in?"),
+            ],
+        ),
+        [i] => {
+            let key = ("handoff".to_owned(), item.clone());
+            h.topics.insert(key.clone(), trail.items[&item][*i].clone());
+            h.focus = Some(key);
+            trail.selected = Some((item, *i));
+            // Bare “who told you that?” normally also covers uncorrected
+            // reports. Here the player explicitly returned to a correction.
+            changes
+                .discuss(trail, h, question, true, listener, names, group, replay)
+                .or_else(|| {
+                    if !source_question(&normalized(question)) {
+                        return None;
+                    }
+                    changes.discuss(
+                        trail,
+                        h,
+                        "Who told you about the correction?",
+                        true,
+                        listener,
+                        names,
+                        group,
+                        replay,
+                    )
+                })
+        }
+        _ => trail.clarify(&item, matches, listener),
+    };
+    // A group may have seen fewer revisions than its members. Do not let
+    // replay reinterpret that group's question as a private selection.
+    if let Some((_, links)) = replay {
+        if !answer.as_ref().is_some_and(|reply| {
+            reply.sources.len() == links.len() && reply.sources.iter().all(|s| links.contains(s))
+        }) {
+            changes.reset(trail);
+            h.focus = None;
+            trail.selected = None;
+            return None;
+        }
+    }
+    answer
+}
+
+fn asks_preference(words: &str) -> bool {
+    let text = normalized(words);
+    [
+        "what do you like about ",
+        "what do you dislike about ",
+        "how do you feel about ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
+}
+
+fn asks_source(words: &str) -> bool {
+    matches!(
+        normalized(words).trim_end_matches(['?', '.', '!']),
+        "who told you that" | "who told you" | "where did you hear that"
+    )
+}
+
+// A previously accepted comparison can have older wording. Regenerate
+// only the same audience's contrast for the same two linked exchanges.
+// New previews always use the route-aware wording.
+fn account_wording(
+    mut reply: AccountComparison,
+    h: &Accounts,
+    listener: &str,
+    submitted: Option<&str>,
+) -> AccountComparison {
+    let Some(line) = submitted else { return reply };
+    if reply.lines.iter().any(|s| s == line) {
+        return reply;
+    }
+    if reply.title == CONTRAST {
+        if let Some(pair) = h.pair().filter(|p| p.sources() == reply.sources) {
+            let summary = contrast(&pair, listener);
+            let old = [
+                format!("{summary} Which account do you trust?"),
+                format!("{summary} I can’t say which version is right."),
+            ];
+            if old.iter().all(|s| s.len() <= 320) && old.iter().any(|s| s == line) {
+                reply.lines = old;
+            }
+        }
+    } else if reply.title == REPORT {
+        if let Some(prefix) = reply.lines[0].strip_suffix(" I thought you meant me.") {
+            let old = format!("{prefix} I had me down as the recipient.");
+            if old == line && old.len() <= 320 {
+                reply.lines[0] = old;
+            }
+        }
+    }
+    reply
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
     engine: &Engine,
     speaker: &str,
@@ -649,15 +780,18 @@ pub(super) fn resolve(
     listener: &str,
     names: &[&str],
     intent: Option<&Intent>,
+    submitted: Option<&str>,
 ) -> Option<AccountComparison> {
     if draft.len() > 512 || draft.contains(['\n', '\r']) {
         return None;
     }
     let text = normalized(draft.trim());
+    let returning = corrections::topic_return(draft);
     let full = attribution(draft, listener, names, None, audience.len() > 1);
     let timed = transfers(draft, listener, names, None, audience.len() > 1);
     // Ordinary scene commands should not cause another scan of the branch.
-    if full.is_none()
+    if returning.is_none()
+        && full.is_none()
         && timed.is_none()
         && intent.is_none()
         && !corrections::relevant(&text)
@@ -699,6 +833,7 @@ pub(super) fn resolve(
     let mut changes = corrections::Changes::for_engine(engine);
     let mut prior_speaker = None;
     let mut recent_topic = false;
+    let mut preference = None;
     let follow_up = corrections::needs_recent_message(&text);
     for turn in engine.receipts() {
         if follow_up {
@@ -708,6 +843,18 @@ pub(super) fn resolve(
                 turn.events().iter().map(|e| e.witnesses()),
             );
         }
+        // Unheard turns cannot displace a private conversation. A visible
+        // change of subject ends the reference even in a different group.
+        let prior_preference = if preference.is_some()
+            && turn
+                .events()
+                .iter()
+                .any(|e| e.witnesses().contains(speaker))
+        {
+            preference.take()
+        } else {
+            None
+        };
         let previous = prior_speaker.take();
         h.continuing = false;
         for (id, direct) in object_evidence::witnessed(engine, turn, speaker, audience) {
@@ -737,6 +884,22 @@ pub(super) fn resolve(
         let Some(actor) = engine.state.actors.get(respondent) else {
             continue;
         };
+        if last.title == "In their own words"
+            && respondent == speaker
+            && last.kind == CreatorGameplayKind::Shared
+            && last.source == turn.events()[1].sequence()
+            && asks_preference(words)
+        {
+            preference = Some(last.source);
+            continue;
+        }
+        if prior_preference.is_some()
+            && last.title == REPORT
+            && last.agreement == prior_preference
+            && asks_source(words)
+        {
+            continue;
+        }
         let scoped = matches!(last.title.as_str(), REPORT | CONTRAST | DECISION | MEMORY);
         if !scoped && !matches!(last.title.as_str(), "Player claim" | "Player report") {
             continue;
@@ -749,6 +912,34 @@ pub(super) fn resolve(
         };
         let group = turn.events()[0].witnesses().len() > 2;
         changes.heard(id, turn.events()[0].witnesses());
+        if let Some(topic) = corrections::topic_return(words) {
+            if !matches!(last.title.as_str(), REPORT | CONTRAST) {
+                continue;
+            }
+            let links = change
+                .gameplay
+                .iter()
+                .filter_map(|g| g.agreement)
+                .collect::<Vec<_>>();
+            resume_topic(
+                &mut h,
+                &mut trail,
+                &mut changes,
+                topic,
+                &actor.name,
+                names,
+                group,
+                Some((id, &links)),
+            );
+            // A clarification is open for a selection, but does not yet
+            // authorize a source question about either of its choices.
+            recent_topic = h.latest().is_some();
+            if recent_topic || trail.pending() {
+                prior_speaker = Some(respondent);
+                h.continuing = speaker == respondent;
+            }
+            continue;
+        }
         if Engine::correction_relay_target(words).is_some() {
             changes.reset(&mut trail);
             let events = turn.events();
@@ -829,10 +1020,32 @@ pub(super) fn resolve(
             h.continuing = speaker == respondent;
         }
     }
+    if let Some(topic) = returning {
+        return resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            topic,
+            listener,
+            names,
+            audience.len() > 1,
+            None,
+        );
+    }
     if relay.is_some() {
         return changes
             .check_recent(&h, draft)
             .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
+    }
+    if let Some(id) = preference.filter(|_| asks_source(draft)) {
+        return response(
+            REPORT,
+            vec![id],
+            [
+                "That was my own opinion. I was speaking for myself.".into(),
+                "That’s how I feel about it. I wasn’t quoting anyone.".into(),
+            ],
+        );
     }
     if follow_up && !recent_topic {
         return None;
@@ -908,7 +1121,10 @@ pub(super) fn resolve(
         audience.len() > 1,
         None,
     ) {
-        return Some(reply);
+        if reply.title == CONTRAST && !corrections::earlier_contrast(draft) {
+            return Some(reply);
+        }
+        return Some(account_wording(reply, &h, listener, submitted));
     }
     // Possession is historical evidence. Even direct observation that a
     // person held an object cannot answer an ownership question.
@@ -1045,6 +1261,234 @@ mod object_account_tests {
     }
 
     #[test]
+    fn returning_to_a_named_item_restores_only_that_correction() {
+        let mut h = Accounts::default();
+        let mut trail = handoffs::Trail::default();
+        let mut changes = corrections::Changes::default();
+        for (id, item) in [(1, "map"), (7, "scarf")] {
+            let mut report = claim(
+                0,
+                Transfer {
+                    from: CAST[0].into(),
+                    to: CAST[2].into(),
+                },
+            );
+            report.object = item.into();
+            trail.add(&mut h, report, Some(id), false, true);
+            let answer = changes
+                .discuss(
+                    &mut trail,
+                    &mut h,
+                    "No, I meant Jo, not Kai.",
+                    true,
+                    LISTENER,
+                    CAST,
+                    false,
+                    Some((id + 3, &[id])),
+                )
+                .unwrap();
+            assert_eq!(answer.sources, [id]);
+        }
+        let topic = corrections::topic_return("Back to the Map, who told whom?").unwrap();
+        let reply = resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            topic,
+            LISTENER,
+            CAST,
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(reply.sources, [4]);
+        assert!(reply
+            .lines
+            .iter()
+            .all(|line| line.contains("map") && !line.contains("scarf")));
+        assert_eq!(trail.selected, Some(("map".into(), 0)));
+        // Replaying the question must select the same exchange, even
+        // after another object was in focus before the player returned.
+        h.focus = Some(("handoff".into(), "scarf".into()));
+        resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            topic,
+            LISTENER,
+            CAST,
+            false,
+            Some((13, &[4])),
+        )
+        .unwrap();
+        let follow = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "Did you hear it firsthand?",
+                true,
+                LISTENER,
+                CAST,
+                false,
+                None,
+            )
+            .unwrap();
+        assert_eq!(follow.sources, [4]);
+        assert!(follow.lines.iter().all(|line| line.contains("firsthand")));
+        // A group reference to another correction cannot authorize a private link.
+        assert!(resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            topic,
+            LISTENER,
+            CAST,
+            true,
+            Some((16, &[10]))
+        )
+        .is_none());
+        assert!(h.focus.is_none() && trail.selected.is_none());
+        let other = corrections::topic_return("About the star map, who told you that?").unwrap();
+        let unknown = resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            other,
+            LISTENER,
+            CAST,
+            false,
+            None,
+        )
+        .unwrap();
+        assert!(unknown.sources.is_empty());
+        assert!(h.focus.is_none() && trail.selected.is_none());
+    }
+
+    #[test]
+    fn a_return_to_two_revised_handoffs_asks_which_and_preserves_the_choice() {
+        let mut h = Accounts::default();
+        let mut trail = handoffs::Trail::default();
+        let mut changes = corrections::Changes::default();
+        for (id, from, order) in [(1, 0, "first"), (7, 1, "second")] {
+            let report = claim(
+                from,
+                Transfer {
+                    from: CAST[from].into(),
+                    to: CAST[2].into(),
+                },
+            );
+            trail.add(&mut h, report, Some(id), false, true);
+            let recipient = if from == 0 { "Jo" } else { "Mira" };
+            let words = format!(
+                "Correction to the {order} handoff: {} gave it to {recipient}.",
+                CAST[from]
+            );
+            let answer = changes
+                .discuss(
+                    &mut trail,
+                    &mut h,
+                    &words,
+                    true,
+                    LISTENER,
+                    CAST,
+                    false,
+                    Some((id + 3, &[id])),
+                )
+                .unwrap();
+            assert_eq!(answer.sources, [id], "{:?}", answer.lines);
+        }
+        let topic = corrections::topic_return("Back to the map, who told whom?").unwrap();
+        let reply = resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            topic,
+            LISTENER,
+            CAST,
+            false,
+            Some((13, &[4, 10])),
+        )
+        .unwrap();
+        assert_eq!(reply.sources, [4, 10]);
+        assert!(trail.pending() && h.focus.is_none());
+        let pick = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "The earlier one.",
+                true,
+                LISTENER,
+                CAST,
+                false,
+                Some((16, &[4])),
+            )
+            .unwrap();
+        assert_eq!(pick.sources, [4], "{:?}", pick.lines);
+        let follow = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "Who told whom?",
+                true,
+                LISTENER,
+                CAST,
+                false,
+                None,
+            )
+            .unwrap();
+        assert_eq!(follow.sources, [4]);
+    }
+
+    #[test]
+    fn older_comparisons_require_the_same_pair_and_exact_words() {
+        let mut h = Accounts::default();
+        h.add(claim(0, Owner(CAST[0].into())), Some(1), false);
+        h.add(claim(2, Owner(CAST[2].into())), Some(4), false);
+        let pair = h.pair().unwrap();
+        assert!(corrections::earlier_contrast("Who told whom?"));
+        assert!(!corrections::earlier_contrast("Who said what?"));
+        let old = format!("{} Which account do you trust?", contrast(&pair, LISTENER));
+        let current =
+            response(CONTRAST, pair.sources(), ["First".into(), "Second".into()]).unwrap();
+        let restored = account_wording(current.clone(), &h, LISTENER, Some(&old));
+        assert_eq!(restored.lines[0], old);
+        assert_eq!(restored.sources, [1, 4]);
+        assert_eq!(
+            account_wording(current.clone(), &h, LISTENER, None),
+            current
+        );
+        assert_eq!(
+            account_wording(
+                current.clone(),
+                &h,
+                LISTENER,
+                Some("Which account do you trust?")
+            ),
+            current
+        );
+        let mut different = current;
+        different.sources = vec![4, 7];
+        assert_eq!(
+            account_wording(different.clone(), &h, LISTENER, Some(&old)),
+            different
+        );
+        let old = "So you’re saying Jo received it. I had me down as the recipient.";
+        let amended = response(
+            REPORT,
+            vec![1],
+            [
+                "So you’re saying Jo received it. I thought you meant me.".into(),
+                "Other".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            account_wording(amended, &h, LISTENER, Some(old)).lines[0],
+            old
+        );
+    }
+
+    #[test]
     fn an_unheard_aside_does_not_interrupt_who_told_whom() {
         assert!(corrections::needs_recent_message("who told whom"));
         let aside = BTreeSet::from(["sol".to_owned(), "player".to_owned()]);
@@ -1052,6 +1496,41 @@ mod object_account_tests {
         assert!(keep_topic(true, "pip", [&aside].into_iter()));
         assert!(!keep_topic(false, "pip", [&aside].into_iter()));
         assert!(!keep_topic(true, "pip", [&aside, &heard].into_iter()));
+    }
+
+    #[test]
+    fn picking_the_players_account_uses_the_same_possessive_on_recall() {
+        let mut h = Accounts::default();
+        let report = |to: &str| {
+            claim(
+                0,
+                Transfer {
+                    from: CAST[0].into(),
+                    to: to.into(),
+                },
+            )
+        };
+        h.add(report("you"), Some(4), false);
+        let key = h.focus.clone().unwrap();
+        h.topics.get_mut(&key).unwrap().push(Account {
+            report: report(CAST[2]),
+            source: Some(10),
+            direct: false,
+            via: Some(CAST[0].into()),
+        });
+        let choice = Judgment::ByContent("you".into());
+        let decision = answer(&h, LISTENER, None, Some(choice), false, false).unwrap();
+        assert!(decision
+            .lines
+            .iter()
+            .all(|s| s.contains(" your ") && !s.contains("you’s")));
+        h.remember(13, Judgment::ByContent("you".into()), &decision.sources);
+        let recall = answer(&h, LISTENER, Some(&Intent::Recall), None, false, false).unwrap();
+        assert!(recall
+            .lines
+            .iter()
+            .all(|s| s.contains("your account") && !s.contains("you’s")));
+        assert_eq!(recall.sources, [4, 10, 13]);
     }
 
     #[test]

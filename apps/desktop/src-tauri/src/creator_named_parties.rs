@@ -1112,6 +1112,32 @@ mod tests {
     }
 
     #[test]
+    fn named_account_comparisons_keep_messengers_out_of_the_audience() {
+        let present = [
+            person("bo", "Bo Wren"),
+            person("cleo", "Cleo Moss"),
+            person("eli", "Eli Reed"),
+        ];
+        for line in [
+            "Which version came from Bo?",
+            "What did Cleo tell you?",
+            "Back to the drawing, who told whom?",
+            "About the drawing, what did Bo tell you?",
+            "Who said what?",
+        ] {
+            assert!(Engine::asks_about_correction_relay(line), "{line}");
+            assert_eq!(correction_request("eli", &present, line), Ok(None));
+        }
+        // An item reference is not permission to change speakers.
+        assert!(correction_request(
+            "eli",
+            &present,
+            "Back to the drawing, tell Cleo what I corrected."
+        )
+        .is_err());
+    }
+
+    #[test]
     fn named_account_relay_resolves_the_address_before_testing_the_request() {
         let mut present = [
             person("bo", "Bo Wren"),

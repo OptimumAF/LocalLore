@@ -52,7 +52,7 @@ impl Engine {
         if !audience.contains(speaker) || original.trim().is_empty() {
             return None;
         }
-        account_history::resolve(self, speaker, audience, original)
+        account_history::resolve(self, speaker, audience, original, None)
     }
 }
 
@@ -8328,7 +8328,8 @@ pub(super) fn accept(
         return Err(Error::Rule);
     }
     if r.compares_accounts() {
-        let account = engine.account_comparison(speaker, audience, original).ok_or(Error::Rule)?;
+        let account = account_history::resolve(engine, speaker, audience, original, Some(line))
+            .ok_or(Error::Rule)?;
         if !account.accepts(line, r.source, source) {
             return Err(Error::Rule);
         }

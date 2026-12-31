@@ -32,7 +32,7 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Pass on a correction.** While Cleo is here, ask Bo “Can you pass that correction on to Cleo?” Check who will hear your message above **Send**. Only Bo and Cleo take part in that exchange. Ask Cleo “Who told you about the correction?” She can name Bo even after you leave and come back. If they missed the original story, tell it to them together first.
 
-**Leave room for doubt.** Ask Bo “Does Cleo still believe the old story?” He can tell you which version she heard. If you tell him “Cleo still believes the old story,” he remembers that you said so. You can also say “I still believe the original version.” Hearing a correction doesn’t settle who was right.
+**Leave room for doubt.** Ask Bo “Does Cleo still believe the old story?” He can tell you which version she heard. If you tell him “Cleo still believes the old story,” he remembers that you said so. You can also say “I still believe the original version.” If you change your mind, try “I believe the correction now.” Hearing a correction doesn’t settle who was right.
 
 **Come back to it later.** Ask “What did I correct about the drawing?” or “What did I say originally?” to compare versions. “Who heard my second correction?” counts changes, while “Who heard the correction to the second handoff?” picks an exchange. In *When the River Runs Backwards*, try the same conversation with Sol about Fern passing the swatch to Pip. Corrections leave witnessed events, other people’s accounts and inventory intact.
 

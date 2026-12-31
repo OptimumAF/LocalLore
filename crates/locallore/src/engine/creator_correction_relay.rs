@@ -3,6 +3,15 @@
 use super::*;
 use relay_language::Query;
 
+// A change of mind belongs to one person's account of one specific handoff.
+// Keep the version they endorsed so a later edit cannot move that endorsement.
+pub(super) struct BeliefReport {
+    original: Entry,
+    person: String,
+    turn: u64,
+    corrected: Option<Entry>,
+}
+
 fn name<'a>(label: &str, speaker: &'a str, names: &[&'a str]) -> Option<&'a str> {
     if label == "you" {
         return Some(speaker);
@@ -162,6 +171,26 @@ impl Changes {
                 .iter()
                 .any(|v| v.source == r.amended.source && v.report == r.amended.report)
         })
+    }
+
+    // Explicit recency wins over an older handoff brought back into focus.
+    // Ask privately instead of delivering the wrong version to a new listener.
+    pub(in super::super) fn check_recent(&self, h: &Accounts, draft: &str) -> Option<AccountComparison> {
+        if !draft.split_whitespace().any(|w| w.eq_ignore_ascii_case("just")) {
+            return None;
+        }
+        if let Some(current) = self.current(h) {
+            if self.history.last().is_some_and(|last| std::ptr::eq(last, current))
+                && current.amended.via.is_none()
+            {
+                return None;
+            }
+            return response(REPORT, vec![], [
+                "I haven’t passed that on. Which handoff did you just correct?".into(),
+                "Before I tell anyone, which handoff did you mean?".into(),
+            ]);
+        }
+        None
     }
 
     fn recipient<'a>(
@@ -340,11 +369,12 @@ impl Changes {
         Some(())
     }
 
-    fn holdout(
+    fn report_belief(
         &mut self,
         h: &Accounts,
         listener: &str,
         who: &str,
+        updated: bool,
         replay: Option<(u64, &[u64])>,
     ) -> Option<AccountComparison> {
         let Some(entry) = h
@@ -354,22 +384,60 @@ impl Changes {
             return unknown();
         };
         let origin = self.original(entry).clone();
-        let id = origin.source?;
+        let corrected = if updated {
+            let Some(revision) = self.current(h).filter(|r| {
+                !r.retracted && r.amended.source == entry.source
+                    && r.amended.report == entry.report && entry.report != origin.report
+            }) else {
+                return response(REPORT, vec![], [
+                    "Which correction do you mean? What changed about the handoff?".into(),
+                    "What’s the corrected version? I don’t have that part yet.".into(),
+                ]);
+            };
+            Some(revision.amended.clone())
+        } else {
+            None
+        };
+        let id = corrected.as_ref().unwrap_or(&origin).source?;
         if origin.direct || !linked(replay, &[id]) {
             return unknown();
         }
-        let old = about(&origin, listener, who);
-        let lines=match who {
-            "you"=>[format!("You still believe the first account, where {old}. I’ll keep that separate from what changed."),
-                format!("You’re sticking with the original account that {old}. What convinced you?")],
-            n if n==listener=>[format!("That’s what you think I believe. I remember the story that {old}, but I’m keeping an open mind."),
-                format!("I remember the account where {old}. I haven’t said I’m sure of it.")],
-            _=>[format!("You say {who} still believes the account where {old}. I’d ask them what convinced them."),
-                format!("So as far as you know, {who} still trusts the story that {old}. Did they tell you why?")],
+        let lines = if let Some(version) = &corrected {
+            let detail = about(version, listener, who);
+            match who {
+                "you" => [
+                    format!("So now you believe the correction that {detail}. What changed your mind?"),
+                    format!("You’re going with the corrected story that {detail}. What convinced you?"),
+                ],
+                n if n == listener => [
+                    format!("That’s how you read me. I heard that {detail}, but I’m still weighing it."),
+                    format!("I’ve heard the correction that {detail}. I haven’t said I’m sure."),
+                ],
+                _ => [
+                    format!("You say {who} now believes the correction that {detail}. Did they say why?"),
+                    format!("So you think {who} now trusts the corrected account that {detail}."),
+                ],
+            }
+        } else {
+            let old = about(&origin, listener, who);
+            match who {
+                "you" => [
+                    format!("You still believe the first account, where {old}. I’ll remember that."),
+                    format!("You’re sticking with the original account that {old}. What convinced you?"),
+                ],
+                n if n == listener => [
+                    format!("That’s what you think I believe. I remember the story that {old}, but I’m keeping an open mind."),
+                    format!("I remember the account where {old}. I haven’t said I’m sure of it."),
+                ],
+                _ => [
+                    format!("You say {who} still believes the account where {old}. I’d ask them what convinced them."),
+                    format!("So as far as you know, {who} still trusts the story that {old}. Did they tell you why?"),
+                ],
+            }
         };
         let reply = response(REPORT, vec![id], lines)?;
         if let Some((turn, _)) = replay {
-            self.holdouts.push((origin, who.to_owned(), turn));
+            self.beliefs.push(BeliefReport { original: origin, person: who.to_owned(), turn, corrected });
         }
         Some(reply)
     }
@@ -386,14 +454,14 @@ impl Changes {
         let rev = self.current(h);
         match query {
             Query::Relay(_) => None,
-            Query::Still(person) => {
+            Query::Still(ref person) | Query::Updated(ref person) => {
                 let who = if person == "i" {
                     Some("you")
                 } else {
                     name(&person, listener, names)
                 };
                 if let Some(who) = who {
-                    self.holdout(h, listener, who, replay)
+                    self.report_belief(h, listener, who, matches!(query, Query::Updated(_)), replay)
                 } else {
                     response(
                         REPORT,
@@ -485,10 +553,32 @@ impl Changes {
                     .filter(|e| matches!(e.report.fact, Transfer { .. }) && h.pair().is_none())
                 {
                     let origin = self.original(entry);
-                    if let Some((_, _, id)) = self.holdouts.iter().rev().find(|(o, n, _)| {
-                        n == who && o.source == origin.source && o.report == origin.report
+                    if let Some(belief) = self.beliefs.iter().rev().find(|report| {
+                        report.person == who && report.original.source == origin.source &&
+                            report.original.report == origin.report
                     }) {
-                        let mut ids = vec![origin.source?, *id];
+                        if let Some(version) = &belief.corrected {
+                            let detail = about(version, listener, who);
+                            let lead = if who == "you" {
+                                format!("You said you believed the correction that {detail}.")
+                            } else if who == listener {
+                                format!("You thought I believed the correction that {detail}.")
+                            } else {
+                                format!("You said {who} believed the correction that {detail}.")
+                            };
+                            let after = if entry.source != version.source {
+                                "The story changed again after that."
+                            } else if who == "you" {
+                                "Is that still how you see it?"
+                            } else if who == listener {
+                                "I’m still weighing it."
+                            } else {
+                                "I haven’t heard that from them directly."
+                            };
+                            return response(REPORT, vec![version.source?, belief.turn],
+                                [format!("{lead} {after}"), format!("{after} {lead}")]);
+                        }
+                        let mut ids = vec![origin.source?, belief.turn];
                         let old = about(origin, listener, who);
                         let lead = if who == "you" {
                             format!(

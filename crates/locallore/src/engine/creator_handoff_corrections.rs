@@ -36,7 +36,7 @@ struct Revision {
 pub(super) struct Changes {
     history: Vec<Revision>,
     // A player's report of a belief is not the character's own testimony.
-    holdouts: Vec<(Entry, String, u64)>,
+    beliefs: Vec<relay::BeliefReport>,
     // Keep the numbering the player used in the original group, even
     // when the listener knows more handoffs in private.
     audiences: BTreeMap<u64, BTreeSet<String>>,
@@ -901,6 +901,50 @@ mod tests {
             .say("Don’t tell Cleo about the correction.", None)
             .sources
             .is_empty());
+    }
+
+    #[test]
+    fn a_request_for_the_just_changed_handoff_cannot_quote_an_older_focus() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let request = "Tell Cleo what I just changed.";
+        assert!(s.changes.check_recent(&s.accounts, request).is_none());
+        let older = s.accounts.focus.clone();
+        let mut other = s.changes.history[0].amended.report.clone();
+        other.object = "key".into();
+        s.trail.add(&mut s.accounts, other, Some(7), false, true);
+        s.audience(7, true);
+        s.audience(10, false);
+        s.say("I meant Eli instead of Bo.", Some((10, &[7])));
+        assert_eq!(s.changes.history.len(), 2);
+        s.accounts.focus = older;
+        let question = s.changes.check_recent(&s.accounts, request).unwrap();
+        assert!(question.sources.is_empty());
+        assert!(s.changes.check_recent(&s.accounts, SEND).is_none());
+    }
+
+    #[test]
+    fn changing_a_mind_is_scoped_to_one_report_and_one_version() {
+        let mut s = Scene::shared();
+        let update = "Cleo believes the correction now.";
+        assert!(s.say(update, None).sources.is_empty());
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        s.say("Cleo still believes the old story.", Some((7, &[1])));
+        s.say("I still believe the old story.", Some((10, &[1])));
+        s.say(update, Some((13, &[1]))); // A stale link cannot change anyone’s mind.
+        assert_eq!(s.say(OLD, None).sources, [1, 7]);
+        s.say(update, Some((16, &[4])));
+        let report = s.say(OLD, None);
+        assert_eq!(report.sources, [4, 16]);
+        assert!(report.lines.iter().all(|line| line.contains("You said Cleo") && line.contains("correction")));
+        assert_eq!(s.say("Do I still believe the old story?", None).sources, [1, 10]);
+        s.say("I believe the corrected version now.", Some((19, &[4])));
+        assert_eq!(s.say("Do I still believe the old story?", None).sources, [4, 19]);
+        s.say("Cleo still believes the old story.", Some((22, &[1])));
+        assert_eq!(s.say(OLD, None).sources, [1, 22]);
+        assert_eq!(s.say(FIRST, None).sources, [4]);
     }
 
     #[test]

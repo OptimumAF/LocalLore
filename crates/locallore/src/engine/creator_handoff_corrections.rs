@@ -518,8 +518,22 @@ impl Changes {
             });
         }
         let edit = correction?;
+        // After a speaker switch, a listener can still recognize an explicit
+        // “I meant me, not Eli” against a single handoff they heard. Never
+        // inherit another listener’s selection, an unfinished edit or a pronoun.
         if !in_focus {
-            return None;
+            if !matches!(edit.target, CorrectionTarget::Selected)
+                || !object_language::contrasts_recipient(&edit.words)
+                || !h.focus.as_ref().is_some_and(|key| key.0 == "handoff")
+            {
+                return None;
+            }
+            if trail.items.len() != 1
+                || trail.items.values().next()?.len() != 1
+                || h.pair().is_some()
+            {
+                return unknown();
+            }
         }
         let key = h.focus.clone()?;
         let item = &key.1;
@@ -680,7 +694,11 @@ impl Changes {
                 let earlier = target(transfer(&prior).1,listener);
                 let now = target(to,listener);
                 [
-                    format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}."),
+                    if !in_focus && now == "you" {
+                        format!("So you’re saying {new}. I had {earlier} down as the recipient.")
+                    } else {
+                        format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}.")
+                    },
                     format!("Got it. You first said {old}. Now you say {new}.")
                 ]
             }
@@ -949,6 +967,40 @@ mod tests {
         let answer = s.say(query, None);
         assert_eq!(answer.sources, [7]);
         assert!(answer.lines.iter().all(|line| line.contains("Cleo Moss")));
+    }
+
+    #[test]
+    fn explicit_recipient_contrast_survives_a_switch_to_an_original_listener() {
+        let mut s = Scene::shared();
+        let ask = |s: &mut Scene, text: &str| {
+            s.changes.discuss(
+                &mut s.trail,
+                &mut s.accounts,
+                text,
+                false,
+                NAMES[0],
+                NAMES,
+                false,
+                None,
+            )
+        };
+        assert!(ask(&mut s, "No, I meant me.").is_none());
+        assert!(ask(&mut s, "No, I meant me, not Bo.")
+            .unwrap()
+            .sources
+            .is_empty());
+        let corrected = ask(&mut s, "No, I meant me, not Eli.").unwrap();
+        assert_eq!(corrected.sources, [1]);
+        assert!(corrected
+            .lines
+            .iter()
+            .all(|line| line.contains("you") && line.contains("Eli")));
+        let mut several = Scene::shared();
+        several.give(7, 1, 2, false);
+        assert!(ask(&mut several, "I meant me instead of Eli.")
+            .unwrap()
+            .sources
+            .is_empty());
     }
 
     #[test]

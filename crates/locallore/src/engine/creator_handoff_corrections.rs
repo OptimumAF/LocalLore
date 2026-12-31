@@ -7,6 +7,14 @@ use object_language::CorrectionTarget;
 
 #[path = "creator_correction_audience.rs"]
 mod audience;
+
+impl Engine {
+    /// A named listener or teller in a question about an earlier correction
+    /// is a subject of conversation, not a request to change the audience.
+    pub fn asks_about_correction_audience(draft: &str) -> bool {
+        questions::parse(draft).is_some()
+    }
+}
 #[path = "creator_correction_questions.rs"]
 mod questions;
 
@@ -731,6 +739,24 @@ mod tests {
                 witnesses.insert("cleo".into());
             }
             self.changes.heard(id, &witnesses);
+        }
+    }
+
+    #[test]
+    fn a_named_teller_or_past_listener_is_not_a_delivery_request() {
+        for text in [
+            "Who heard my correction to Cleo’s account?",
+            "Did I tell Fern about my correction?",
+            "Did Bo hear my correction to the first handoff?",
+        ] {
+            assert!(Engine::asks_about_correction_audience(text), "{text}");
+        }
+        for text in [
+            "Tell Cleo what I said.",
+            "Did you hear the bell?",
+            "Cleo, did you hear it?",
+        ] {
+            assert!(!Engine::asks_about_correction_audience(text), "{text}");
         }
     }
 

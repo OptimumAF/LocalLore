@@ -175,20 +175,34 @@ impl Changes {
 
     // Explicit recency wins over an older handoff brought back into focus.
     // Ask privately instead of delivering the wrong version to a new listener.
-    pub(in super::super) fn check_recent(&self, h: &Accounts, draft: &str) -> Option<AccountComparison> {
-        if !draft.split_whitespace().any(|w| w.eq_ignore_ascii_case("just")) {
+    pub(in super::super) fn check_recent(
+        &self,
+        h: &Accounts,
+        draft: &str,
+    ) -> Option<AccountComparison> {
+        if !draft
+            .split_whitespace()
+            .any(|w| w.eq_ignore_ascii_case("just"))
+        {
             return None;
         }
         if let Some(current) = self.current(h) {
-            if self.history.last().is_some_and(|last| std::ptr::eq(last, current))
+            if self
+                .history
+                .last()
+                .is_some_and(|last| std::ptr::eq(last, current))
                 && current.amended.via.is_none()
             {
                 return None;
             }
-            return response(REPORT, vec![], [
-                "I haven’t passed that on. Which handoff did you just correct?".into(),
-                "Before I tell anyone, which handoff did you mean?".into(),
-            ]);
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "I haven’t passed that on. Which handoff did you just correct?".into(),
+                    "Before I tell anyone, which handoff did you mean?".into(),
+                ],
+            );
         }
         None
     }
@@ -401,13 +415,19 @@ impl Changes {
         let origin = self.original(entry).clone();
         let corrected = if updated {
             let Some(revision) = self.current(h).filter(|r| {
-                !r.retracted && r.amended.source == entry.source
-                    && r.amended.report == entry.report && entry.report != origin.report
+                !r.retracted
+                    && r.amended.source == entry.source
+                    && r.amended.report == entry.report
+                    && entry.report != origin.report
             }) else {
-                return response(REPORT, vec![], [
-                    "Which correction do you mean? What changed about the handoff?".into(),
-                    "What’s the corrected version? I don’t have that part yet.".into(),
-                ]);
+                return response(
+                    REPORT,
+                    vec![],
+                    [
+                        "Which correction do you mean? What changed about the handoff?".into(),
+                        "What’s the corrected version? I don’t have that part yet.".into(),
+                    ],
+                );
             };
             Some(revision.amended.clone())
         } else {
@@ -452,7 +472,12 @@ impl Changes {
         };
         let reply = response(REPORT, vec![id], lines)?;
         if let Some((turn, _)) = replay {
-            self.beliefs.push(BeliefReport { original: origin, person: who.to_owned(), turn, corrected });
+            self.beliefs.push(BeliefReport {
+                original: origin,
+                person: who.to_owned(),
+                turn,
+                corrected,
+            });
         }
         Some(reply)
     }
@@ -598,8 +623,9 @@ impl Changes {
                 {
                     let origin = self.original(entry);
                     if let Some(belief) = self.beliefs.iter().rev().find(|report| {
-                        report.person == who && report.original.source == origin.source &&
-                            report.original.report == origin.report
+                        report.person == who
+                            && report.original.source == origin.source
+                            && report.original.report == origin.report
                     }) {
                         if let Some(version) = &belief.corrected {
                             let detail = about(version, listener, who);
@@ -619,8 +645,11 @@ impl Changes {
                             } else {
                                 "I haven’t heard that from them directly."
                             };
-                            return response(REPORT, vec![version.source?, belief.turn],
-                                [format!("{lead} {after}"), format!("{after} {lead}")]);
+                            return response(
+                                REPORT,
+                                vec![version.source?, belief.turn],
+                                [format!("{lead} {after}"), format!("{after} {lead}")],
+                            );
                         }
                         let mut ids = vec![origin.source?, belief.turn];
                         let old = about(origin, listener, who);

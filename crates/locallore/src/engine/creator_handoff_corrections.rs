@@ -951,10 +951,19 @@ mod tests {
         s.say(update, Some((16, &[4])));
         let report = s.say(OLD, None);
         assert_eq!(report.sources, [4, 16]);
-        assert!(report.lines.iter().all(|line| line.contains("You said Cleo") && line.contains("correction")));
-        assert_eq!(s.say("Do I still believe the old story?", None).sources, [1, 10]);
+        assert!(report
+            .lines
+            .iter()
+            .all(|line| line.contains("You said Cleo") && line.contains("correction")));
+        assert_eq!(
+            s.say("Do I still believe the old story?", None).sources,
+            [1, 10]
+        );
         s.say("I believe the corrected version now.", Some((19, &[4])));
-        assert_eq!(s.say("Do I still believe the old story?", None).sources, [4, 19]);
+        assert_eq!(
+            s.say("Do I still believe the old story?", None).sources,
+            [4, 19]
+        );
         s.say("Cleo still believes the old story.", Some((22, &[1])));
         assert_eq!(s.say(OLD, None).sources, [1, 22]);
         assert_eq!(s.say(FIRST, None).sources, [4]);

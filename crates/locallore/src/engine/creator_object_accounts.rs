@@ -808,7 +808,8 @@ pub(super) fn resolve(
         }
     }
     if let Some(to) = relay {
-        return changes.check_recent(&h, draft)
+        return changes
+            .check_recent(&h, draft)
             .or_else(|| changes.relay(&trail, &h, listener, names, &to, recipients));
     }
     let adjacent = h.continuing;

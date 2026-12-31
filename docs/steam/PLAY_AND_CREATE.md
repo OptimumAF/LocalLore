@@ -34,6 +34,10 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Follow a correction through the room.** Visit Eli and ask “Will you come with me?” Once he agrees, say “I walk to the Dome with Eli.” Tell Bo, Cleo and Eli together “Cleo says she gave the drawing to Eli.” Speak privately to Bo and say “No, I meant Bo, not Eli.” Ask him to tell Cleo what you corrected. Now ask Cleo “Pass Bo’s correction on to Eli.” Ask Eli “How did that correction get to you?” or “Did you hear it firsthand?” Eli can tell you who passed it on without giving you a link to a private conversation he missed.
 
+**When two corrections disagree.** Start the same conversation, but before Bo tells Cleo, tell Eli privately “No, I meant me, not Eli.” Once Cleo has passed on Bo’s correction, ask Eli “Who told you what?” or “Which version came from Bo?” You can also choose **Who said what?** when it appears. It puts the question in the message box so you can change it before sending. Choose **Compare accounts** to read the original exchanges.
+
+**Pick up an earlier subject.** Try talking about a scarf, then ask “Back to the drawing, who told whom?” If you’re convinced, say “I believe Cleo.” You can also say “I don’t believe either of them.” Ask “Who did I believe?” later to see what Eli remembers. Your choice doesn’t change where the drawing is.
+
 **Leave room for doubt.** Ask Bo “Does Cleo still believe the old story?” He can tell you which version she heard. If you tell him “Cleo still believes the old story,” he remembers that you said so. You can also say “I still believe the original version.” If you change your mind, try “I believe the correction now.” Hearing a correction doesn’t settle who was right.
 
 **Come back to it later.** Ask “What did I correct about the drawing?” or “What did I say originally?” to compare versions. “Who heard my second correction?” counts changes, while “Who heard the correction to the second handoff?” picks an exchange. In *When the River Runs Backwards*, try the same conversation with Sol about Fern passing the swatch to Pip. Corrections leave witnessed events, other people’s accounts and inventory intact.

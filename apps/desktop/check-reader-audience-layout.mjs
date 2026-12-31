@@ -55,9 +55,9 @@ const bundle = await build({
             window.showChoices = (props) => root.render(<HandoffFixture {...props}/>);
             window.showAccount = (source, title = "Work account", receipts = []) => {
                 const accounts = Array.isArray(source) ? source : [source];
-                const earlier = receipts.map(({ input, gameplay, listeners = ["fern", "sol"] }, i) => {
+                const earlier = receipts.map(({ input, response, gameplay, listeners = ["fern", "sol"] }, i) => {
                     const event = 14 + 3 * i;
-                    return {actor: fern, listenerIds: listeners, input, eventIds: [event - 1, event, event + 1],
+                    return {actor: fern, listenerIds: listeners, input, response, reply: !!response, eventIds: [event - 1, event, event + 1],
                         after: event + 1, creator: {source: event, gameplay: [{source: event, ...gameplay}]}};
                 });
                 const before = 12 + 3 * earlier.length;
@@ -467,6 +467,24 @@ try {
         }
         await page.keyboard.press("Enter");
         assert.equal(await page.evaluate(() => window.opened), 21);
+        const forwarded = "The correction I heard was that I handed it to Bo. I heard this from Pip.";
+        const response = "Sol, remember the earlier version? " + forwarded;
+        const messenger = { input: "Tell Sol what Pip told you.", response, gameplay: {
+            title: "Account reported", kind: "lead", detail: response, agreement: 7,
+        } };
+        await showChain([13, 16, 19, 22], [
+            messenger,
+            { ...messenger, response: "A different answer." },
+            { ...messenger, listeners: ["fern"] },
+            { ...messenger, gameplay: { ...messenger.gameplay, title: "Scene conversation" } },
+        ]);
+        await links.filter({ hasText: "Read Fern Vale’s reply" }).waitFor();
+        assert.equal(await links.count(), 3);
+        assert.equal(await links.first().locator("small").innerText(), "“" + forwarded + "”");
+        assert.equal(await links.filter({ hasText: "Read your account" }).count(), 2);
+        assert.ok(await links.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+        await links.first().press("Enter");
+        assert.equal(await page.evaluate(() => window.opened), 15);
         await showChain([23], custody);
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());

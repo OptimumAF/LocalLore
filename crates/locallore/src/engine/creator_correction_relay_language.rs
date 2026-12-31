@@ -144,6 +144,44 @@ pub(super) fn withdraws_correction(text: &str) -> bool {
             .is_some_and(correction)
 }
 
+// A denial can be answered against the current handoff without undoing
+// anything. Match the whole statement so a reported or conditional denial
+// cannot change the conversation's audience.
+pub(super) fn denies_withdrawal(text: &str) -> bool {
+    let Some(line) = normalize(text) else {
+        return false;
+    };
+    let q = line.trim_end_matches(['.', '!']).trim_end();
+    let (rest, [take, withdraw, retract]) = if let Some(rest) = q
+        .strip_prefix("i didn't ")
+        .or_else(|| q.strip_prefix("i did not "))
+    {
+        (rest, ["take ", "withdraw ", "retract "])
+    } else if let Some(rest) = [
+        "i never ",
+        "i haven't ",
+        "i have not ",
+        "i've never ",
+        "i have never ",
+    ]
+    .iter()
+    .find_map(|prefix| q.strip_prefix(prefix))
+    {
+        (rest, ["took ", "withdrew ", "retracted "])
+    } else {
+        return false;
+    };
+    if let Some(tail) = rest.strip_prefix(take) {
+        return tail.strip_prefix("back ").is_some_and(correction)
+            || tail
+                .strip_suffix(" back")
+                .is_some_and(|topic| matches!(topic, "it" | "that") || correction(topic));
+    }
+    [withdraw, retract]
+        .iter()
+        .any(|verb| rest.strip_prefix(verb).is_some_and(correction))
+}
+
 fn withdrawal(topic: &str) -> bool {
     let topic = ["the ", "that ", "this "]
         .iter()
@@ -803,6 +841,39 @@ mod tests {
             "Tell Eli I took it back.",
         ] {
             assert!(!withdraws_correction(draft), "{draft}");
+        }
+    }
+
+    #[test]
+    fn a_denial_neither_undoes_nor_delivers_a_correction() {
+        for draft in [
+            "I didn’t take back my correction.",
+            "I did not take my correction back.",
+            "I didn't retract that correction.",
+            "I never withdrew my correction.",
+            "I haven't retracted the correction.",
+            "I never took it back.",
+            "I didn't take that back!",
+        ] {
+            assert!(denies_withdrawal(draft), "{draft}");
+            assert!(!withdraws_correction(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
+        }
+        for draft in [
+            "I didn't take back my correction?",
+            "Didn't I take it back?",
+            "I didn't not take it back.",
+            "I never said I didn't withdraw my correction.",
+            "I didn't take it back unless you asked.",
+            "I didn't take back the scarf.",
+            "I didn't withdraw my application.",
+            "I didn't take my correction back. Tell Eli.",
+            "Tell Eli I didn't take it back.",
+            "Cleo didn't take back my correction.",
+            "I never took it back and I never will.",
+        ] {
+            assert!(!denies_withdrawal(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
         }
     }
 

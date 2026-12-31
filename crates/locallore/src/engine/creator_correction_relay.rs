@@ -352,8 +352,7 @@ impl Changes {
                 REPORT,
                 vec![],
                 [
-                    "I didn’t hear a correction from them for this handoff. Who passed it on?"
-                        .into(),
+                    "I can’t link the current correction to that person. Who passed it on?".into(),
                     "I can’t trace that correction to that source. Who told whom?".into(),
                 ],
             );
@@ -624,7 +623,8 @@ impl Changes {
                                 r.retracted == undo
                                     && (route.len() == 1 || r.route == route[..route.len() - 1])
                             });
-                        found.push((item.clone(), i, j, report, undo, (exact, known)));
+                        let same_path = self.revision(entry).is_some_and(|r| r.route == route);
+                        found.push((item.clone(), i, j, report, undo, (exact, same_path, known)));
                     }
                 }
             }
@@ -637,7 +637,7 @@ impl Changes {
             return None;
         }
         let (item, i, j, report, retracted, score) = found.iter().max_by_key(|v| v.5)?.clone();
-        if score.1 && found.iter().filter(|v| v.5 == score).count() > 1 {
+        if score.2 && found.iter().filter(|v| v.5 == score).count() > 1 {
             return None;
         }
         let leg = &mut trail.items.get_mut(&item)?[i];
@@ -645,7 +645,14 @@ impl Changes {
         // A messenger who missed a private revision cannot supersede it.
         // Anchor their retelling to the last version they both heard. If
         // that revision was shared, it is a normal update, not a dispute.
-        let independent = !self.listeners(&[prior.source?]).contains(&sender);
+        // A common intermediary may explicitly credit different sources.
+        // Their second delivery need not retract the first. An update naming
+        // the same path replaces only that path.
+        let new_path = route.len() > 1
+            && self.revision(prior).is_some_and(|r| {
+                r.route.len() > 1 && r.route.last() == route.last() && r.route != route
+            });
+        let independent = new_path || !score.2;
         // The sender's own projection keeps the private amendment and its
         // original audience. A listener who missed it gets a new source.
         if let Some(rev) = self.history.iter_mut().rev().find(|r| {
@@ -663,9 +670,10 @@ impl Changes {
                 direct: false,
                 via: Some(sender.to_owned()),
             };
-            let prior = if independent && prior.report != amended.report {
-                let shared = self.version_for(prior, Some(group))?.clone();
-                shared
+            let prior = if new_path {
+                self.original(prior).clone()
+            } else if independent && prior.report != amended.report {
+                self.version_for(prior, Some(group))?.clone()
             } else {
                 leg.remove(j)
             };

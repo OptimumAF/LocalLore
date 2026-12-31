@@ -1684,6 +1684,65 @@ mod tests {
     }
 
     #[test]
+    fn one_messenger_can_credit_two_rivals_without_replacing_either() {
+        let mut bo = Scene::group_story();
+        bo.changes
+            .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say(EDIT, Some((4, &[1])));
+        let mut ada = Scene::group_story();
+        ada.changes
+            .heard(7, &BTreeSet::from(["ada".into(), "player".into()]));
+        ada.changes
+            .discuss(
+                &mut ada.trail,
+                &mut ada.accounts,
+                "No, I meant me, not Eli.",
+                true,
+                CAST[3],
+                CAST,
+                false,
+                Some((7, &[1])),
+            )
+            .unwrap();
+        let mut cleo = Scene::group_story();
+        cleo.message(2, 0, 10, SEND, &bo.relay().lines[0]).unwrap();
+        cleo.message(3, 0, 13, SEND, &ada.send_to(3, 0, SEND).lines[0])
+            .unwrap();
+        let mut eli = Scene::group_story();
+        let via_ada = "Tell Eli what Ada told you.";
+        for (id, query) in [(16, FORWARD), (19, via_ada)] {
+            let sent = cleo.send_to(0, 1, query);
+            assert_eq!(sent.sources, [1], "{:?}", sent.lines);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, id, query, &sent.lines[0]).unwrap();
+            }
+        }
+        assert_eq!(cleo.trace(0, "Who said what?").sources, [10, 13]);
+        assert_eq!(eli.trace(1, "What did Bo tell you?").sources, [16]);
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+        let both = eli.trace(1, "What did Cleo tell you?");
+        assert_eq!(both.title, CONTRAST);
+        assert_eq!(both.sources, [16, 19]);
+        assert!(both
+            .lines
+            .iter()
+            .all(|s| s.contains("from Bo Wren") && s.contains("from Ada West")));
+        assert!(eli
+            .send_to(1, 2, "Tell Bo what Cleo told you.")
+            .sources
+            .is_empty());
+
+        bo.changes
+            .heard(22, &BTreeSet::from(["bo".into(), "player".into()]));
+        bo.say("I meant Eli instead of Bo.", Some((22, &[4])));
+        cleo.message(2, 0, 25, SEND, &bo.relay().lines[1]).unwrap();
+        let newer = cleo.send_to(0, 1, FORWARD);
+        eli.message(0, 1, 28, FORWARD, &newer.lines[0]).unwrap();
+        assert_eq!(eli.trace(1, "What did Bo tell you?").sources, [28]);
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+    }
+
+    #[test]
     fn an_undo_travels_one_link_at_a_time_and_stale_sources_are_not_reused() {
         let mut bo = Scene::shared();
         bo.audience(4, false);

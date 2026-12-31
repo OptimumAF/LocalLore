@@ -831,7 +831,7 @@ pub(super) fn resolve(
     };
     let mut h = Accounts::default();
     let mut trail = handoffs::Trail::default();
-    let mut changes = corrections::Changes::for_engine(engine);
+    let mut changes = corrections::Changes::for_engine(engine, submitted);
     let mut prior_speaker = None;
     let mut recent_topic = false;
     let mut preference = None;

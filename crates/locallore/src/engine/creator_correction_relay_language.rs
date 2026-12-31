@@ -40,13 +40,34 @@ impl Engine {
             || words
                 .windows(4)
                 .any(|w| w == ["what", "i", "just", "changed"]);
-        mentions_edit
-            && words.iter().any(|word| {
-                matches!(
-                    *word,
-                    "tell" | "told" | "let" | "pass" | "share" | "relay" | "repeat" | "explain"
-                )
-            })
+        const DELIVERY_WORDS: &[&str] = &[
+            "tell",
+            "told",
+            "let",
+            "pass",
+            "passed",
+            "share",
+            "shared",
+            "relay",
+            "relayed",
+            "repeat",
+            "repeated",
+            "explain",
+            "explained",
+            "give",
+            "gave",
+            "given",
+            "show",
+            "showed",
+            "shown",
+            "describe",
+            "described",
+            "report",
+            "reported",
+            "recount",
+            "recounted",
+        ];
+        mentions_edit && words.iter().any(|word| DELIVERY_WORDS.contains(word))
     }
 }
 
@@ -405,6 +426,29 @@ mod tests {
         ] {
             assert_eq!(parse(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn asking_about_past_delivery_keeps_the_recipient_out_of_the_draft() {
+        for line in [
+            "Did you give Cleo the corrected account?",
+            "Did you show Cleo what I corrected?",
+            "Did you describe the correction to Cleo?",
+            "Did you report that correction to Cleo?",
+            "Did you recount the corrected version to Cleo?",
+            "Have you given Cleo the corrected account?",
+            "Have you shown Cleo what I just changed?",
+            "Have you described my correction to Cleo?",
+            "Have you reported the correction to Cleo?",
+            "Have you recounted the corrected version to Cleo?",
+            "Bo, tell Cleo what I corrected.",
+        ] {
+            assert!(Engine::asks_about_correction_relay(line), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None, "{line}");
+        }
+        assert!(!Engine::asks_about_correction_relay(
+            "Did you give Cleo the drawing?"
+        ));
     }
 
     #[test]

@@ -831,7 +831,7 @@ pub(super) fn resolve(
     };
     let mut h = Accounts::default();
     let mut trail = handoffs::Trail::default();
-    let mut changes = corrections::Changes::for_engine(engine, submitted);
+    let mut changes = corrections::Changes::for_engine(engine, listener, submitted);
     let mut prior_speaker = None;
     let mut recent_topic = false;
     let mut preference = None;
@@ -1004,9 +1004,12 @@ pub(super) fn resolve(
                     &mut h,
                     words,
                     adjacent
+                        // An unheard aside cannot break an exchange for
+                        // the other witnesses. discuss still checks the
+                        // exact links and audience of the saved amendment.
                         || (previous_topic
-                            && respondent == speaker
-                            && corrections::withdrawal_followup(words)),
+                            && (respondent == speaker || !engine.legacy_account_projection)
+                            && corrections::revision_followup(words)),
                     &actor.name,
                     names,
                     group,
@@ -1037,7 +1040,7 @@ pub(super) fn resolve(
     }
     if relay.is_some() {
         return changes
-            .check_recent(&h, draft)
+            .check_recent(&h, draft, recent_topic)
             .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
     }
     if let Some(id) = preference.filter(|_| asks_source(draft)) {
@@ -1118,13 +1121,13 @@ pub(super) fn resolve(
         &mut trail,
         &mut h,
         draft,
-        adjacent || (recent_topic && corrections::withdrawal_followup(draft)),
+        adjacent || (recent_topic && corrections::revision_followup(draft)),
         listener,
         names,
         audience.len() > 1,
         None,
     ) {
-        let reply = changes.describe_withdrawals(reply, listener, submitted);
+        let reply = changes.describe_revisions(reply, listener, submitted);
         if reply.title == CONTRAST && !corrections::earlier_contrast(draft) {
             return Some(reply);
         }
@@ -1264,6 +1267,207 @@ mod object_account_tests {
         }
     }
 
+    #[cfg(feature = "host")]
+    mod receipts {
+        use super::*;
+        use crate::contracts::{DialogueInterpretation, Intent as Say, Request, Scope};
+        use crate::story_authoring::{materialize, CreatorKindV1, InitialWorldOriginV1};
+        use serde_json::{from_value, json};
+
+        struct Conversation {
+            engine: Engine,
+            bo: String,
+            cleo: String,
+            eli: String,
+        }
+
+        impl Conversation {
+            fn new() -> Self {
+                let cast = json!([
+                    {"name":"Bo","description":"A gallery keeper."},
+                    {"name":"Cleo","description":"An artist."},
+                    {"name":"Eli","description":"A visitor."}
+                ]);
+                let input = from_value(json!({
+                    "version":1,"profile":"narrative_v1","premise":"An artist shows you a drawing.",
+                    "player_name":"You","player_description":"",
+                    "presentation":{"version":1,"tone":"plain","excluded_phrases":[]},"cast":cast
+                }))
+                .unwrap();
+                let mut people = cast;
+                for person in people.as_array_mut().unwrap() {
+                    person["location"] = json!(0);
+                    person["known_by"] = json!([0, 1, 2, 3]);
+                }
+                let world = from_value(json!({
+                    "version":1,"player_location":0,"routes":[],"beliefs":[],"possessions":[],
+                    "locations":[{"name":"Gallery","description":"An exhibition is about to close."}],
+                    "characters":people,
+                    "facts":[{"text":"The gallery closes at dusk.","known_by":[0,1,2,3],"discoverable_at":null}]
+                })).unwrap();
+                let rules = from_value(json!({"keyword_book":[],"stats":[],"endings":[]})).unwrap();
+                let origin = InitialWorldOriginV1::manual(
+                    &input,
+                    &world,
+                    "Drawing at dusk",
+                    Some(CreatorKindV1::Story),
+                    Some(rules),
+                )
+                .unwrap();
+                let scope = Scope {
+                    story: "account-test".into(),
+                    branch: "main".into(),
+                };
+                let seed = materialize(&origin, scope).unwrap();
+                let actor = |name: &str| {
+                    seed.actors
+                        .iter()
+                        .find(|(_, a)| a.name == name)
+                        .unwrap()
+                        .0
+                        .clone()
+                };
+                let (bo, cleo, eli) = (actor("Bo"), actor("Cleo"), actor("Eli"));
+                let mut scene = Self {
+                    engine: Engine::new(seed).unwrap(),
+                    bo,
+                    cleo,
+                    eli,
+                };
+                scene.together("Cleo says she gave the drawing to Eli.");
+                scene
+            }
+
+            fn together(&mut self, words: &str) -> u64 {
+                self.say(
+                    self.bo.clone(),
+                    BTreeSet::from([self.bo.clone(), self.cleo.clone()]),
+                    words,
+                )
+            }
+
+            fn privately(&mut self, who: String, words: &str) -> u64 {
+                self.say(who.clone(), BTreeSet::from([who]), words)
+            }
+
+            fn say(&mut self, speaker: String, audience: BTreeSet<String>, words: &str) -> u64 {
+                let reply = self
+                    .engine
+                    .account_comparison(&speaker, &audience, words)
+                    .unwrap_or_else(|| panic!("unrecognized dialogue: {words}"));
+                let wire = json!({"act":"respond","original":words,"line":reply.lines[0],
+                    "division":{"step":"compare_accounts","source":reply.sources.first()}});
+                let text = format!("Open scene: {wire}");
+                let interpretation = Some(DialogueInterpretation {
+                    original: words.into(),
+                    label: "Discuss the accounts".into(),
+                    model_profile: Some("deterministic-fake-v1".into()),
+                });
+                let intent = if audience.len() == 1 {
+                    Say::Dialogue {
+                        text,
+                        audience,
+                        interpretation,
+                    }
+                } else {
+                    Say::GroupDialogue {
+                        text,
+                        speaker,
+                        audience,
+                        interpretation,
+                    }
+                };
+                let request = Request {
+                    version: 1,
+                    scope: self.engine.scope().clone(),
+                    turn: format!("report-{}", self.engine.revision()),
+                    expected_revision: self.engine.revision(),
+                    intent,
+                };
+                let proposal = Engine::proposal(&request).unwrap();
+                let preview = self
+                    .engine
+                    .preview(&request, &proposal)
+                    .unwrap_or_else(|e| panic!("could not preview {words}: {e:?}"));
+                self.engine
+                    .commit(&request, &proposal, preview.narration())
+                    .unwrap()
+                    .events()[0]
+                    .sequence()
+            }
+
+            fn ask_cleo(&self, words: &str) -> AccountComparison {
+                self.engine
+                    .account_comparison(&self.cleo, &BTreeSet::from([self.cleo.clone()]), words)
+                    .unwrap()
+            }
+        }
+
+        #[test]
+        fn witnesses_keep_group_revisions_across_an_unheard_aside() {
+            let mut scene = Conversation::new();
+            scene.together("No, I meant Bo, not Eli.");
+            for (revision, question) in [
+                ("Undo that correction.", "Was that correction withdrawn?"),
+                (
+                    "I stand by my correction again.",
+                    "Was that correction reinstated?",
+                ),
+            ] {
+                scene.privately(scene.eli.clone(), "Cleo says she gave the scarf to Bo.");
+                let id = scene.together(revision);
+                assert_eq!(scene.ask_cleo(question).sources, [id], "{revision}");
+                scene.engine =
+                    Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+                assert_eq!(scene.ask_cleo(question).sources, [id], "{revision}");
+            }
+        }
+
+        #[test]
+        fn a_saved_duplicate_notice_replays_exactly_but_new_turns_use_the_latest_message() {
+            let mut scene = Conversation::new();
+            let mut send = || {
+                scene.privately(scene.bo.clone(), "No, I meant Bo, not Eli.");
+                scene.privately(scene.bo.clone(), "Undo that correction.");
+                scene.together("Tell Cleo I took it back.")
+            };
+            let first = send();
+            let second = send();
+            let question = "Was that correction withdrawn?";
+            assert_eq!(scene.ask_cleo(question).sources, [second]);
+            let current = scene.engine.clone();
+            // Reproduce the old accepted line and primary citation. A
+            // fresh proposal with the very same wording must be rejected.
+            scene.engine.legacy_account_projection = true;
+            assert_eq!(scene.ask_cleo(question).sources, [first]);
+            scene.privately(scene.cleo.clone(), question);
+            let past = scene.engine.receipts().last().unwrap();
+            assert!(current.preview(past.request(), past.proposal()).is_err());
+            let records = scene
+                .engine
+                .canonical_records()
+                .iter()
+                .map(|record| serde_json::to_string(record).unwrap())
+                .collect::<Vec<_>>();
+            let seed = current.seed.clone();
+            scene.engine = Engine::restore(seed.clone(), &records).unwrap();
+            assert!(!scene.engine.legacy_account_projection);
+            assert_eq!(scene.ask_cleo(question).sources, [second]);
+
+            let mut invalid = records;
+            let last = invalid.last_mut().unwrap();
+            let mut record: serde_json::Value = serde_json::from_str(last).unwrap();
+            let receipt = if record.get("receipt").is_some() {
+                &mut record["receipt"]
+            } else {
+                &mut record
+            };
+            receipt["narration"] = json!("A different result.");
+            *last = serde_json::to_string(&record).unwrap();
+            assert!(Engine::restore(seed, &invalid).is_err());
+        }
+    }
+
     #[test]
     fn returning_to_a_named_item_restores_only_that_correction() {
         let mut h = Accounts::default();
@@ -1366,6 +1570,105 @@ mod object_account_tests {
         .unwrap();
         assert!(unknown.sources.is_empty());
         assert!(h.focus.is_none() && trail.selected.is_none());
+    }
+
+    #[test]
+    fn a_topic_return_reinstates_the_selected_item_without_rewriting_the_other() {
+        let mut h = Accounts::default();
+        let mut trail = handoffs::Trail::default();
+        let mut changes = corrections::Changes::default();
+        for (id, item) in [(1, "map"), (10, "scarf")] {
+            let mut report = claim(
+                0,
+                Transfer {
+                    from: CAST[0].into(),
+                    to: CAST[2].into(),
+                },
+            );
+            report.object = item.into();
+            trail.add(&mut h, report, Some(id), false, true);
+            for (event, words) in [
+                (id + 3, "No, I meant Jo, not Kai."),
+                (id + 6, "I take back my correction."),
+            ] {
+                let response = changes
+                    .discuss(
+                        &mut trail,
+                        &mut h,
+                        words,
+                        true,
+                        LISTENER,
+                        CAST,
+                        false,
+                        Some((event, &[event - 3])),
+                    )
+                    .unwrap();
+                assert_eq!(response.sources, [event - 3]);
+            }
+        }
+        // Leaving the conversation invalidates an unqualified edit.
+        let stale = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "My correction stands again.",
+                false,
+                LISTENER,
+                CAST,
+                false,
+                None,
+            )
+            .unwrap();
+        assert!(stale.sources.is_empty());
+        let question =
+            corrections::topic_return("Back to the map, was that correction withdrawn?").unwrap();
+        let answer = resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            question,
+            LISTENER,
+            CAST,
+            false,
+            Some((19, &[7])),
+        )
+        .unwrap();
+        assert_eq!(answer.sources, [7]);
+        let restored = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "My correction stands again.",
+                true,
+                LISTENER,
+                CAST,
+                false,
+                Some((22, &[7])),
+            )
+            .unwrap();
+        assert_eq!(restored.sources, [7]);
+        assert!(restored
+            .lines
+            .iter()
+            .all(|line| line.contains("map") && line.contains("to me")));
+        for (item, source) in [("map", 22), ("scarf", 16)] {
+            let result = resume_topic(
+                &mut h,
+                &mut trail,
+                &mut changes,
+                (item, "Was that correction reinstated?"),
+                LISTENER,
+                CAST,
+                false,
+                None,
+            )
+            .unwrap();
+            assert_eq!(result.sources, [source]);
+            assert!(result
+                .lines
+                .iter()
+                .all(|line| line.contains("haven’t heard") == (item == "scarf")));
+        }
     }
 
     #[test]

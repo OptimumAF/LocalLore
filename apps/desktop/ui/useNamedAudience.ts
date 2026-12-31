@@ -65,7 +65,11 @@ export function needsAudienceCheck(draft: string, present: CreatorActor[], visit
     const words: string[] = draft.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     // The requested recipient might be away. Let the engine route even a
     // failed delivery privately before Send can fall back to an invited group.
-    const amendment = words.includes("correction") || words.includes("corrected") ||
+    const amendment = words.some(word => [
+        "correction", "corrected", "withdrawal", "withdrew", "retraction", "retracted",
+        "reinstatement", "reinstated", "reinstate",
+    ].includes(word)) ||
+        /\btook\s+(?:it|that)\s+back\b/iu.test(draft) ||
         /\bwhat\s+i\s+(?:just\s+)?changed\b/iu.test(draft) ||
         /\b(?:told\s+you|heard\s+from)\b/iu.test(draft);
     const relay = amendment && /\b(?:tell|let|pass|share|relay|repeat|explain|give|forward|send)\b/iu.test(draft);

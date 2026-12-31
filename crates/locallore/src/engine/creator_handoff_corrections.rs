@@ -23,11 +23,40 @@ impl Engine {
 #[path = "creator_correction_questions.rs"]
 mod questions;
 
+// A reinstatement and an ordinary correction can have identical words
+// without being the same news. Only the former undoes a withdrawal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Amendment {
+    Correction,
+    Withdrawal,
+    Reinstatement,
+}
+
+impl Amendment {
+    const ALL: [Self; 3] = [Self::Correction, Self::Withdrawal, Self::Reinstatement];
+
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Correction => "correction",
+            Self::Withdrawal => "withdrawal",
+            Self::Reinstatement => "reinstatement",
+        }
+    }
+
+    fn status(self) -> Option<&'static str> {
+        match self {
+            Self::Correction => None,
+            Self::Withdrawal => Some("withdrawn"),
+            Self::Reinstatement => Some("reinstated"),
+        }
+    }
+}
+
 struct Revision {
     prior: Entry,
     amended: Entry,
     request: Option<u64>,
-    retracted: bool,
+    kind: Amendment,
     chose_teller: bool,
     // The names disclosed by this version's messenger, in order, ending
     // with that messenger. Never import their private event IDs.
@@ -38,6 +67,10 @@ struct Revision {
 
 #[derive(Default)]
 pub(super) struct Changes {
+    // Each observer reconstructs a distinct account from the same receipts.
+    observer: String,
+    // Only exact validation of a persisted receipt may use the earlier projection.
+    legacy_projection: bool,
     // Only validation of already-spoken lines may request the old phrasing.
     previous_denial: bool,
     previous_listener: bool,
@@ -92,8 +125,10 @@ pub(super) fn withdraws_correction(text: &str) -> bool {
     relay_language::withdraws_correction(text)
 }
 
-pub(super) fn withdrawal_followup(text: &str) -> bool {
-    withdraws_correction(text) || relay_language::denies_withdrawal(text)
+pub(super) fn revision_followup(text: &str) -> bool {
+    withdraws_correction(text)
+        || relay_language::denies_withdrawal(text)
+        || relay_language::reinstates_correction(text)
 }
 
 pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) -> Option<&'a str> {
@@ -135,6 +170,9 @@ pub(super) fn needs_recent_message(text: &str) -> bool {
                     | Query::Withdrawn
                     | Query::WithdrawalAudience
                     | Query::HeardWithdrawal(_)
+                    | Query::Reinstated
+                    | Query::ReinstatementAudience
+                    | Query::HeardReinstatement(_)
             )
         )
 }
@@ -154,10 +192,21 @@ pub(super) fn relevant(text: &str) -> bool {
         || questions::parse(text).is_some()
         || relay_language::parse(text).is_some()
         || named_recall(text).is_some()
-        || withdrawal_followup(text)
+        || revision_followup(text)
         || handoffs::followup(text)
         || object_language::split_amendment(text).is_some()
         || object_language::correction(text).is_some()
+}
+
+fn missing_withdrawal() -> Option<AccountComparison> {
+    response(
+        REPORT,
+        vec![],
+        [
+            "Which correction do you want to bring back? Tell me what changed.".into(),
+            "I need the correction you took back. Which handoff do you mean?".into(),
+        ],
+    )
 }
 
 fn unknown() -> Option<AccountComparison> {
@@ -298,7 +347,7 @@ impl Changes {
         }
         reply
     }
-    pub(super) fn for_engine(engine: &Engine, submitted: Option<&str>) -> Self {
+    pub(super) fn for_engine(engine: &Engine, listener: &str, submitted: Option<&str>) -> Self {
         let cast = engine
             .state
             .actors
@@ -308,6 +357,8 @@ impl Changes {
             .collect();
         Self {
             cast,
+            observer: listener.to_owned(),
+            legacy_projection: engine.legacy_account_projection,
             previous_denial: submitted.is_some_and(|s| DENIAL.contains(&s)),
             previous_listener: submitted
                 .is_some_and(|s| s.contains("I don’t know what ") && s.contains(" heard.")),
@@ -315,10 +366,10 @@ impl Changes {
         }
     }
 
-    // The handoff summary knows who passed a version on. Only its linked
-    // revision can tell us whether that version restored a previous account.
+    // The summary knows who passed a version on. Only its linked revision
+    // distinguishes a withdrawal or reinstatement from an ordinary change.
     // Keep the exact regenerated legacy line valid when opening an old save.
-    pub(super) fn describe_withdrawals(
+    pub(super) fn describe_revisions(
         &self,
         mut reply: AccountComparison,
         listener: &str,
@@ -332,7 +383,10 @@ impl Changes {
         {
             return reply;
         }
-        for revision in self.history.iter().filter(|r| r.retracted) {
+        for revision in &self.history {
+            let Some(status) = revision.kind.status() else {
+                continue;
+            };
             let entry = &revision.amended;
             let Some(via) = entry.via.as_deref() else {
                 continue;
@@ -344,7 +398,7 @@ impl Changes {
             let speaker = if via == listener { "I" } else { via };
             let detail = entry.report.statement(listener);
             let new = format!(
-                "{speaker} said the correction was withdrawn. The account now is that {detail}."
+                "{speaker} said the correction was {status}. The account now is that {detail}."
             );
             for line in &mut reply.lines {
                 if line.contains(&old) {
@@ -438,13 +492,20 @@ impl Changes {
                 ],
             );
         }
-        if rev.retracted && original {
+        if rev.kind == Amendment::Reinstatement {
+            let when = if original { "first" } else { "previously" };
+            return response(REPORT, ids, [
+                format!("You {when} said {old}. Then you reinstated the correction that {new}."),
+                format!("You {when} told me that {old}. Now you stand by your correction that {new}."),
+            ]);
+        }
+        if rev.kind == Amendment::Withdrawal && original {
             return response(REPORT,ids,[
                 format!("You first said {old}. After you took back that correction, I have it that {new}."),
                 format!("Your original account was that {old}. You’ve since taken back your last correction.")
             ]);
         }
-        if rev.retracted {
+        if rev.kind == Amendment::Withdrawal {
             return response(
                 REPORT,
                 ids,
@@ -512,7 +573,24 @@ impl Changes {
             trail.clear_pending();
             return self.audience_reply(query, trail, h, listener, names, replay);
         }
-        self.hearing = None;
+        let reinstate = relay_language::reinstates_correction(text);
+        if reinstate {
+            // A relay tells us only the account after the withdrawal.
+            // Never guess what the player meant to restore from an older
+            // or competing version, even if the wording looks familiar.
+            if !in_focus
+                || trail.pending()
+                || self.pending.is_some()
+                || trail
+                    .selected
+                    .as_ref()
+                    .is_none_or(|(item, _)| Some(item) != h.focus.as_ref().map(|k| &k.1))
+            {
+                return missing_withdrawal();
+            }
+            self.pointed = true;
+        }
+        let selected_revision = self.hearing.take();
         if let Some(item) = named_recall(&q) {
             self.reset(trail);
             let key = ("handoff".to_string(), item.to_string());
@@ -579,7 +657,7 @@ impl Changes {
                 target: CorrectionTarget::Selected,
                 words: words.clone(),
             })
-        } else if undo {
+        } else if undo || reinstate {
             if !self.pointed || trail.pending() {
                 return unknown();
             }
@@ -736,6 +814,18 @@ impl Changes {
                     direct = Some(entry);
                     continue;
                 }
+                if reinstate {
+                    if let Some(last) = self.revision(entry).filter(|rev| {
+                        rev.kind == Amendment::Withdrawal
+                            && rev.route.is_empty()
+                            && shared(&rev.prior)
+                            && selected_revision
+                                .is_none_or(|i| std::ptr::eq(*rev, &self.history[i]))
+                    }) {
+                        choices.push((i, j, last.prior.report.clone()));
+                    }
+                    continue;
+                }
                 if undo {
                     // Retraction is itself a new report, never a destructive
                     // rewrite or a search backwards for some other edit.
@@ -745,7 +835,7 @@ impl Changes {
                         .rev()
                         .find(|rev| shared(&rev.amended))
                         .filter(|rev| {
-                            !rev.retracted
+                            rev.kind != Amendment::Withdrawal
                                 && rev.amended.via.is_none()
                                 && rev.amended.source == entry.source
                                 && rev.amended.report == entry.report
@@ -768,6 +858,21 @@ impl Changes {
                     choices.push((i, j, new));
                 }
             }
+        }
+        if reinstate && choices.len() != 1 {
+            if choices.is_empty() && h.pair().is_none() {
+                if let Some(rev) = h
+                    .latest()
+                    .and_then(|entry| self.revision(entry))
+                    .filter(|r| r.kind == Amendment::Reinstatement && r.route.is_empty())
+                {
+                    return response(REPORT, vec![rev.amended.source?], [
+                        "You’ve already reinstated that correction. I haven’t passed anything on this time.".into(),
+                        "I remember you standing by that correction again. I’ve left it as it was.".into(),
+                    ]);
+                }
+            }
+            return missing_withdrawal();
         }
         if choices.is_empty() {
             if let Some(seen) = direct.filter(|_| {
@@ -833,6 +938,10 @@ impl Changes {
             format!("your version of {teller}’s account")
         };
         let lines = match &report.fact {
+            _ if reinstate => [
+                format!("I’ll remember that you reinstated your correction. You’re saying {new}."),
+                format!("You’ve reinstated your correction. So your account is that {new}.")
+            ],
             _ if undo => [
                 format!("I’ll set that correction aside. Before that, you said {new}."),
                 format!("All right, back to the previous version of {name}. You said {new}.")
@@ -873,7 +982,13 @@ impl Changes {
             prior,
             amended,
             request,
-            retracted: undo,
+            kind: if undo {
+                Amendment::Withdrawal
+            } else if reinstate {
+                Amendment::Reinstatement
+            } else {
+                Amendment::Correction
+            },
             chose_teller,
             route: vec![],
             deliveries: vec![],
@@ -939,6 +1054,7 @@ mod tests {
         }
         fn repeated() -> Self {
             let mut scene = Self::default();
+            scene.changes.observer = NAMES[2].into();
             scene.give(1, 0, 1, false);
             scene.give(4, 1, 0, false);
             scene.give(7, 0, 1, false);
@@ -963,8 +1079,9 @@ mod tests {
     const OLD: &str = "Does Cleo still believe the old story?";
 
     impl Scene {
-        fn shared() -> Self {
+        fn shared(observer: usize) -> Self {
             let mut s = Self::default();
+            s.changes.observer = CAST[observer].into();
             s.give(1, 0, 1, false);
             s.audience(1, true);
             s
@@ -1016,8 +1133,8 @@ mod tests {
     #[test]
     fn pass_only_the_shared_handoff_and_keep_the_two_audiences_distinct() {
         for variant in 0..2 {
-            let mut bo = Scene::shared();
-            let mut cleo = Scene::shared();
+            let mut bo = Scene::shared(2);
+            let mut cleo = Scene::shared(0);
             bo.audience(4, false);
             bo.say(EDIT, Some((4, &[1])));
             let stale = bo.say(OLD, None);
@@ -1067,7 +1184,7 @@ mod tests {
 
     #[test]
     fn holdout_is_a_player_report_and_does_not_revoke_an_amendment() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
         s.say("Cleo still believes the old story.", Some((7, &[1])));
@@ -1094,11 +1211,11 @@ mod tests {
 
     #[test]
     fn a_request_for_the_just_changed_handoff_cannot_quote_an_older_focus() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
         let request = "Tell Cleo what I just changed.";
-        assert!(s.changes.check_recent(&s.accounts, request).is_none());
+        assert!(s.changes.check_recent(&s.accounts, request, true).is_none());
         let older = s.accounts.focus.clone();
         let mut other = s.changes.history[0].amended.report.clone();
         other.object = "key".into();
@@ -1108,14 +1225,14 @@ mod tests {
         s.say("I meant Eli instead of Bo.", Some((10, &[7])));
         assert_eq!(s.changes.history.len(), 2);
         s.accounts.focus = older;
-        let question = s.changes.check_recent(&s.accounts, request).unwrap();
+        let question = s.changes.check_recent(&s.accounts, request, true).unwrap();
         assert!(question.sources.is_empty());
-        assert!(s.changes.check_recent(&s.accounts, SEND).is_none());
+        assert!(s.changes.check_recent(&s.accounts, SEND, true).is_none());
     }
 
     #[test]
     fn asking_about_a_relay_neither_delivers_nor_cites_the_private_edit() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
         let query = "Did you give Cleo the corrected account?";
@@ -1129,7 +1246,7 @@ mod tests {
 
     #[test]
     fn explicit_recipient_contrast_survives_a_switch_to_an_original_listener() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         let ask = |s: &mut Scene, text: &str| {
             s.changes.discuss(
                 &mut s.trail,
@@ -1153,7 +1270,7 @@ mod tests {
             .lines
             .iter()
             .all(|line| line.contains("you") && line.contains("Eli")));
-        let mut several = Scene::shared();
+        let mut several = Scene::shared(2);
         several.give(7, 1, 2, false);
         assert!(ask(&mut several, "I meant me instead of Eli.")
             .unwrap()
@@ -1163,7 +1280,7 @@ mod tests {
 
     #[test]
     fn changing_a_mind_is_scoped_to_one_report_and_one_version() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         let update = "Cleo believes the correction now.";
         assert!(s.say(update, None).sources.is_empty());
         s.audience(4, false);
@@ -1195,7 +1312,7 @@ mod tests {
 
     #[test]
     fn require_original_participation_valid_source_and_exact_approved_words() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
         let relay = s.relay();
@@ -1214,7 +1331,7 @@ mod tests {
         }
         s.audience(1, false);
         assert!(s.relay().sources.is_empty());
-        let mut c = Scene::shared();
+        let mut c = Scene::shared(0);
         assert!(c.deliver(7, 4, line).is_none());
         assert!(c.deliver(7, 1, &format!("{line} Believe me.")).is_none());
         assert!(c
@@ -1233,6 +1350,7 @@ mod tests {
     fn a_retraction_needs_its_own_delivery_and_cannot_rewrite_the_other_pass() {
         let mut s = Scene::repeated();
         let mut c = Scene::repeated();
+        c.changes.observer = NAMES[0].into();
         for id in [1, 4, 7] {
             s.audience(id, true);
             c.audience(id, true);
@@ -1282,10 +1400,10 @@ mod tests {
 
     #[test]
     fn independent_corrections_coexist_until_the_player_decides() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
-        let mut c = Scene::shared();
+        let mut c = Scene::shared(0);
         c.private_cleo_edit("No, I meant me, not Eli.");
         let relay = s.relay();
         s.deliver(10, 1, &relay.lines[0]).unwrap();
@@ -1347,10 +1465,10 @@ mod tests {
 
     #[test]
     fn matching_private_revisions_are_not_a_delivery_to_oneself() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
-        let mut c = Scene::shared();
+        let mut c = Scene::shared(0);
         c.private_cleo_edit(EDIT);
         c.deliver(10, 1, &s.relay().lines[1]).unwrap();
         for q in [
@@ -1378,8 +1496,8 @@ mod tests {
 
     #[test]
     fn an_update_to_a_shared_revision_advances_both_views() {
-        let mut s = Scene::shared();
-        let mut c = Scene::shared();
+        let mut s = Scene::shared(2);
+        let mut c = Scene::shared(0);
         for view in [&mut s, &mut c] {
             view.audience(4, true);
             view.say(EDIT, Some((4, &[1])));
@@ -1395,10 +1513,10 @@ mod tests {
 
     #[test]
     fn a_recipient_can_pass_the_correction_on_without_exposing_the_first_relay() {
-        let mut s = Scene::shared();
+        let mut s = Scene::shared(2);
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
-        let mut c = Scene::shared();
+        let mut c = Scene::shared(0);
         c.deliver(7, 1, &s.relay().lines[1]).unwrap();
         c.changes.cast.insert("eli".into(), NAMES[1].into());
         c.changes
@@ -1435,7 +1553,7 @@ mod tests {
                 .iter()
                 .all(|line| line.contains("Bo Wren") && line.contains("Eli Fen")));
         }
-        let mut eli = Scene::shared();
+        let mut eli = Scene::shared(1);
         eli.changes.cast = c.changes.cast.clone();
         eli.changes.heard(1, &witnessed);
         eli.changes.heard(10, &witnessed);
@@ -1472,8 +1590,8 @@ mod tests {
     const ANON: &str = "Pass that correction on to Eli.";
 
     impl Scene {
-        fn group_story() -> Self {
-            let mut s = Self::shared();
+        fn group_story(observer: usize) -> Self {
+            let mut s = Self::shared(observer);
             for (id, who) in [("eli", CAST[1]), ("ada", CAST[3])] {
                 s.changes.cast.insert(id.into(), who.into());
                 s.changes.audiences.get_mut(&1).unwrap().insert(id.into());
@@ -1547,13 +1665,13 @@ mod tests {
 
     #[test]
     fn only_named_routes_disclose_earlier_links_and_never_their_private_sources() {
-        let mut bo = Scene::shared();
+        let mut bo = Scene::shared(2);
         bo.audience(4, false);
         bo.say(EDIT, Some((4, &[1])));
         let direct = bo.trace(2, "Did you hear it firsthand?");
         assert_eq!(direct.sources, [4]);
         assert!(direct.lines.iter().all(|line| line.contains("firsthand")));
-        let mut cleo = Scene::group_story();
+        let mut cleo = Scene::group_story(0);
         cleo.message(2, 0, 7, SEND, &bo.relay().lines[0]).unwrap();
         let wrong = cleo.send_to(0, 1, "Tell Eli what Ada told you.");
         assert!(wrong.sources.is_empty());
@@ -1562,7 +1680,7 @@ mod tests {
         assert_eq!(plain.sources, [1]);
         assert_eq!(named.sources, [1]);
         for variant in 0..2 {
-            let mut eli = Scene::group_story();
+            let mut eli = Scene::group_story(1);
             assert!(eli.message(0, 1, 10, ANON, &named.lines[variant]).is_none());
             assert!(eli
                 .message(0, 1, 10, FORWARD, &plain.lines[variant])
@@ -1586,7 +1704,7 @@ mod tests {
                 .lines
                 .iter()
                 .all(|l| l.contains("I don’t know who told them") && !l.contains("from Bo Wren")));
-            let mut eli = Scene::group_story();
+            let mut eli = Scene::group_story(1);
             eli.message(0, 1, 10, FORWARD, &named.lines[variant])
                 .unwrap();
             let immediate = eli.trace(1, "Who told you that?");
@@ -1620,7 +1738,7 @@ mod tests {
             let third = "Tell Ada what Cleo told you.";
             let sent = eli.send_to(1, 3, third);
             assert_eq!(sent.sources, [1]);
-            let mut ada = Scene::group_story();
+            let mut ada = Scene::group_story(3);
             ada.message(1, 3, 13, third, &sent.lines[variant]).unwrap();
             let answer = ada.trace(3, "How did that correction reach you?");
             assert_eq!(answer.sources, [13]);
@@ -1637,15 +1755,15 @@ mod tests {
 
     #[test]
     fn a_named_relay_and_a_private_edit_keep_their_own_sources() {
-        let mut bo = Scene::group_story();
+        let mut bo = Scene::group_story(2);
         bo.changes
             .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
         bo.say(EDIT, Some((4, &[1])));
-        let mut cleo = Scene::group_story();
+        let mut cleo = Scene::group_story(0);
         cleo.message(2, 0, 7, SEND, &bo.relay().lines[0]).unwrap();
         let delivery = cleo.send_to(0, 1, FORWARD);
         for line in delivery.lines {
-            let mut eli = Scene::group_story();
+            let mut eli = Scene::group_story(1);
             eli.changes
                 .heard(10, &BTreeSet::from(["eli".into(), "player".into()]));
             let mine = eli
@@ -1702,7 +1820,7 @@ mod tests {
             let named = "Tell Ada what Cleo told you.";
             let passed = eli.send_to(1, 3, named);
             assert_eq!(passed.sources, [1], "{:?}", passed.lines);
-            let mut ada = Scene::group_story();
+            let mut ada = Scene::group_story(3);
             for participant in [&mut eli, &mut ada] {
                 participant
                     .message(1, 3, 16, named, &passed.lines[0])
@@ -1721,19 +1839,19 @@ mod tests {
 
     #[test]
     fn independent_routes_from_one_named_source_do_not_settle_the_disagreement() {
-        let mut bo = Scene::group_story();
+        let mut bo = Scene::group_story(2);
         bo.changes
             .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
         bo.say(EDIT, Some((4, &[1])));
-        let mut cleo = Scene::group_story();
+        let mut cleo = Scene::group_story(0);
         cleo.message(2, 0, 7, SEND, &bo.relay().lines[0]).unwrap();
-        let mut eli = Scene::group_story();
+        let mut eli = Scene::group_story(1);
         eli.message(0, 1, 10, FORWARD, &cleo.send_to(0, 1, FORWARD).lines[0])
             .unwrap();
         bo.changes
             .heard(13, &BTreeSet::from(["bo".into(), "player".into()]));
         bo.say("I meant Eli instead of Bo.", Some((13, &[4])));
-        let mut ada = Scene::group_story();
+        let mut ada = Scene::group_story(3);
         let request = "Pass that correction on to Ada.";
         ada.message(2, 3, 16, request, &bo.send_to(2, 3, request).lines[0])
             .unwrap();
@@ -1772,11 +1890,11 @@ mod tests {
 
     #[test]
     fn one_messenger_can_credit_two_rivals_without_replacing_either() {
-        let mut bo = Scene::group_story();
+        let mut bo = Scene::group_story(2);
         bo.changes
             .heard(4, &BTreeSet::from(["bo".into(), "player".into()]));
         bo.say(EDIT, Some((4, &[1])));
-        let mut ada = Scene::group_story();
+        let mut ada = Scene::group_story(3);
         ada.changes
             .heard(7, &BTreeSet::from(["ada".into(), "player".into()]));
         ada.changes
@@ -1791,11 +1909,11 @@ mod tests {
                 Some((7, &[1])),
             )
             .unwrap();
-        let mut cleo = Scene::group_story();
+        let mut cleo = Scene::group_story(0);
         cleo.message(2, 0, 10, SEND, &bo.relay().lines[0]).unwrap();
         cleo.message(3, 0, 13, SEND, &ada.send_to(3, 0, SEND).lines[0])
             .unwrap();
-        let mut eli = Scene::group_story();
+        let mut eli = Scene::group_story(1);
         let via_ada = "Tell Eli what Ada told you.";
         for (id, query) in [(16, FORWARD), (19, via_ada)] {
             let sent = cleo.send_to(0, 1, query);
@@ -1831,11 +1949,11 @@ mod tests {
 
     #[test]
     fn an_undo_travels_one_link_at_a_time_and_stale_sources_are_not_reused() {
-        let mut bo = Scene::shared();
+        let mut bo = Scene::shared(2);
         bo.audience(4, false);
         bo.say(EDIT, Some((4, &[1])));
-        let mut cleo = Scene::group_story();
-        let mut eli = Scene::group_story();
+        let mut cleo = Scene::group_story(0);
+        let mut eli = Scene::group_story(1);
         let sent = bo.relay();
         bo.deliver(7, 1, &sent.lines[0]).unwrap();
         cleo.message(2, 0, 7, SEND, &sent.lines[0]).unwrap();
@@ -1848,7 +1966,7 @@ mod tests {
         cleo.message(2, 0, 16, SEND, &bo.relay().lines[1]).unwrap();
         assert_eq!(eli.trace(1, "Who told whom?").sources, [10]);
         let private = cleo.send_to(0, 1, ANON);
-        let mut other = Scene::group_story();
+        let mut other = Scene::group_story(1);
         other.message(0, 1, 10, FORWARD, &pass.lines[0]).unwrap();
         other.message(0, 1, 19, ANON, &private.lines[1]).unwrap();
         let before = other.trace(1, "Does Bo still believe the old story?");
@@ -2248,8 +2366,8 @@ mod tests {
     const WITHDRAWN: &str = "Was that correction withdrawn?";
 
     fn bo_and_cleo_after_the_first_delivery() -> (Scene, Scene) {
-        let mut bo = Scene::group_story();
-        let mut cleo = Scene::group_story();
+        let mut bo = Scene::group_story(2);
+        let mut cleo = Scene::group_story(0);
         bo.audience(4, false);
         bo.say(EDIT, Some((4, &[1])));
         let first = bo.send_to(2, 0, SEND);
@@ -2261,7 +2379,7 @@ mod tests {
 
     #[test]
     fn a_denial_does_not_silently_restore_an_edit_or_erase_a_witness() {
-        let mut bo = Scene::group_story();
+        let mut bo = Scene::group_story(2);
         bo.changes.heard(
             4,
             &BTreeSet::from(["player".into(), "bo".into(), "eli".into()]),
@@ -2299,7 +2417,7 @@ mod tests {
     #[test]
     fn the_next_listener_only_learns_of_a_withdrawal_when_it_reaches_them() {
         let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
-        let mut eli = Scene::group_story();
+        let mut eli = Scene::group_story(1);
         let correction = cleo.send_to(0, 1, FORWARD);
         for view in [&mut cleo, &mut eli] {
             view.message(0, 1, 10, FORWARD, &correction.lines[0])
@@ -2370,22 +2488,304 @@ mod tests {
         assert_eq!(summary.sources, [22]);
         let current = eli
             .changes
-            .describe_withdrawals(summary.clone(), CAST[1], None);
+            .describe_revisions(summary.clone(), CAST[1], None);
         assert!(current
             .lines
             .iter()
             .all(|l| l.contains("withdrawn") && l.contains("Cleo Moss")));
         assert_eq!(
             eli.changes
-                .describe_withdrawals(summary.clone(), CAST[1], Some(&summary.lines[0])),
+                .describe_revisions(summary.clone(), CAST[1], Some(&summary.lines[0])),
             summary
         );
+    }
+
+    const REINSTATE: &str = "I stand by my correction again.";
+    const TELL_CLEO_AGAIN: &str = "Tell Cleo my correction stands again.";
+    const TELL_ELI_AGAIN: &str = "Pass Bo’s reinstatement on to Eli.";
+    const REINSTATED: &str = "Was that correction reinstated?";
+    const WHO_HEARD: &str = "Who heard that reinstatement?";
+
+    #[test]
+    fn reinstatement_reaches_each_listener_separately_and_preserves_the_withdrawal() {
+        for variant in 0..2 {
+            let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+            let mut eli = Scene::group_story(1);
+            let correction = cleo.send_to(0, 1, FORWARD);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, 10, FORWARD, &correction.lines[variant])
+                    .unwrap();
+            }
+            bo.audience(13, false);
+            bo.say("I take back my correction.", Some((13, &[4])));
+            let take_back = bo.send_to(2, 0, TELL_CLEO);
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, 16, TELL_CLEO, &take_back.lines[variant])
+                    .unwrap();
+            }
+            let forwarded = cleo.send_to(0, 1, TELL_ELI);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, 19, TELL_ELI, &forwarded.lines[variant])
+                    .unwrap();
+            }
+            // Neither a relay request nor a recipient guessing at what the
+            // player took back can put the correction back in force.
+            assert!(bo.send_to(2, 0, TELL_CLEO_AGAIN).sources.is_empty());
+            assert!(cleo.trace(0, REINSTATE).sources.is_empty());
+            assert!(cleo.send_to(0, 1, TELL_ELI_AGAIN).sources.is_empty());
+            bo.audience(22, false);
+            let answer = bo.say(REINSTATE, Some((22, &[13])));
+            assert_eq!(answer.sources, [13]);
+            assert!(answer
+                .lines
+                .iter()
+                .all(|l| l.contains("reinstated") && l.contains("to me")));
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [22]);
+            assert!(bo
+                .changes
+                .check_recent(&bo.accounts, TELL_CLEO_AGAIN, false)
+                .unwrap()
+                .sources
+                .is_empty());
+            assert!(bo
+                .changes
+                .check_recent(&bo.accounts, TELL_CLEO_AGAIN, true)
+                .is_none());
+            assert_eq!(bo.trace(2, "Who heard that withdrawal?").sources, [13, 16]);
+            assert_eq!(
+                bo.trace(2, "Did Cleo hear that reinstatement?").sources,
+                [16, 22]
+            );
+            assert_eq!(bo.trace(2, WITHDRAWN).sources, [13, 22]);
+            assert!(bo.send_to(2, 0, TELL_CLEO).sources.is_empty());
+            assert_eq!(cleo.trace(0, REINSTATED).sources, [16]);
+            assert_eq!(eli.trace(1, FIRST).sources, [19]);
+            let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+            assert_eq!(notice.sources, [1]);
+            assert!(notice.lines.iter().all(|l| l.contains("reinstated")));
+            assert!(cleo
+                .message(2, 0, 25, TELL_CLEO_AGAIN, &take_back.lines[variant])
+                .is_none());
+            assert!(cleo
+                .message(2, 0, 25, TELL_CLEO, &notice.lines[variant])
+                .is_none());
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, 25, TELL_CLEO_AGAIN, &notice.lines[variant])
+                    .unwrap();
+            }
+            assert!(bo.send_to(2, 0, TELL_CLEO_AGAIN).sources.is_empty());
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [22, 25]);
+            assert_eq!(cleo.trace(0, WHO_HEARD).sources, [25]);
+            let pending = cleo.trace(0, "Did Eli hear that reinstatement?");
+            assert_eq!(pending.sources, [19, 25]);
+            assert!(pending.lines.iter().all(|l| l.contains("withdrawal")));
+            assert!(cleo
+                .send_to(0, 1, "Pass Ada’s reinstatement on to Eli.")
+                .sources
+                .is_empty());
+            assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
+            assert_eq!(eli.trace(1, REINSTATED).sources, [19]);
+            let next = cleo.send_to(0, 1, TELL_ELI_AGAIN);
+            assert_eq!(next.sources, [1]);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, 28, TELL_ELI_AGAIN, &next.lines[variant])
+                    .unwrap();
+            }
+            assert!(cleo.send_to(0, 1, TELL_ELI_AGAIN).sources.is_empty());
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [22, 25]);
+            assert_eq!(cleo.trace(0, WHO_HEARD).sources, [25, 28]);
+            assert_eq!(eli.trace(1, WHO_HEARD).sources, [28]);
+            assert_eq!(eli.trace(1, "Who heard that withdrawal?").sources, [19]);
+            assert_eq!(eli.trace(1, FIRST).sources, [28]);
+            for q in [REINSTATED, "Who told whom?", "What did Bo tell you?"] {
+                let latest = eli.trace(1, q);
+                assert_eq!(latest.sources, [28]);
+                assert!(
+                    latest.lines.iter().all(|l| l.contains("reinstated")
+                        && l.contains("Cleo Moss")
+                        && l.contains("Bo Wren")),
+                    "{:?}",
+                    latest.lines
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hearing_only_the_reinstatement_does_not_make_someone_a_withdrawal_witness() {
+        let mut bo = Scene::group_story(2);
+        for (id, words) in [(4, EDIT), (7, "Undo that correction."), (10, REINSTATE)] {
+            bo.audience(id, false);
+            assert_eq!(bo.say(words, Some((id, &[id - 3]))).sources, [id - 3]);
+        }
+        let mut cleo = Scene::group_story(0);
+        let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+        cleo.message(2, 0, 13, TELL_CLEO_AGAIN, &notice.lines[0])
+            .unwrap();
+        assert_eq!(cleo.trace(0, REINSTATED).sources, [13]);
+        let earlier = cleo.trace(0, "Who heard that withdrawal?");
+        assert_eq!(earlier.sources, [13]);
+        assert!(earlier.lines.iter().all(|line| line.contains("can’t")));
+        let private = cleo.send_to(0, 1, ANON);
+        assert!(private
+            .lines
+            .iter()
+            .all(|line| line.contains("reinstated") && !line.contains("from Bo Wren")));
+        let mut eli = Scene::group_story(1);
+        eli.message(0, 1, 16, ANON, &private.lines[1]).unwrap();
+        let account = eli.trace(1, REINSTATED);
+        assert_eq!(account.sources, [16]);
+        assert!(account
+            .lines
+            .iter()
+            .all(|line| line.contains("Cleo Moss") && !line.contains("from Bo Wren")));
+        assert!(eli
+            .send_to(1, 3, "Pass Bo’s reinstatement on to Ada.")
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn a_listener_who_missed_a_second_withdrawal_hears_fresh_news_not_a_self_delivery() {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        let mut previous = 4;
+        for id in [10, 19] {
+            bo.audience(id, false);
+            bo.say("Undo that correction.", Some((id, &[previous])));
+            bo.audience(id + 3, false);
+            bo.say(REINSTATE, Some((id + 3, &[id])));
+            previous = id + 3;
+            let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, id + 6, TELL_CLEO_AGAIN, &notice.lines[0])
+                    .unwrap();
+            }
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [id + 3, id + 6]);
+            let heard = cleo.trace(0, WHO_HEARD);
+            assert_eq!(heard.sources, [id + 6]);
+            assert!(heard
+                .lines
+                .iter()
+                .all(|line| !line.contains("on to Cleo Moss")));
+        }
+    }
+
+    #[test]
+    fn a_second_withdrawal_is_new_to_a_listener_who_missed_the_reinstatement() {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        for (withdrawal, source) in [(10, 4), (22, 19)] {
+            bo.audience(withdrawal, false);
+            bo.say("Undo that correction.", Some((withdrawal, &[source])));
+            let notice = bo.send_to(2, 0, TELL_CLEO);
+            let received = withdrawal + 3;
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, received, TELL_CLEO, &notice.lines[0])
+                    .unwrap();
+            }
+            assert_eq!(cleo.trace(0, WITHDRAWN).sources, [received]);
+            let audience = cleo.trace(0, "Who heard that withdrawal?");
+            assert_eq!(audience.sources, [received]);
+            assert!(audience
+                .lines
+                .iter()
+                .all(|s| !s.contains("on to Cleo Moss")));
+            let forward = cleo.send_to(0, 1, TELL_ELI);
+            assert_eq!(forward.sources, [1]);
+            cleo.message(0, 1, received + 3, TELL_ELI, &forward.lines[0])
+                .unwrap();
+            assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
+            if withdrawal == 10 {
+                bo.audience(19, false);
+                bo.say(REINSTATE, Some((19, &[10])));
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_reinstatement_does_not_turn_a_later_relay_into_a_self_delivery() {
+        let mut bo = Scene::group_story(2);
+        let mut cleo = Scene::group_story(0);
+        for view in [&mut bo, &mut cleo] {
+            for (id, words) in [(4, EDIT), (7, "Undo that correction."), (10, REINSTATE)] {
+                view.changes.heard(
+                    id,
+                    &BTreeSet::from(["player".into(), "bo".into(), "cleo".into()]),
+                );
+                view.say(words, Some((id, &[id - 3])));
+            }
+        }
+        for (id, words) in [(13, "Undo that correction."), (16, REINSTATE)] {
+            bo.audience(id, false);
+            bo.say(words, Some((id, &[id - 3])));
+        }
+        let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+        for view in [&mut bo, &mut cleo] {
+            view.message(2, 0, 19, TELL_CLEO_AGAIN, &notice.lines[0])
+                .unwrap();
+        }
+        assert_eq!(bo.trace(2, WHO_HEARD).sources, [16, 19]);
+        assert_eq!(cleo.trace(0, WHO_HEARD).sources, [19]);
+        assert_eq!(cleo.trace(0, REINSTATED).sources, [19]);
+        assert_eq!(
+            cleo.trace(0, "Did you hear it firsthand?").sources,
+            [10, 19]
+        );
+        assert_eq!(cleo.send_to(0, 1, TELL_ELI_AGAIN).sources, [1]);
+    }
+
+    #[test]
+    fn a_current_status_question_leaves_an_earlier_audience_behind() {
+        let (mut bo, _) = bo_and_cleo_after_the_first_delivery();
+        bo.audience(10, false);
+        bo.say("Undo that correction.", Some((10, &[4])));
+        let first = "Who heard my first correction?";
+        assert_eq!(bo.trace(2, first).sources, [4, 7]);
+        assert_eq!(bo.trace(2, WITHDRAWN).sources, [10]);
+        bo.audience(13, false);
+        assert_eq!(bo.say(REINSTATE, Some((13, &[10]))).sources, [10]);
+        assert_eq!(bo.trace(2, first).sources, [4, 7]);
+        assert!(bo.send_to(2, 0, TELL_CLEO_AGAIN).sources.is_empty());
+        assert_eq!(bo.trace(2, REINSTATED).sources, [13]);
+        assert_eq!(bo.send_to(2, 0, TELL_CLEO_AGAIN).sources, [1]);
+    }
+
+    #[test]
+    fn only_the_selected_withdrawal_can_be_reinstated_once() {
+        let mut s = Scene::repeated();
+        assert!(s.say(REINSTATE, None).sources.is_empty());
+        s.say(FIRST, None);
+        s.say(EDIT, Some((10, &[1])));
+        assert!(s.say(REINSTATE, None).sources.is_empty());
+        s.say("Undo that correction.", Some((13, &[10])));
+        s.say(LAST, None);
+        assert!(s.say(REINSTATE, None).sources.is_empty());
+        s.say(FIRST, None);
+        assert!(s.say(REINSTATE, Some((16, &[10]))).sources.is_empty());
+        assert_eq!(s.say(FIRST, None).sources, [13]);
+        assert_eq!(
+            s.say("I reinstate my correction.", Some((19, &[13])))
+                .sources,
+            [13]
+        );
+        assert_eq!(s.say(REINSTATE, Some((20, &[19]))).sources, [19]);
+        assert_eq!(s.say(FIRST, None).sources, [19]);
+        assert_eq!(
+            s.say("Undo that correction.", Some((22, &[19]))).sources,
+            [19]
+        );
+        assert_eq!(
+            s.say("I take back my withdrawal.", Some((25, &[22])))
+                .sources,
+            [22]
+        );
+        assert_eq!(s.say(RECALL, None).sources, [22, 25]);
+        assert_eq!(s.say(LAST, None).sources, [7]);
     }
 
     #[test]
     fn withdrawing_one_of_two_accounts_from_the_same_messenger_preserves_the_other() {
         let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
-        let mut ada = Scene::group_story();
+        let mut ada = Scene::group_story(3);
         ada.changes
             .heard(10, &BTreeSet::from(["ada".into(), "player".into()]));
         ada.changes
@@ -2402,7 +2802,7 @@ mod tests {
             .unwrap();
         cleo.message(3, 0, 13, SEND, &ada.send_to(3, 0, SEND).lines[0])
             .unwrap();
-        let mut eli = Scene::group_story();
+        let mut eli = Scene::group_story(1);
         for (id, draft) in [(16, FORWARD), (19, "Tell Eli what Ada told you.")] {
             let account = cleo.send_to(0, 1, draft);
             for view in [&mut cleo, &mut eli] {
@@ -2438,5 +2838,21 @@ mod tests {
         let both = eli.trace(1, "Who said what?");
         assert_eq!(both.title, CONTRAST);
         assert_eq!(both.sources, [19, 28]);
+
+        bo.audience(31, false);
+        assert_eq!(bo.say(REINSTATE, Some((31, &[22]))).sources, [22]);
+        let again = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+        cleo.message(2, 0, 34, TELL_CLEO_AGAIN, &again.lines[0])
+            .unwrap();
+        assert!(cleo
+            .send_to(0, 1, "Pass the reinstatement to Eli.")
+            .sources
+            .is_empty());
+        let onward = cleo.send_to(0, 1, TELL_ELI_AGAIN);
+        eli.message(0, 1, 37, TELL_ELI_AGAIN, &onward.lines[0])
+            .unwrap();
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+        assert_eq!(eli.trace(1, "What did Bo tell you?").sources, [37]);
+        assert_eq!(eli.trace(1, "Who said what?").sources, [19, 37]);
     }
 }

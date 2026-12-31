@@ -58,6 +58,9 @@ pub struct Engine {
     // The two transitional policies shared a wire format. A prior exact
     // match is a replay-order hint and never replaces receipt equality.
     creator_replay_hint: CreatorRecipe,
+    // Nonpersistent. Only the exact historical receipt check can request
+    // the earlier interpretation of repeated messages and unseen asides.
+    legacy_account_projection: bool,
 }
 
 /// Opaque native identity of an accepted source prefix. No serialized value can
@@ -257,6 +260,7 @@ impl Engine {
             knowledge: KnowledgeProjectionV2::default(),
             receipt_cache: OnceLock::new(),
             creator_replay_hint: CreatorRecipe::GroundedV1,
+            legacy_account_projection: false,
         })
     }
 
@@ -804,6 +808,38 @@ impl Engine {
         if matches!(request.intent, Intent::FreeText { .. }) {
             return Err(Error::CorruptHistory);
         }
+        let result = self.try_exact_receipt(request, proposal, value, versions);
+        if !matches!(result, Err(Error::CorruptHistory)) {
+            return result;
+        }
+        // Some older account replies linked the first of two identical
+        // messages, even when the listener missed a change in between.
+        // Retry *only* a persisted comparison. Its words, links, witnesses
+        // and all other recorded fields must still match exactly.
+        let text = match &request.intent {
+            Intent::Dialogue { text, .. } | Intent::GroupDialogue { text, .. } => text,
+            _ => return result,
+        };
+        let comparison = text
+            .strip_prefix("Open scene: ")
+            .and_then(|payload| serde_json::from_str::<serde_json::Value>(payload).ok())
+            .is_some_and(|args| args["division"]["step"] == "compare_accounts");
+        if !comparison {
+            return result;
+        }
+        self.legacy_account_projection = true;
+        let restored = self.try_exact_receipt(request, proposal, value, versions);
+        self.legacy_account_projection = false;
+        restored
+    }
+
+    fn try_exact_receipt(
+        &mut self,
+        request: &Request,
+        proposal: &Proposal,
+        value: &serde_json::Value,
+        versions: &[CreatorRecipe],
+    ) -> Result<Receipt, Error> {
         let reverse = versions.len() == 2 && self.creator_replay_hint == CreatorRecipe::GroundedV2;
         for index in 0..versions.len() {
             let recipe = versions[if reverse {

@@ -33,13 +33,13 @@ const bundle = await build({
             const root = createRoot(document.querySelector("main"));
             const composer = createRef();
             function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9,
-                source = 8, detail = prompt, actor = sol, agreement }) {
+                source = 8, detail = prompt, actor = sol, agreement, transcript }) {
                 const [draft, setDraft] = useState("");
                 const latest = { actor: sol, after: 9, reply: true, listenerIds: ["sol"], response: prompt,
                     creator: {source: 8, gameplay: [{
                         kind: "lead", title, detail, source, agreement
                     }]} };
-                const history = {actor, exchanges: [latest]};
+                const history = transcript ?? {actor, exchanges: [latest]};
                 return <EarlierExchangeContext.Provider value={{ history }}>
                     <StoryReader className="authored-reader" historyRef={feed} composer={
                     <StoryComposer draft={draft} draftRef={composer} onDraftChange={setDraft}
@@ -53,7 +53,7 @@ const bundle = await build({
                 </EarlierExchangeContext.Provider>;
             }
             window.showChoices = (props) => root.render(<HandoffFixture {...props}/>);
-            window.showAccount = (source, title = "Work account", receipts = []) => {
+            window.showAccount = (source, title = "Work account", receipts = [], comparison) => {
                 const accounts = Array.isArray(source) ? source : [source];
                 const earlier = receipts.map(({ input, response, gameplay, listeners = ["fern", "sol"] }, i) => {
                     const event = 14 + 3 * i;
@@ -61,13 +61,14 @@ const bundle = await build({
                         after: event + 1, creator: {source: event, gameplay: [{source: event, ...gameplay}]}};
                 });
                 const before = 12 + 3 * earlier.length;
+                const response = comparison?.response ?? "You told me that.";
                 const latest = {
                     id: "turn", before, after: before + 3, actor: sol, listenerIds: ["sol"],
                     eventIds: [before + 1, before + 2, before + 3],
-                    input: "How do you know?", response: "You told me that.", reply: true,
-                    creator: { notes: [], stats: [], gameplay: accounts.map((agreement, i) => ({
+                    input: comparison?.input ?? "How do you know?", response, reply: true,
+                    creator: { source: before + 2, notes: [], stats: [], gameplay: accounts.map((agreement, i) => ({
                         kind: "lead", title: i === accounts.length - 1 ? title : "Related account",
-                        detail: "You told me that.", source: before + 2, agreement,
+                        detail: response, source: before + 2, agreement,
                     })) },
                 };
                 const history = {
@@ -88,6 +89,10 @@ const bundle = await build({
                         latest,
                     ],
                 };
+                if (comparison) {
+                    window.showChoices({prompt: response, transcript: {...history, actor: sol}, revision: latest.after});
+                    return;
+                }
                 root.render(<EarlierExchangeContext.Provider value={{ history, open: boundary => window.opened = boundary }}>
                 <StoryReader className="authored-reader" historyRef={feed} header={
                     <div className="reader-location authored-location">
@@ -277,6 +282,14 @@ try {
             "Let Eli know what you heard from Bo.",
             "Forward the correction to Eli.",
             "Send the corrected account to Pip.",
+            "Tell Eli I took it back.",
+            "Tell Eli I took that back.",
+            "Let Eli know I withdrew it.",
+            "Tell Eli I retracted it.",
+            "Pass Bo’s withdrawal on to Eli.",
+            "Pass Bo’s reinstatement on to Eli.",
+            "Tell Eli I took back my withdrawal.",
+            "Tell Eli my correction stands again.",
         ]) {
             // Even when none of the names is present, never default to the group.
             assert.equal(await page.evaluate((draft) => window.checkAudience(draft), line), true, line);
@@ -485,6 +498,15 @@ try {
         assert.ok(await links.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
         await links.first().press("Enter");
         assert.equal(await page.evaluate(() => window.opened), 15);
+        const restored = "I heard the correction was reinstated. The account now is that I handed the swatch to Bo Wren.";
+        const updated = "Sol, remember the earlier version? " + restored;
+        const relay = { input: "Pass Pip’s reinstatement on to Sol.", response: updated, gameplay: {
+            title: "Account reported", kind: "lead", detail: updated, agreement: 7,
+        } };
+        await showChain([13, 16], [relay, { ...relay, listeners: ["fern"] }]);
+        await links.filter({ hasText: restored }).waitFor();
+        assert.equal(await links.count(), 1);
+        assert.equal(await links.first().locator("small").innerText(), "“" + restored + "”");
         await showChain([23], custody);
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());
@@ -531,6 +553,30 @@ try {
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         };
         const field = page.locator("textarea");
+        const compare = page.getByRole("button", {name: "Who said what?"});
+        for (const status of ["withdrawn", "reinstated"]) {
+            const news = "I heard the correction was " + status + ". The account now is that I handed the swatch to Bo Wren.";
+            const delivered = "Sol, remember the story that Pip handed the swatch to me? " + news;
+            const receipt = { input: "Tell Sol about the change.", response: delivered, gameplay: {
+                title: "Account reported", kind: "lead", detail: delivered, agreement: 7,
+            } };
+            const contrast = "Fern Vale said the correction was " + status + ". The account now is that Fern Vale handed the swatch to Bo Wren.";
+            const showRivals = async (input, message) => {
+                await page.evaluate(([input, response, relay]) =>
+                    window.showAccount([7, 13], "Accounts differ", [relay], {input, response}),
+                    [input, contrast, message]);
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            };
+            await showRivals("Who got the swatch first?", receipt);
+            await compare.press("Enter");
+            assert.equal(await field.inputValue(), "Who said what?");
+            assert.equal(await page.evaluate(() => window.sent), undefined);
+            await field.fill("");
+            await showRivals("Who said what?", receipt);
+            assert.equal(await compare.count(), 0);
+            await showRivals("Who got the swatch first?", {...receipt, listeners: ["fern"]});
+            assert.equal(await compare.count(), 0);
+        }
         const withdrawal = "I’ll set that correction aside. Before that, you said Fern handed the swatch to Pip.";
         const ask = page.getByRole("button", {name: "Who heard that withdrawal?"});
         for (const overrides of [{revision: 6}, {listeners: ["fern"]}, {agreement: 8}, {agreement: undefined},
@@ -546,6 +592,29 @@ try {
         assert.equal(await page.evaluate(() => window.sent), undefined);
         await field.fill("I'd like to say something else.");
         assert.equal(await ask.count(), 0);
+        await field.fill("");
+        const reinstatement = "I’ll remember that you reinstated your correction. You’re saying Pip handed the swatch to Fern.";
+        const heard = page.getByRole("button", {name: "Who heard that reinstatement?"});
+        for (const overrides of [{revision: 6}, {listeners: ["fern"]}, {agreement: 8}, {agreement: undefined},
+            {title: "Work account"}, {detail: "Another answer."}, {actor: {id: "fern"}},
+            {prompt: "Which correction do you want to bring back? Tell me what changed."},
+            {prompt: "Pip already heard that the correction was reinstated."}]) {
+            await showChoices({prompt: reinstatement, agreement: 4, ...overrides});
+            assert.equal(await heard.count(), 0);
+        }
+        await showChoices({prompt: reinstatement, agreement: 4});
+        assert.ok(await heard.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await heard.press("Enter");
+        assert.equal(await field.inputValue(), "Who heard that reinstatement?");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("Did Fern hear that reinstatement?");
+        await showChoices({prompt: "You’ve reinstated your correction. So your account is that Pip handed the swatch to Fern.", agreement: 4});
+        assert.equal(await heard.count(), 0);
+        assert.equal(await field.inputValue(), "Did Fern hear that reinstatement?");
+        await field.fill("");
+        await heard.click();
+        assert.equal(await field.inputValue(), "Who heard that reinstatement?");
         await field.fill("");
         await showChoices({prompt});
         await group.waitFor();

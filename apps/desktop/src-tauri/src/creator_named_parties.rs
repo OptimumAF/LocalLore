@@ -1074,7 +1074,12 @@ mod tests {
             "Tell Cleo what I corrected.",
             "Can you pass that correction on to Cleo Moss?",
             "Tell Cleo I took it back.",
+            "Tell Cleo I took that back.",
+            "Let Cleo know I withdrew it.",
+            "Tell Cleo I retracted it.",
             "Pass Eli’s withdrawal on to Cleo.",
+            "Tell Cleo my correction stands again.",
+            "Pass Eli’s reinstatement on to Cleo.",
         ] {
             let target = Engine::correction_relay_target(draft).unwrap();
             let parties = correction_parties("bo", &present, draft, &target, |group| {
@@ -1129,6 +1134,11 @@ mod tests {
             "Did Cleo hear I took it back?",
             "Back to the drawing, was that correction withdrawn?",
             "Who took it back?",
+            "Who heard that reinstatement?",
+            "Did Cleo hear that reinstatement?",
+            "Back to the drawing, was that correction reinstated?",
+            "Don't tell Cleo my correction stands again.",
+            "What if I pass Bo’s reinstatement on to Cleo?",
         ] {
             assert!(Engine::asks_about_correction_relay(line), "{line}");
             assert_eq!(correction_request("eli", &present, line), Ok(None));
@@ -1168,6 +1178,7 @@ mod tests {
         for line in [
             "Bo, did you tell Cleo the correction?",
             "Bo, don't tell Cleo what I corrected.",
+            "Bo, don't tell Cleo I stand by my correction again.",
         ] {
             assert_eq!(correction_request("eli", &present, line), Ok(None));
         }

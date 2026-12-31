@@ -157,17 +157,13 @@ pub(super) fn denies_withdrawal(text: &str) -> bool {
         .or_else(|| q.strip_prefix("i did not "))
     {
         (rest, ["take ", "withdraw ", "retract "])
-    } else if let Some(rest) = [
-        "i never ",
-        "i haven't ",
-        "i have not ",
-        "i've never ",
-        "i have never ",
-    ]
-    .iter()
-    .find_map(|prefix| q.strip_prefix(prefix))
-    {
+    } else if let Some(rest) = q.strip_prefix("i never ") {
         (rest, ["took ", "withdrew ", "retracted "])
+    } else if let Some(rest) = ["i haven't ", "i have not ", "i've never ", "i have never "]
+        .iter()
+        .find_map(|prefix| q.strip_prefix(prefix))
+    {
+        (rest, ["taken ", "withdrawn ", "retracted "])
     } else {
         return false;
     };
@@ -852,6 +848,8 @@ mod tests {
             "I didn't retract that correction.",
             "I never withdrew my correction.",
             "I haven't retracted the correction.",
+            "I haven’t taken it back.",
+            "I have never withdrawn my correction.",
             "I never took it back.",
             "I didn't take that back!",
         ] {

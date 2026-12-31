@@ -839,6 +839,34 @@ impl Changes {
         Some(reply)
     }
 
+    pub(super) fn disputed_withdrawal(
+        &self,
+        h: &Accounts,
+        listener: &str,
+    ) -> Option<AccountComparison> {
+        let mut prior = h
+            .topics
+            .get(h.focus.as_ref()?)?
+            .iter()
+            .filter_map(|entry| self.revision(entry))
+            .filter(|r| r.retracted);
+        let r = prior.next()?;
+        if prior.next().is_some() {
+            return self
+                .compare_routes(h, listener, &Query::Versions)
+                .or_else(unknown);
+        }
+        let heard = if r.route.is_empty() {
+            "I remember you taking that correction back.".to_owned()
+        } else {
+            format!("{} I heard the correction was withdrawn.", r.path(listener))
+        };
+        response(REPORT, vec![r.amended.source?], [
+            format!("{heard} You’re saying you didn’t. Which version should I go with?"),
+            format!("{heard} That’s different from what you’re telling me now. Can you clear it up?"),
+        ]).or_else(unknown)
+    }
+
     // A downstream listener can only cite the message they heard. In
     // particular, a question about someone taking it back is not evidence
     // that the withdrawal happened, nor that anyone else heard it.
@@ -880,6 +908,17 @@ impl Changes {
                 let source = sent.map_or(id, |(event, _)| *event);
                 let known = if sent.is_some() {
                     format!("I told {who} about the correction.")
+                } else if self.previous_listener {
+                    format!("I don’t know what {who} heard.")
+                } else if r.route.last().is_some_and(|sender| sender == who) {
+                    format!("{who} told me about the correction.")
+                } else if r.route.iter().any(|name| name == who) {
+                    r.path(listener)
+                } else if self.listeners(&[id]).contains(&who)
+                    && r.request
+                        .is_none_or(|ask| self.listeners(&[ask]).contains(&who))
+                {
+                    format!("{who} heard the correction with me.")
                 } else {
                     format!("I don’t know what {who} heard.")
                 };
@@ -890,7 +929,8 @@ impl Changes {
                         format!("{known} I haven’t heard that it was withdrawn."),
                         format!("I haven’t heard that the correction was withdrawn. {known}"),
                     ],
-                );
+                )
+                .or_else(unknown);
             }
             return response(REPORT, vec![id], [
                 format!("I haven’t heard that it was withdrawn. {path} The version I have is that {detail}."),

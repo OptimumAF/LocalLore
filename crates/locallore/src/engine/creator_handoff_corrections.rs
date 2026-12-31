@@ -38,6 +38,9 @@ struct Revision {
 
 #[derive(Default)]
 pub(super) struct Changes {
+    // Only validation of already-spoken lines may request the old phrasing.
+    previous_denial: bool,
+    previous_listener: bool,
     history: Vec<Revision>,
     // A recipient can have a private amendment and a different shared
     // retelling of the same original. Keep both in their private view.
@@ -295,7 +298,7 @@ impl Changes {
         }
         reply
     }
-    pub(super) fn for_engine(engine: &Engine) -> Self {
+    pub(super) fn for_engine(engine: &Engine, submitted: Option<&str>) -> Self {
         let cast = engine
             .state
             .actors
@@ -305,6 +308,9 @@ impl Changes {
             .collect();
         Self {
             cast,
+            previous_denial: submitted.is_some_and(|s| DENIAL.contains(&s)),
+            previous_listener: submitted
+                .is_some_and(|s| s.contains("I don’t know what ") && s.contains(" heard.")),
             ..Self::default()
         }
     }
@@ -491,14 +497,12 @@ impl Changes {
         let in_focus = adjacent && h.focus.as_ref().is_some_and(|k| k.0 == "handoff");
         if in_focus && relay_language::denies_withdrawal(text) {
             self.reset(trail);
-            return response(
-                REPORT,
-                vec![],
-                [
-                    "Understood. I won’t take that as a withdrawal.".into(),
-                    "All right. I’ll leave the account as it was.".into(),
-                ],
-            );
+            if !self.previous_denial {
+                if let Some(dispute) = self.disputed_withdrawal(h, listener) {
+                    return Some(dispute);
+                }
+            }
+            return response(REPORT, vec![], DENIAL.map(str::to_owned));
         }
         if let Some(reply) = self.relay_question(h, text, listener, names, replay) {
             return Some(reply);
@@ -881,6 +885,11 @@ impl Changes {
         Some(reply)
     }
 }
+
+const DENIAL: [&str; 2] = [
+    "Understood. I won’t take that as a withdrawal.",
+    "All right. I’ll leave the account as it was.",
+];
 
 #[cfg(test)]
 mod tests {
@@ -2248,6 +2257,36 @@ mod tests {
             view.message(2, 0, 7, SEND, &first.lines[0]).unwrap();
         }
         (bo, cleo)
+    }
+
+    #[test]
+    fn a_denial_does_not_silently_restore_an_edit_or_erase_a_witness() {
+        let mut bo = Scene::group_story();
+        bo.changes
+            .heard(4, &BTreeSet::from(["bo".into(), "eli".into()]));
+        bo.say(EDIT, Some((4, &[1])));
+        let answer = bo.trace(2, ELI_HEARD);
+        assert_eq!(answer.sources, [4]);
+        assert!(answer
+            .lines
+            .iter()
+            .all(|s| s.contains("Eli Fen heard the correction with me")));
+        bo.audience(7, false);
+        bo.say("I take back my correction.", Some((7, &[4])));
+        let denial = bo.trace(2, "I haven’t taken it back.");
+        assert_eq!(denial.sources, [7]);
+        assert!(denial
+            .lines
+            .iter()
+            .all(|s| s.contains("I remember you") && s.ends_with('?')));
+        assert_eq!(bo.trace(2, WITHDRAWN).sources, [7]);
+        let (_, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        let heard = cleo.trace(0, "Did Bo hear I took it back?");
+        assert_eq!(heard.sources, [7]);
+        assert!(heard
+            .lines
+            .iter()
+            .all(|s| s.contains("Bo Wren told me about the correction")));
     }
 
     #[test]

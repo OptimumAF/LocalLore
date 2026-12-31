@@ -5,6 +5,10 @@ use super::{questions::label, Engine};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Query {
     Relay(String),
+    Forward { from: String, to: String },
+    Origin,
+    Chain,
+    Confidence,
     Delivered(String),
     Old(String),
     Still(String),
@@ -17,7 +21,7 @@ impl Engine {
     /// Keep the player's wording and resolve this name against the cast.
     pub fn correction_relay_target(draft: &str) -> Option<String> {
         match parse(draft)? {
-            Query::Relay(name) => Some(name),
+            Query::Relay(name) | Query::Forward { to: name, .. } => Some(name),
             _ => None,
         }
     }
@@ -36,12 +40,20 @@ impl Engine {
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>();
         let mentions_edit = words.contains(&"correction")
+            || words.contains(&"corrections")
+            || words
+                .windows(2)
+                .any(|pair| pair == ["told", "you"] || pair == ["heard", "from"])
             || words.contains(&"corrected")
             || words.windows(3).any(|w| w == ["what", "i", "changed"])
             || words
                 .windows(4)
                 .any(|w| w == ["what", "i", "just", "changed"]);
         const DELIVERY_WORDS: &[&str] = &[
+            "forward",
+            "forwarded",
+            "send",
+            "sent",
             "tell",
             "told",
             "let",
@@ -120,6 +132,27 @@ fn recipient(name: &str) -> Option<&str> {
     label(name)
 }
 
+// An explicit source limits which correction can leave the room. An
+// unrecognized name or clause must never fall back to the latest edit.
+fn messenger(topic: &str) -> Option<&str> {
+    if let Some((edit, who)) = topic.split_once(" from ") {
+        if correction(edit.strip_suffix(" you heard").unwrap_or(edit)) || edit == "what you heard" {
+            return recipient(who);
+        }
+    }
+    if let Some((who, edit)) = topic.split_once("'s ") {
+        if correction(edit) {
+            return recipient(who);
+        }
+    }
+    let report = topic.strip_prefix("what ")?;
+    let (who, rest) = report.split_once(" told you")?;
+    if rest.is_empty() || rest.strip_prefix(" about ").is_some_and(correction) {
+        return recipient(who);
+    }
+    None
+}
+
 fn relay(q: &str) -> Option<Query> {
     let request = [
         "can you ",
@@ -139,33 +172,43 @@ fn relay(q: &str) -> Option<Query> {
     let held = ["don't ", "do not ", "never ", "not "]
         .iter()
         .find_map(|prefix| request.strip_prefix(prefix));
-    let delivery = |name| {
-        recipient(name).map(|name| {
-            if held.is_some() {
-                Query::Hold
-            } else {
-                Query::Relay(name.to_owned())
-            }
-        })
+    let delivery = |name: &str, topic: &str| {
+        let to = recipient(name)?;
+        let source = if correction(topic) {
+            None
+        } else {
+            Some(messenger(topic)?)
+        };
+        if held.is_some() {
+            Some(Query::Hold)
+        } else if let Some(from) = source {
+            Some(Query::Forward {
+                from: from.into(),
+                to: to.into(),
+            })
+        } else {
+            Some(Query::Relay(to.into()))
+        }
     };
     let request = held.unwrap_or(request);
     if let Some(rest) = request.strip_prefix("tell ") {
         for (index, _) in rest.match_indices(' ') {
             let topic = &rest[index + 1..];
-            if correction(topic.strip_prefix("about ").unwrap_or(topic)) {
-                return delivery(&rest[..index]);
+            if let Some(query) = delivery(
+                &rest[..index],
+                topic.strip_prefix("about ").unwrap_or(topic),
+            ) {
+                return Some(query);
             }
         }
     }
     if let Some(rest) = request.strip_prefix("let ") {
         let (name, topic) = rest.split_once(" know ")?;
-        if correction(topic.strip_prefix("about ").unwrap_or(topic)) {
-            return delivery(name);
-        }
+        return delivery(name, topic.strip_prefix("about ").unwrap_or(topic));
     }
     if let Some(rest) = request.strip_prefix("share ") {
         if let Some((topic, name)) = rest.split_once(" with ") {
-            return correction(topic).then(|| delivery(name))?;
+            return delivery(name, topic);
         }
     }
     let (action, name) = request.rsplit_once(" to ")?;
@@ -174,6 +217,8 @@ fn relay(q: &str) -> Option<Query> {
         "pass along ",
         "pass ",
         "relay ",
+        "forward ",
+        "send ",
         "share ",
         "repeat ",
         "explain ",
@@ -188,10 +233,7 @@ fn relay(q: &str) -> Option<Query> {
     } else {
         topic
     };
-    if correction(topic) {
-        return delivery(name);
-    }
-    None
+    delivery(name, topic)
 }
 
 fn old_account(text: &str) -> bool {
@@ -311,6 +353,112 @@ fn past_delivery(q: &str) -> Option<Query> {
     }
 }
 
+fn provenance(q: &str) -> Option<Query> {
+    // A question can refer to the last message by a pronoun. A command
+    // always needs the correction or the name of the messenger.
+    let about = |prefixes: &[&str], suffixes: &[&str]| {
+        prefixes
+            .iter()
+            .filter_map(|start| q.strip_prefix(start))
+            .any(|rest| {
+                suffixes
+                    .iter()
+                    .filter_map(|end| rest.strip_suffix(end))
+                    .any(|topic| correction(topic) || matches!(topic, "it" | "that" | "this"))
+            })
+    };
+    if matches!(
+        q,
+        "who first corrected that"
+            | "who first corrected it"
+            | "who corrected it first"
+            | "who made the first correction"
+            | "who originally corrected it"
+            | "who originally corrected that"
+            | "who was the first to correct it"
+            | "who did you hear it from originally"
+    ) || about(
+        &[
+            "who first made ",
+            "who originally made ",
+            "who originally reported ",
+            "who started ",
+            "who was the original source of ",
+            "who is the original source of ",
+            "who made ",
+            "who first shared ",
+            "who first passed on ",
+        ],
+        &[""],
+    ) || about(
+        &["where did ", "where does "],
+        &[" come from", " start", " originally come from"],
+    ) || about(&["who did "], &[" start with", " come from originally"])
+    {
+        return Some(Query::Origin);
+    }
+    if matches!(
+        q,
+        "who told whom"
+            | "who told who"
+            | "who heard it from whom"
+            | "who told them"
+            | "who told them that"
+            | "who told you and who told them"
+            | "who was in the chain"
+            | "how did word get to you"
+    ) || about(
+        &["how did "],
+        &[
+            " reach you",
+            " get to you",
+            " make it to you",
+            " spread",
+            " travel",
+        ],
+    ) || about(
+        &[
+            "who told whom about ",
+            "who told who about ",
+            "who else passed on ",
+        ],
+        &[""],
+    ) || about(&["who passed ", "who else passed "], &[" along", " on"])
+        || about(&["who heard "], &[" from whom", " from who"])
+    {
+        return Some(Query::Chain);
+    }
+    if matches!(
+        q,
+        "is that firsthand"
+            | "is that secondhand"
+            | "is that just hearsay"
+            | "did you hear that yourself or did someone tell you"
+    ) || about(
+        &["did you hear ", "did you get "],
+        &[
+            " firsthand",
+            " first hand",
+            " directly",
+            " secondhand",
+            " second hand",
+            " from me",
+        ],
+    ) || about(
+        &[
+            "how sure are you about ",
+            "how confident are you about ",
+            "can you trust ",
+            "do you trust ",
+            "are you sure about ",
+        ],
+        &[""],
+    ) {
+        return Some(Query::Confidence);
+    }
+    None
+}
+
 pub(super) fn parse(text: &str) -> Option<Query> {
     if text.len() > 512 || text.contains(['\n', '\r']) {
         return None;
@@ -330,22 +478,43 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     if let Some(query) = old_report(q, line.contains('?')) {
         return Some(query);
     }
-    if matches!(q, "who told you that" | "who passed it on to you")
-        || [
-            "who told you ",
-            "who passed on ",
-            "who relayed ",
-            "did you hear ",
-        ]
-        .iter()
-        .any(|prefix| {
-            q.strip_prefix(prefix)
-                .is_some_and(|topic| correction(topic.strip_prefix("about ").unwrap_or(topic)))
-        })
-    {
+    if matches!(
+        q,
+        "who told you that"
+            | "who told you about it"
+            | "who passed it on to you"
+            | "who passed that on to you"
+            | "who did you get that from"
+            | "where did you hear it"
+    ) || [
+        "who told you ",
+        "who passed on ",
+        "who relayed ",
+        "did you hear ",
+    ]
+    .iter()
+    .any(|prefix| {
+        q.strip_prefix(prefix)
+            .is_some_and(|topic| correction(topic.strip_prefix("about ").unwrap_or(topic)))
+    }) {
         return Some(Query::Source);
     }
-    past_delivery(q).or_else(|| relay(q))
+    if [
+        "who did you hear ",
+        "who did you get ",
+        "who did you learn ",
+    ]
+    .iter()
+    .any(|prefix| {
+        q.strip_prefix(prefix)
+            .and_then(|tail| tail.strip_suffix(" from"))
+            .is_some_and(|topic| correction(topic) || matches!(topic, "that" | "it"))
+    }) {
+        return Some(Query::Source);
+    }
+    provenance(q)
+        .or_else(|| past_delivery(q))
+        .or_else(|| relay(q))
 }
 
 #[cfg(test)]
@@ -375,6 +544,119 @@ mod tests {
             Engine::correction_relay_target("  TELL  Val O’Neil what I corrected ! ").as_deref(),
             Some("val o'neil")
         );
+    }
+
+    #[test]
+    fn a_named_message_resolves_the_recipient_and_keeps_the_intermediary() {
+        for line in [
+            "Tell Cleo what Bo told you.",
+            "Will you tell Cleo what Bo told you about my correction?",
+            "Let Cleo know what you heard from Bo.",
+            "Could you pass Bo’s correction on to Cleo, please?",
+            "Pass along Bo's corrected account to Cleo.",
+            "Share the correction from Bo with Cleo.",
+            "Repeat what Bo told you about the correction to Cleo.",
+            "Forward the correction you heard from Bo to Cleo.",
+            "Please send Bo's corrected version to Cleo.",
+        ] {
+            assert_eq!(
+                parse(line),
+                Some(Query::Forward {
+                    from: "bo".into(),
+                    to: "cleo".into()
+                }),
+                "{line}"
+            );
+            assert_eq!(
+                Engine::correction_relay_target(line).as_deref(),
+                Some("cleo"),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            parse("Pass Val O’Neil’s correction along to Cleo Moss!"),
+            Some(Query::Forward {
+                from: "val o'neil".into(),
+                to: "cleo moss".into()
+            })
+        );
+        assert_eq!(
+            parse("Pass that correction along to Cleo."),
+            Some(Query::Relay("cleo".into()))
+        );
+    }
+
+    #[test]
+    fn tracing_a_report_keeps_the_conversation_private() {
+        for (line, query) in [
+            ("Who first corrected that?", Query::Origin),
+            ("Who made the correction?", Query::Origin),
+            (
+                "Who was the original source of that correction?",
+                Query::Origin,
+            ),
+            ("Where did that correction come from?", Query::Origin),
+            ("Who told whom?", Query::Chain),
+            ("Who told who about my correction?", Query::Chain),
+            ("How did the correction get to you?", Query::Chain),
+            ("How did that correction reach you?", Query::Chain),
+            ("Who passed that correction along?", Query::Chain),
+            ("Who told you and who told them?", Query::Chain),
+            ("Did you hear the correction firsthand?", Query::Confidence),
+            ("Did you hear that directly?", Query::Confidence),
+            ("Did you hear it firsthand?", Query::Confidence),
+            ("How sure are you about that correction?", Query::Confidence),
+            ("Who told you that?", Query::Source),
+            ("Who did you hear that correction from?", Query::Source),
+        ] {
+            assert_eq!(parse(line), Some(query), "{line}");
+            assert!(Engine::asks_about_correction_relay(line), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None, "{line}");
+        }
+        for line in [
+            "Who told whom about the train?",
+            "Who made the drawing?",
+            "Did you hear about the sale firsthand?",
+            "Who told you that the drawing was fake?",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn no_delivery_from_private_discussion_or_an_unclear_address() {
+        for line in [
+            "Don't tell Cleo what Bo told you.",
+            "Do not pass Bo's correction along to Cleo.",
+            "Could you not let Cleo know what you heard from Bo?",
+        ] {
+            assert_eq!(parse(line), Some(Query::Hold), "{line}");
+        }
+        for line in [
+            "Would you pass Bo’s correction on to Cleo if she asks?",
+            "Who told Cleo what Bo told you?",
+            "Did you pass Bo’s correction on to Cleo?",
+            "I heard 'Tell Cleo what Bo told you.'",
+            "If I ask you to tell Cleo what Bo told you, will you?",
+            "Tell Cleo and Eli what Bo told you.",
+            "Share the correction from Eli and Bo with Cleo.",
+            "Pass Bo’s correction to Cleo or Moss.",
+            "Explain the correction from Bo to her.",
+            "Tell Cleo what Bo told you and then tell Eli.",
+            "Tell Cleo what Bo told you about the handoff.",
+            "Let Cleo know what Bo told you unless someone else is here.",
+            "Forward the correction to Cleo only if Bo agrees.",
+            "Send the correction to Cleo without telling Bo.",
+            "Repeat the correction from Bo to Cleo unless Eli says otherwise.",
+            "Share the correction from Bo with Cleo and Eli.",
+            "Could you tell Cleo what Bo told you? Don’t.",
+            "Could you pass the correction to Cleo? Or Eli?",
+            "Tell Cleo what Bo told you. Tell Eli what I corrected.",
+            "Tell Cleo what someone told you.",
+        ] {
+            assert!(Engine::asks_about_correction_relay(line), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None, "{line}");
+        }
     }
 
     #[test]

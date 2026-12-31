@@ -46,6 +46,7 @@ mod model_commands;
 mod models;
 mod player_preferences;
 mod profile_ownership;
+mod save_generation;
 mod player_stdio;
 mod player_transfer;
 mod portable_title;
@@ -617,6 +618,7 @@ fn main() {
             host_call,
             selected_story_preference::selected_story_preference,
             player_preferences::player_preferences,
+            save_generation::save_generation_status,
             creator_recovery::recover_creator_titles,
             creator_recovery::publish_creator_assignment,
             episode_recaps::episode_recaps,
@@ -712,6 +714,7 @@ fn main() {
         host_call,
         selected_story_preference::selected_story_preference,
         player_preferences::player_preferences,
+        save_generation::save_generation_status,
         creator_recovery::recover_creator_titles,
         creator_recovery::publish_creator_assignment,
         episode_recaps::episode_recaps,
@@ -851,6 +854,34 @@ fn main() {
                     return Err(error.into());
                 }
             };
+            // A dev fixture names its database explicitly. Product entry points
+            // always fork the Library under the shared, profile-wide lock.
+            #[cfg(feature = "dev-harness")]
+            let fixture = harness::active();
+            #[cfg(not(feature = "dev-harness"))]
+            let fixture = false;
+            let (saves, generation) = if fixture {
+                (profile.to_owned(), save_generation::Status::default())
+            } else {
+                match save_generation::open(profile, &ownership) {
+                    Ok(result) => result,
+                    Err(error) => {
+                        #[cfg(all(windows, not(feature = "dev-harness")))]
+                        {
+                            eprintln!("LocalLore could not prepare the Library: {error}");
+                            show_windows_reader_error(
+                                windows::core::w!("LocalLore could not open your Library"),
+                                windows::core::w!("Keep the entire profile folder intact. Check free space and file access, then try again. If this continues, see Quick start.md in the install folder for help."),
+                            );
+                            app.handle().exit(1);
+                            return Ok(());
+                        }
+                        #[cfg(any(not(windows), feature = "dev-harness"))]
+                        return Err(error.into());
+                    }
+                }
+            };
+            app.manage(generation);
             app.manage(ownership);
             #[cfg(feature = "dev-harness")]
             if harness::active()
@@ -904,15 +935,14 @@ fn main() {
             } else {
                 model_root
             };
+            let path = if fixture { path.clone() } else { saves.join("stories-v1.sqlite") };
             app.manage(Arc::new(models::ModelManager::desktop(
                 model_root,
                 app.path().resource_dir()?.join("runtime"),
                 path.with_file_name(selected_story_preference::FILE_NAME),
             )));
             app.manage(Arc::new(evaluation::EvaluationManager::new(
-                path.parent()
-                    .ok_or_else(|| std::io::Error::other("InvalidInput"))?
-                    .join("evaluation-runs-v1"),
+                profile.join("evaluation-runs-v1"),
             )));
             app.manage(WorkspaceState::new(path).map_err(std::io::Error::other)?);
             #[cfg(feature = "dev-harness")]

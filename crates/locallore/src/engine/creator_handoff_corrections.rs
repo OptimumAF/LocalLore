@@ -938,6 +938,20 @@ mod tests {
     }
 
     #[test]
+    fn asking_about_a_relay_neither_delivers_nor_cites_the_private_edit() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let query = "Did you give Cleo the corrected account?";
+        assert!(s.say(query, None).sources.is_empty());
+        let relay = s.relay();
+        s.deliver(7, 1, &relay.lines[0]).unwrap();
+        let answer = s.say(query, None);
+        assert_eq!(answer.sources, [7]);
+        assert!(answer.lines.iter().all(|line| line.contains("Cleo Moss")));
+    }
+
+    #[test]
     fn changing_a_mind_is_scoped_to_one_report_and_one_version() {
         let mut s = Scene::shared();
         let update = "Cleo believes the correction now.";

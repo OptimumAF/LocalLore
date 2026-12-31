@@ -510,6 +510,34 @@ impl Changes {
         }
         match query {
             Query::Relay(_) => None,
+            Query::Delivered(person) => {
+                let Some(target) = name(&person, listener, names).filter(|n| *n != listener) else {
+                    return response(
+                        REPORT,
+                        vec![],
+                        [
+                            "Who do you mean? Can you give me their full name?".into(),
+                            "Whose name should I look for?".into(),
+                        ],
+                    );
+                };
+                if let Some((id, _)) =
+                    rev.and_then(|r| r.deliveries.iter().find(|(_, n)| n == target))
+                {
+                    return response(REPORT, vec![*id], [
+                        format!("Yes, I told {target} what changed. You can ask what they think."),
+                        format!("I passed that correction on to {target}. I don’t know whether they agree."),
+                    ]);
+                }
+                response(
+                    REPORT,
+                    vec![],
+                    [
+                        format!("I don’t remember passing that correction on to {target}."),
+                        format!("I can’t recall telling {target} about that change."),
+                    ],
+                )
+            }
             Query::Still(ref person) | Query::Updated(ref person) => {
                 let who = if person == "i" {
                     Some("you")

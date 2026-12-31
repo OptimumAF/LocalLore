@@ -5,6 +5,7 @@ use super::{questions::label, Engine};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Query {
     Relay(String),
+    Delivered(String),
     Old(String),
     Still(String),
     Updated(String),
@@ -291,6 +292,25 @@ fn updated_report(q: &str) -> Option<Query> {
     Some(Query::Updated(recipient(name)?.to_owned()))
 }
 
+// A question about an earlier message must never be an instruction to send it.
+fn past_delivery(q: &str) -> Option<Query> {
+    let rest = q
+        .strip_prefix("did you ")
+        .or_else(|| q.strip_prefix("have you "))?;
+    let (action, detail) = rest.split_once(' ')?;
+    let request = match action {
+        "tell" | "told" | "give" | "given" | "show" | "shown" => format!("tell {detail}"),
+        "share" | "shared" => format!("share {detail}"),
+        "pass" | "passed" | "describe" | "described" | "report" | "reported" | "recount"
+        | "recounted" | "relay" | "relayed" => format!("pass {detail}"),
+        _ => return None,
+    };
+    match relay(&request)? {
+        Query::Relay(who) => Some(Query::Delivered(who)),
+        _ => None,
+    }
+}
+
 pub(super) fn parse(text: &str) -> Option<Query> {
     if text.len() > 512 || text.contains(['\n', '\r']) {
         return None;
@@ -325,7 +345,7 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     {
         return Some(Query::Source);
     }
-    relay(q)
+    past_delivery(q).or_else(|| relay(q))
 }
 
 #[cfg(test)]
@@ -441,8 +461,10 @@ mod tests {
             "Have you described my correction to Cleo?",
             "Have you reported the correction to Cleo?",
             "Have you recounted the corrected version to Cleo?",
-            "Bo, tell Cleo what I corrected.",
+            "Did you pass my correction on to Cleo?",
+            "Have you told Cleo about the correction?",
         ] {
+            assert_eq!(parse(line), Some(Query::Delivered("cleo".into())), "{line}");
             assert!(Engine::asks_about_correction_relay(line), "{line}");
             assert_eq!(Engine::correction_relay_target(line), None, "{line}");
         }
@@ -464,6 +486,7 @@ mod tests {
             "Tell Cleo I changed my mind."
         ));
         for line in [
+            "Bo, tell Cleo what I corrected.",
             "Did you tell Cleo about my correction?",
             "She said “Tell Cleo what I corrected.”",
             "Could you tell Cleo what I changed if I agree?",

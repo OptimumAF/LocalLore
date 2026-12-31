@@ -632,7 +632,8 @@ fn transfers(
 
 // A private conversation elsewhere cannot interrupt this speaker's train
 // of thought. Only a visible change of subject ends a short follow-up.
-// This does not extend adjacency for selecting or changing a handoff.
+// A withdrawal may refer to the last visible correction. Selecting another
+// handoff or supplying a new recipient still requires an adjacent answer.
 fn keep_topic<'a>(
     active: bool,
     speaker: &str,
@@ -836,13 +837,12 @@ pub(super) fn resolve(
     let mut preference = None;
     let follow_up = corrections::needs_recent_message(&text);
     for turn in engine.receipts() {
-        if follow_up {
-            recent_topic = keep_topic(
-                recent_topic,
-                speaker,
-                turn.events().iter().map(|e| e.witnesses()),
-            );
-        }
+        let previous_topic = recent_topic;
+        recent_topic = keep_topic(
+            recent_topic,
+            speaker,
+            turn.events().iter().map(|e| e.witnesses()),
+        );
         // Unheard turns cannot displace a private conversation. A visible
         // change of subject ends the reference even in a different group.
         let prior_preference = if preference.is_some()
@@ -1003,7 +1003,10 @@ pub(super) fn resolve(
                     &mut trail,
                     &mut h,
                     words,
-                    adjacent,
+                    adjacent
+                        || (previous_topic
+                            && respondent == speaker
+                            && corrections::withdrawal_followup(words)),
                     &actor.name,
                     names,
                     group,
@@ -1115,12 +1118,13 @@ pub(super) fn resolve(
         &mut trail,
         &mut h,
         draft,
-        adjacent,
+        adjacent || (recent_topic && corrections::withdrawal_followup(draft)),
         listener,
         names,
         audience.len() > 1,
         None,
     ) {
+        let reply = changes.describe_withdrawals(reply, listener, submitted);
         if reply.title == CONTRAST && !corrections::earlier_contrast(draft) {
             return Some(reply);
         }

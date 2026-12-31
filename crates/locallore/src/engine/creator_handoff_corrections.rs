@@ -85,15 +85,12 @@ fn named_recall(text: &str) -> Option<&str> {
     .then_some(item)
 }
 
-fn retract(text: &str) -> bool {
-    matches!(
-        text.trim_end_matches(['.', '!']),
-        "undo that correction"
-            | "undo my last correction"
-            | "take that correction back"
-            | "i take that correction back"
-            | "scratch that correction"
-    )
+pub(super) fn withdraws_correction(text: &str) -> bool {
+    relay_language::withdraws_correction(text)
+}
+
+pub(super) fn withdrawal_followup(text: &str) -> bool {
+    withdraws_correction(text) || relay_language::denies_withdrawal(text)
 }
 
 pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) -> Option<&'a str> {
@@ -132,6 +129,9 @@ pub(super) fn needs_recent_message(text: &str) -> bool {
                     | Query::Origin
                     | Query::Versions
                     | Query::Via(_)
+                    | Query::Withdrawn
+                    | Query::WithdrawalAudience
+                    | Query::HeardWithdrawal(_)
             )
         )
 }
@@ -151,7 +151,7 @@ pub(super) fn relevant(text: &str) -> bool {
         || questions::parse(text).is_some()
         || relay_language::parse(text).is_some()
         || named_recall(text).is_some()
-        || retract(text)
+        || withdrawal_followup(text)
         || handoffs::followup(text)
         || object_language::split_amendment(text).is_some()
         || object_language::correction(text).is_some()
@@ -309,6 +309,49 @@ impl Changes {
         }
     }
 
+    // The handoff summary knows who passed a version on. Only its linked
+    // revision can tell us whether that version restored a previous account.
+    // Keep the exact regenerated legacy line valid when opening an old save.
+    pub(super) fn describe_withdrawals(
+        &self,
+        mut reply: AccountComparison,
+        listener: &str,
+        submitted: Option<&str>,
+    ) -> AccountComparison {
+        if !matches!(reply.title, REPORT | CONTRAST)
+            || reply
+                .lines
+                .iter()
+                .any(|line| Some(line.as_str()) == submitted)
+        {
+            return reply;
+        }
+        for revision in self.history.iter().filter(|r| r.retracted) {
+            let entry = &revision.amended;
+            let Some(via) = entry.via.as_deref() else {
+                continue;
+            };
+            if !entry.source.is_some_and(|id| reply.sources.contains(&id)) {
+                continue;
+            }
+            let old = entry.account(listener);
+            let speaker = if via == listener { "I" } else { via };
+            let detail = entry.report.statement(listener);
+            let new = format!(
+                "{speaker} said the correction was withdrawn. The account now is that {detail}."
+            );
+            for line in &mut reply.lines {
+                if line.contains(&old) {
+                    let revised = line.replacen(&old, &new, 1);
+                    if revised.len() <= 320 {
+                        *line = revised;
+                    }
+                }
+            }
+        }
+        reply
+    }
+
     pub(super) fn heard(&mut self, source: u64, witnesses: &BTreeSet<String>) {
         self.audiences.insert(source, witnesses.clone());
     }
@@ -446,6 +489,17 @@ impl Changes {
         }
         let q = normalized(text.trim());
         let in_focus = adjacent && h.focus.as_ref().is_some_and(|k| k.0 == "handoff");
+        if in_focus && relay_language::denies_withdrawal(text) {
+            self.reset(trail);
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "Understood. I won’t take that as a withdrawal.".into(),
+                    "All right. I’ll leave the account as it was.".into(),
+                ],
+            );
+        }
         if let Some(reply) = self.relay_question(h, text, listener, names, replay) {
             return Some(reply);
         }
@@ -485,7 +539,17 @@ impl Changes {
                 ),
             );
         }
-        let undo = in_focus && retract(&q);
+        let withdrawal = withdraws_correction(&q);
+        let undo = in_focus && withdrawal;
+        // A bare “I take it back” can also refer to something else.
+        if withdrawal
+            && (!undo || !self.pointed || h.pair().is_some())
+            && relay_language::implicit_withdrawal(
+                &q.split_whitespace().collect::<Vec<_>>().join(" "),
+            )
+        {
+            return None;
+        }
         let mut request = None;
         let mut teller = None;
         let named = named_teller(&q, listener, names);
@@ -2167,5 +2231,166 @@ mod tests {
         assert_eq!(s.say("Who got it second?", None).sources, [13]);
         assert_eq!(s.say(FIRST, None).sources, [1]);
         assert_eq!(s.say(LAST, None).sources, [7]);
+    }
+
+    const TELL_CLEO: &str = "Tell Cleo I took it back.";
+    const TELL_ELI: &str = "Pass Bo’s withdrawal on to Eli.";
+    const ELI_HEARD: &str = "Did Eli hear I took it back?";
+    const WITHDRAWN: &str = "Was that correction withdrawn?";
+
+    fn bo_and_cleo_after_the_first_delivery() -> (Scene, Scene) {
+        let mut bo = Scene::group_story();
+        let mut cleo = Scene::group_story();
+        bo.audience(4, false);
+        bo.say(EDIT, Some((4, &[1])));
+        let first = bo.send_to(2, 0, SEND);
+        for view in [&mut bo, &mut cleo] {
+            view.message(2, 0, 7, SEND, &first.lines[0]).unwrap();
+        }
+        (bo, cleo)
+    }
+
+    #[test]
+    fn the_next_listener_only_learns_of_a_withdrawal_when_it_reaches_them() {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        let mut eli = Scene::group_story();
+        let correction = cleo.send_to(0, 1, FORWARD);
+        for view in [&mut cleo, &mut eli] {
+            view.message(0, 1, 10, FORWARD, &correction.lines[0])
+                .unwrap();
+        }
+        assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
+        assert_eq!(cleo.trace(0, ELI_HEARD).sources, [10]);
+        for draft in [
+            "Don’t tell Cleo I took it back.",
+            "Did you tell Cleo I took it back?",
+            "Pass Bo’s withdrawal on to Eli or Ada.",
+        ] {
+            assert!(Engine::correction_relay_target(draft).is_none(), "{draft}");
+        }
+        assert!(!withdraws_correction("I didn’t take back my correction."));
+        bo.audience(13, false);
+        assert_eq!(
+            bo.say("I take back my correction.", Some((13, &[4])))
+                .sources,
+            [4]
+        );
+        const AUDIENCE: &str = "Who heard that withdrawal?";
+        assert_eq!(bo.trace(2, AUDIENCE).sources, [13]);
+        let notice = bo.send_to(2, 0, TELL_CLEO);
+        assert_eq!(notice.sources, [1]);
+        for view in [&mut bo, &mut cleo] {
+            view.message(2, 0, 16, TELL_CLEO, &notice.lines[1]).unwrap();
+        }
+        // Cleo can cite what she sent and what she learned later. Eli can
+        // still only cite her first message, even when prompted about an undo.
+        assert_eq!(cleo.trace(0, ELI_HEARD).sources, [10, 16]);
+        assert_eq!(bo.trace(2, AUDIENCE).sources, [13, 16]);
+        assert_eq!(cleo.trace(0, AUDIENCE).sources, [16]);
+        assert_eq!(eli.trace(1, WITHDRAWN).sources, [10]);
+        assert_eq!(eli.trace(1, FIRST).sources, [10]);
+        assert!(cleo
+            .send_to(0, 1, "Pass Ada’s withdrawal on to Eli.")
+            .sources
+            .is_empty());
+        assert!(eli
+            .message(0, 1, 19, TELL_ELI, &correction.lines[0])
+            .is_none());
+        assert_eq!(eli.trace(1, SOURCE).sources, [10]);
+
+        let update = cleo.send_to(0, 1, TELL_ELI);
+        assert_eq!(update.sources, [1]);
+        for view in [&mut cleo, &mut eli] {
+            view.message(0, 1, 22, TELL_ELI, &update.lines[0]).unwrap();
+        }
+        assert_eq!(cleo.trace(0, ELI_HEARD).sources, [22]);
+        assert_eq!(bo.trace(2, AUDIENCE).sources, [13, 16]);
+        assert_eq!(cleo.trace(0, AUDIENCE).sources, [16, 22]);
+        assert_eq!(eli.trace(1, AUDIENCE).sources, [22]);
+        assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
+        for question in [WITHDRAWN, "Who took it back?", "Who told whom?"] {
+            let answer = eli.trace(1, question);
+            assert_eq!(answer.sources, [22], "{question}");
+            assert!(
+                answer.lines.iter().all(|line| line.contains("withdrawn")
+                    && line.contains("Cleo Moss")
+                    && line.contains("Bo Wren")),
+                "{question}: {:?}",
+                answer.lines
+            );
+        }
+        assert_eq!(eli.trace(1, "Who heard my first correction?").sources, [10]);
+        let summary = eli.trace(1, FIRST);
+        assert_eq!(summary.sources, [22]);
+        let current = eli
+            .changes
+            .describe_withdrawals(summary.clone(), CAST[1], None);
+        assert!(current
+            .lines
+            .iter()
+            .all(|l| l.contains("withdrawn") && l.contains("Cleo Moss")));
+        assert_eq!(
+            eli.changes
+                .describe_withdrawals(summary.clone(), CAST[1], Some(&summary.lines[0])),
+            summary
+        );
+    }
+
+    #[test]
+    fn withdrawing_one_of_two_accounts_from_the_same_messenger_preserves_the_other() {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        let mut ada = Scene::group_story();
+        ada.changes
+            .heard(10, &BTreeSet::from(["ada".into(), "player".into()]));
+        ada.changes
+            .discuss(
+                &mut ada.trail,
+                &mut ada.accounts,
+                "No, I meant me, not Eli.",
+                true,
+                CAST[3],
+                CAST,
+                false,
+                Some((10, &[1])),
+            )
+            .unwrap();
+        cleo.message(3, 0, 13, SEND, &ada.send_to(3, 0, SEND).lines[0])
+            .unwrap();
+        let mut eli = Scene::group_story();
+        for (id, draft) in [(16, FORWARD), (19, "Tell Eli what Ada told you.")] {
+            let account = cleo.send_to(0, 1, draft);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, id, draft, &account.lines[1]).unwrap();
+            }
+        }
+        bo.audience(22, false);
+        bo.say("Undo that correction.", Some((22, &[4])));
+        let notice = bo.send_to(2, 0, TELL_CLEO);
+        cleo.message(2, 0, 25, TELL_CLEO, &notice.lines[0]).unwrap();
+        assert!(cleo
+            .send_to(0, 1, "Pass Ada’s withdrawal on to Eli.")
+            .sources
+            .is_empty());
+        assert_eq!(eli.trace(1, "Who said what?").sources, [16, 19]);
+        let forwarded = cleo.send_to(0, 1, TELL_ELI);
+        assert_eq!(forwarded.sources, [1]);
+        eli.message(0, 1, 28, TELL_ELI, &forwarded.lines[1])
+            .unwrap();
+        assert_eq!(eli.trace(1, WITHDRAWN).sources, [28]);
+        let bo_version = eli.trace(1, "What did Bo tell you?");
+        assert_eq!(bo_version.sources, [28]);
+        assert!(bo_version
+            .lines
+            .iter()
+            .all(|line| line.contains("withdrawn") && !line.contains("Ada West")));
+        let ada_version = eli.trace(1, "What did Ada tell you?");
+        assert_eq!(ada_version.sources, [19]);
+        assert!(ada_version
+            .lines
+            .iter()
+            .all(|line| !line.contains("withdrawn")));
+        let both = eli.trace(1, "Who said what?");
+        assert_eq!(both.title, CONTRAST);
+        assert_eq!(both.sources, [19, 28]);
     }
 }

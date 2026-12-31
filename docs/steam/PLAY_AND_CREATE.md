@@ -36,6 +36,8 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Take it back.** Tell Bo privately “I take back my correction.” Choose **Who heard that withdrawal?** to draft a question you can edit. Eli still has the version Cleo gave him. Tell Bo “Tell Cleo I took it back.” Then ask Cleo “Pass Bo’s withdrawal on to Eli.” You can stop at any point and ask Eli “Was that correction withdrawn?” He’ll answer from what reached him. Withdrawing one version leaves other people’s accounts open for discussion.
 
+**Change your mind again.** Once Cleo has told Eli you took it back, tell Bo privately “I stand by my correction again.” Choose **Who heard that reinstatement?** to draft a question, or ask in your own words. Eli still remembers the withdrawal. To update him through Cleo, ask Bo “Tell Cleo my correction stands again.” Then ask Cleo “Pass Bo’s reinstatement on to Eli.” Ask Eli “Who told whom?” to hear how the news reached him.
+
 **When two corrections disagree.** Start the same conversation, but before Bo tells Cleo, tell Eli privately “No, I meant me, not Eli.” Once Cleo has passed on Bo’s correction, ask Eli “Who told you what?” or “Which version came from Bo?” You can also choose **Who said what?** when it appears. It puts the question in the message box so you can change it before sending. Choose **Compare accounts** to read the original exchanges.
 
 **Pick up an earlier subject.** Try talking about a scarf, then ask “Back to the drawing, who told whom?” If you’re convinced, say “I believe Cleo.” You can also say “I don’t believe either of them.” Ask “Who did I believe?” later to see what Eli remembers. Your choice doesn’t change where the drawing is.

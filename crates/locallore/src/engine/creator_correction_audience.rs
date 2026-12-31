@@ -154,10 +154,10 @@ impl Changes {
             ids.push(rev.amended.source?);
             (
                 ids,
-                if rev.retracted {
-                    "you take that correction back"
-                } else {
-                    "your correction"
+                match rev.kind {
+                    Amendment::Withdrawal => "you take that correction back",
+                    Amendment::Reinstatement => "you reinstate that correction",
+                    Amendment::Correction => "your correction",
                 },
             )
         };

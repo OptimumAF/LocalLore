@@ -10,6 +10,10 @@ pub(super) enum Query {
     Withdrawn,
     WithdrawalAudience,
     HeardWithdrawal(String),
+    PassReinstatement { from: Option<String>, to: String },
+    Reinstated,
+    ReinstatementAudience,
+    HeardReinstatement(String),
     Origin,
     Chain,
     Versions,
@@ -29,7 +33,8 @@ impl Engine {
         match parse(draft)? {
             Query::Relay(name)
             | Query::Forward { to: name, .. }
-            | Query::PassWithdrawal { to: name, .. } => Some(name),
+            | Query::PassWithdrawal { to: name, .. }
+            | Query::PassReinstatement { to: name, .. } => Some(name),
             _ => None,
         }
     }
@@ -50,7 +55,14 @@ impl Engine {
         let mentions_edit = words.iter().any(|w| {
             matches!(
                 *w,
-                "withdrawal" | "withdrawn" | "withdrew" | "retraction" | "retracted"
+                "withdrawal"
+                    | "withdrawn"
+                    | "withdrew"
+                    | "retraction"
+                    | "retracted"
+                    | "reinstatement"
+                    | "reinstated"
+                    | "reinstate"
             )
         }) || words
             .windows(3)
@@ -178,6 +190,63 @@ pub(super) fn denies_withdrawal(text: &str) -> bool {
         .any(|verb| rest.strip_prefix(verb).is_some_and(correction))
 }
 
+// A player can stand by a correction again without repeating the handoff.
+// Only a complete, unqualified statement can change the speaker's account.
+pub(super) fn reinstates_correction(text: &str) -> bool {
+    let Some(line) = normalize(text) else {
+        return false;
+    };
+    let statement = line.trim_end_matches(['.', '!']).trim_end();
+    let change_of_mind = after_prefix(
+        statement,
+        &[
+            "actually, ",
+            "on second thought, ",
+            "i changed my mind. ",
+            "i changed my mind, ",
+        ],
+    );
+    reinstates(change_of_mind.unwrap_or(statement))
+}
+
+fn reinstates(q: &str) -> bool {
+    matches!(
+        q,
+        "i take back my withdrawal"
+            | "i take my withdrawal back"
+            | "i'm taking back my withdrawal"
+            | "i withdraw my withdrawal"
+            | "i take back my retraction"
+            | "i take my retraction back"
+            | "i retract my withdrawal"
+            | "i withdraw my retraction"
+            | "i undo my withdrawal"
+            | "undo my withdrawal"
+            | "i stand by my correction again"
+            | "i stand by my correction after all"
+            | "my correction was right after all"
+            | "my correction stands after all"
+            | "i was right about my correction after all"
+            | "let's go back to my correction"
+            | "go back to my corrected version"
+            | "i stand by my corrected version again"
+            | "i stand by that correction again"
+            | "i'm standing by my correction again"
+            | "i'm going with my correction again"
+            | "i'm sticking with my correction again"
+            | "my correction stands again"
+            | "my correction is back on"
+    ) || [
+        "i reinstate ",
+        "i'm reinstating ",
+        "reinstate ",
+        "i restore ",
+        "restore ",
+    ]
+    .iter()
+    .any(|verb| q.strip_prefix(verb).is_some_and(correction))
+}
+
 fn withdrawal(topic: &str) -> bool {
     let topic = ["the ", "that ", "this "]
         .iter()
@@ -217,6 +286,44 @@ fn withdrawal_source(topic: &str) -> Option<Option<&str>> {
         let (noun, who) = topic.split_once(" from ")?;
         withdrawal(noun).then_some(who)?
     };
+    recipient(source).map(Some)
+}
+
+// A request to describe a change never makes that change. Resolve the
+// source separately so a named messenger can't be replaced by the speaker.
+fn reinstatement_source(topic: &str) -> Option<Option<&str>> {
+    let topic = topic.strip_prefix("that ").unwrap_or(topic);
+    if matches!(
+        topic,
+        "reinstatement"
+            | "the reinstatement"
+            | "this reinstatement"
+            | "the correction was reinstated"
+            | "the correction stands again"
+    ) {
+        return Some(None);
+    }
+    if topic == "my reinstatement"
+        || reinstates(topic)
+        || matches!(
+            topic,
+            "i took back my withdrawal" | "i took back my retraction"
+        )
+        || [
+            "i reinstated ",
+            "i've reinstated ",
+            "i have reinstated ",
+            "i restored ",
+        ]
+        .iter()
+        .any(|prefix| topic.strip_prefix(prefix).is_some_and(correction))
+    {
+        return Some(Some("you"));
+    }
+    let source = topic
+        .strip_suffix("'s reinstatement")
+        .or_else(|| topic.strip_prefix("the reinstatement from "))
+        .or_else(|| topic.strip_prefix("reinstatement from "))?;
     recipient(source).map(Some)
 }
 
@@ -295,7 +402,28 @@ fn relay(q: &str) -> Option<Query> {
         .iter()
         .find_map(|prefix| request.strip_prefix(prefix));
     let delivery = |name: &str, topic: &str| {
+        // "Tell Eli I might reinstate my correction" has no valid message.
+        // Don't reinterpret part of the clause as a longer character name.
+        if name.split_whitespace().any(|word| {
+            word.ends_with("n't")
+                || matches!(
+                    word,
+                    "i" | "i'm" | "i've" | "reinstate" | "reinstated" | "restore" | "restored"
+                )
+        }) {
+            return None;
+        }
         let to = recipient(name)?;
+        if let Some(from) = reinstatement_source(topic) {
+            return Some(if held.is_some() {
+                Query::Hold
+            } else {
+                Query::PassReinstatement {
+                    from: from.map(str::to_owned),
+                    to: to.into(),
+                }
+            });
+        }
         if let Some(from) = withdrawal_source(topic) {
             return Some(if held.is_some() {
                 Query::Hold
@@ -481,6 +609,11 @@ fn past_delivery(q: &str) -> Option<Query> {
     };
     match relay(&request)? {
         Query::Relay(who) => Some(Query::Delivered(who)),
+        Query::PassReinstatement { from, to }
+            if from.as_deref().is_none_or(|name| name == "you") =>
+        {
+            Some(Query::HeardReinstatement(to))
+        }
         Query::PassWithdrawal { from, to } if from.as_deref().is_none_or(|name| name == "you") => {
             Some(Query::HeardWithdrawal(to))
         }
@@ -663,7 +796,27 @@ fn versions(q: &str) -> Option<Query> {
     Some(Query::Via(name.into()))
 }
 
-fn withdrawal_question(q: &str) -> Option<Query> {
+fn change_question(q: &str) -> Option<Query> {
+    if [
+        "who reinstated ",
+        "who restored ",
+        "did i reinstate ",
+        "did i restore ",
+    ]
+    .iter()
+    .any(|prefix| q.strip_prefix(prefix).is_some_and(correction))
+        || q.strip_prefix("was ")
+            .and_then(|rest| {
+                rest.strip_suffix(" reinstated")
+                    .or_else(|| rest.strip_suffix(" restored"))
+            })
+            .is_some_and(|item| correction(item) || matches!(item, "it" | "that"))
+        || q.strip_prefix("does ")
+            .and_then(|rest| rest.strip_suffix(" stand again"))
+            .is_some_and(correction)
+    {
+        return Some(Query::Reinstated);
+    }
     if matches!(
         q,
         "who took it back" | "who took that back" | "was it withdrawn" | "was that withdrawn"
@@ -694,6 +847,13 @@ fn withdrawal_question(q: &str) -> Option<Query> {
             .or_else(|| rest.split_once(" find out "))?
     };
     let topic = topic.strip_prefix("about ").unwrap_or(topic);
+    if matches!(reinstatement_source(topic), Some(None | Some("you"))) {
+        return match who {
+            "who" => Some(Query::ReinstatementAudience),
+            "you" => Some(Query::Reinstated),
+            _ => Some(Query::HeardReinstatement(recipient(who)?.into())),
+        };
+    }
     if !matches!(withdrawal_source(topic)?, None | Some("you")) {
         return None;
     }
@@ -705,7 +865,7 @@ fn withdrawal_question(q: &str) -> Option<Query> {
 }
 
 fn ask(q: &str) -> Option<Query> {
-    if let Some(query) = withdrawal_question(q) {
+    if let Some(query) = change_question(q) {
         return Some(query);
     }
     if matches!(
@@ -799,7 +959,12 @@ pub(super) fn parse(text: &str) -> Option<Query> {
         return Some(query);
     }
     let query = ask(q).or_else(|| past_delivery(q)).or_else(|| relay(q))?;
-    if line.contains('?') && matches!(query, Query::PassWithdrawal { .. }) {
+    if line.contains('?')
+        && matches!(
+            query,
+            Query::PassWithdrawal { .. } | Query::PassReinstatement { .. }
+        )
+    {
         return None;
     }
     Some(query)
@@ -974,6 +1139,163 @@ mod tests {
         assert_eq!(parse("Did Eli hear about the bank withdrawal?"), None);
         assert_eq!(parse("Did Eli hear I took the scarf back?"), None);
         assert_eq!(parse("Did you pass Bo’s withdrawal on to Eli?"), None);
+    }
+
+    #[test]
+    fn a_reinstatement_needs_a_clear_statement_from_the_player() {
+        for draft in [
+            "I stand by my correction again.",
+            "I stand by my correction after all.",
+            "I take back my withdrawal!",
+            "I’m reinstating my correction.",
+            "I take my retraction back.",
+            "I reinstate my correction.",
+            "Reinstate that correction.",
+            "I’m going with my correction again.",
+            "My correction stands again.",
+            "On second thought, my correction was right after all.",
+            "I changed my mind. Let’s go back to my correction.",
+            "Actually, I stand by my correction again!",
+        ] {
+            assert!(reinstates_correction(draft), "{draft}");
+            assert!(!withdraws_correction(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
+        }
+        for draft in [
+            "I stand by my correction again?",
+            "I changed my mind.",
+            "Actually, I might stand by my correction again.",
+            "On second thought, my correction was right after all?",
+            "I changed my mind. Tell Cleo my correction stands again.",
+            "I didn't take it back.",
+            "I never withdrew my correction.",
+            "I might reinstate my correction.",
+            "I don't stand by my correction again.",
+            "I take back my withdrawal if Eli agrees.",
+            "I take it back.",
+            "I withdraw my correction.",
+            "I reinstated my correction.",
+            "Cleo said I reinstate my correction.",
+            "I reinstate my membership.",
+            "I reinstate my correction. Tell Eli.",
+            "Tell Cleo my correction stands again.",
+        ] {
+            assert!(!reinstates_correction(draft), "{draft}");
+        }
+    }
+
+    #[test]
+    fn a_request_to_pass_on_a_reinstatement_keeps_its_source() {
+        for (draft, source) in [
+            ("Tell Cleo my correction stands again.", Some("you")),
+            ("Tell Cleo I stand by my correction again.", Some("you")),
+            (
+                "Let Cleo know that I reinstated my correction.",
+                Some("you"),
+            ),
+            ("Share my reinstatement with Cleo.", Some("you")),
+            ("Pass Bo’s reinstatement on to Cleo.", Some("bo")),
+            (
+                "Forward the reinstatement from Bo Wren to Cleo.",
+                Some("bo wren"),
+            ),
+            ("Tell Cleo about the reinstatement.", None),
+        ] {
+            assert_eq!(
+                parse(draft),
+                Some(Query::PassReinstatement {
+                    from: source.map(str::to_owned),
+                    to: "cleo".into(),
+                }),
+                "{draft}"
+            );
+            assert_eq!(
+                Engine::correction_relay_target(draft).as_deref(),
+                Some("cleo")
+            );
+            assert!(!reinstates_correction(draft), "{draft}");
+        }
+        assert_eq!(
+            parse("Pass Bo’s reinstatement on to Eli."),
+            Some(Query::PassReinstatement {
+                from: Some("bo".into()),
+                to: "eli".into()
+            })
+        );
+        assert_eq!(
+            parse("Don’t tell Eli my correction stands again."),
+            Some(Query::Hold)
+        );
+        for draft in [
+            "Tell Eli I reinstate my correction?",
+            "Could you tell Eli my correction stands again?",
+            "Tell Eli I won’t reinstate my correction.",
+            "Tell Eli I might reinstate my correction.",
+            "Tell Eli don’t reinstate my correction.",
+            "Tell Eli I’m unsure about that reinstatement.",
+            "Tell Eli I never reinstated my correction.",
+            "Tell Eli I didn't take back my withdrawal.",
+            "Tell Eli I stand by my correction again if Bo agrees.",
+            "If I decide, pass Bo’s reinstatement to Eli.",
+            "She said “Pass Bo’s reinstatement to Eli.”",
+            "Tell Eli and Cleo my correction stands again.",
+            "Tell Eli my correction stands again. Then tell Cleo.",
+            "Pass Bo’s reinstatement to Eli or Cleo.",
+            "Pass Bo’s reinstatement to Eli unless I object.",
+            "Pass the reinstatement from Bo and Cleo to Eli.",
+        ] {
+            assert!(Engine::asks_about_correction_relay(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
+        }
+    }
+
+    #[test]
+    fn reinstatement_questions_keep_the_audience_private() {
+        for prompt in [
+            "Was that correction reinstated?",
+            "Who reinstated the correction?",
+            "Did you hear I took back my withdrawal?",
+            "Does my correction stand again?",
+        ] {
+            assert_eq!(parse(prompt), Some(Query::Reinstated), "{prompt}");
+        }
+        for prompt in [
+            "Who heard that reinstatement?",
+            "Who else heard my correction stands again?",
+            "Who knows that I reinstated my correction?",
+        ] {
+            assert_eq!(
+                parse(prompt),
+                Some(Query::ReinstatementAudience),
+                "{prompt}"
+            );
+        }
+        for prompt in [
+            "Did Eli hear that reinstatement?",
+            "Has Eli heard that I stand by my correction again?",
+            "Did you tell Eli my correction stands again?",
+            "Have you passed that reinstatement on to Eli?",
+        ] {
+            assert_eq!(
+                parse(prompt),
+                Some(Query::HeardReinstatement("eli".into())),
+                "{prompt}"
+            );
+            assert_eq!(Engine::correction_relay_target(prompt), None, "{prompt}");
+        }
+        assert_eq!(
+            topic_return("Back to the map, who heard that reinstatement?"),
+            Some(("map", "who heard that reinstatement?"))
+        );
+        assert_eq!(
+            topic_return("Back to the map, reinstate my correction."),
+            None
+        );
+        assert_eq!(
+            parse("Did Eli hear about my membership reinstatement?"),
+            None
+        );
+        assert_eq!(parse("Have you passed Bo’s reinstatement on to Eli?"), None);
     }
 
     #[test]

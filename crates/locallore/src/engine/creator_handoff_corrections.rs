@@ -23,11 +23,40 @@ impl Engine {
 #[path = "creator_correction_questions.rs"]
 mod questions;
 
+// A reinstatement and an ordinary correction can have identical words
+// without being the same news. Only the former undoes a withdrawal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Amendment {
+    Correction,
+    Withdrawal,
+    Reinstatement,
+}
+
+impl Amendment {
+    const ALL: [Self; 3] = [Self::Correction, Self::Withdrawal, Self::Reinstatement];
+
+    fn noun(self) -> &'static str {
+        match self {
+            Self::Correction => "correction",
+            Self::Withdrawal => "withdrawal",
+            Self::Reinstatement => "reinstatement",
+        }
+    }
+
+    fn status(self) -> Option<&'static str> {
+        match self {
+            Self::Correction => None,
+            Self::Withdrawal => Some("withdrawn"),
+            Self::Reinstatement => Some("reinstated"),
+        }
+    }
+}
+
 struct Revision {
     prior: Entry,
     amended: Entry,
     request: Option<u64>,
-    retracted: bool,
+    kind: Amendment,
     chose_teller: bool,
     // The names disclosed by this version's messenger, in order, ending
     // with that messenger. Never import their private event IDs.
@@ -92,8 +121,10 @@ pub(super) fn withdraws_correction(text: &str) -> bool {
     relay_language::withdraws_correction(text)
 }
 
-pub(super) fn withdrawal_followup(text: &str) -> bool {
-    withdraws_correction(text) || relay_language::denies_withdrawal(text)
+pub(super) fn revision_followup(text: &str) -> bool {
+    withdraws_correction(text)
+        || relay_language::denies_withdrawal(text)
+        || relay_language::reinstates_correction(text)
 }
 
 pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) -> Option<&'a str> {
@@ -135,6 +166,9 @@ pub(super) fn needs_recent_message(text: &str) -> bool {
                     | Query::Withdrawn
                     | Query::WithdrawalAudience
                     | Query::HeardWithdrawal(_)
+                    | Query::Reinstated
+                    | Query::ReinstatementAudience
+                    | Query::HeardReinstatement(_)
             )
         )
 }
@@ -154,10 +188,21 @@ pub(super) fn relevant(text: &str) -> bool {
         || questions::parse(text).is_some()
         || relay_language::parse(text).is_some()
         || named_recall(text).is_some()
-        || withdrawal_followup(text)
+        || revision_followup(text)
         || handoffs::followup(text)
         || object_language::split_amendment(text).is_some()
         || object_language::correction(text).is_some()
+}
+
+fn missing_withdrawal() -> Option<AccountComparison> {
+    response(
+        REPORT,
+        vec![],
+        [
+            "Which correction do you want to bring back? Tell me what changed.".into(),
+            "I need the correction you took back. Which handoff do you mean?".into(),
+        ],
+    )
 }
 
 fn unknown() -> Option<AccountComparison> {
@@ -315,10 +360,10 @@ impl Changes {
         }
     }
 
-    // The handoff summary knows who passed a version on. Only its linked
-    // revision can tell us whether that version restored a previous account.
+    // The summary knows who passed a version on. Only its linked revision
+    // distinguishes a withdrawal or reinstatement from an ordinary change.
     // Keep the exact regenerated legacy line valid when opening an old save.
-    pub(super) fn describe_withdrawals(
+    pub(super) fn describe_revisions(
         &self,
         mut reply: AccountComparison,
         listener: &str,
@@ -332,7 +377,10 @@ impl Changes {
         {
             return reply;
         }
-        for revision in self.history.iter().filter(|r| r.retracted) {
+        for revision in &self.history {
+            let Some(status) = revision.kind.status() else {
+                continue;
+            };
             let entry = &revision.amended;
             let Some(via) = entry.via.as_deref() else {
                 continue;
@@ -344,7 +392,7 @@ impl Changes {
             let speaker = if via == listener { "I" } else { via };
             let detail = entry.report.statement(listener);
             let new = format!(
-                "{speaker} said the correction was withdrawn. The account now is that {detail}."
+                "{speaker} said the correction was {status}. The account now is that {detail}."
             );
             for line in &mut reply.lines {
                 if line.contains(&old) {
@@ -438,13 +486,20 @@ impl Changes {
                 ],
             );
         }
-        if rev.retracted && original {
+        if rev.kind == Amendment::Reinstatement {
+            let when = if original { "first" } else { "previously" };
+            return response(REPORT, ids, [
+                format!("You {when} said {old}. Then you reinstated the correction that {new}."),
+                format!("You {when} told me that {old}. Now you stand by your correction that {new}."),
+            ]);
+        }
+        if rev.kind == Amendment::Withdrawal && original {
             return response(REPORT,ids,[
                 format!("You first said {old}. After you took back that correction, I have it that {new}."),
                 format!("Your original account was that {old}. You’ve since taken back your last correction.")
             ]);
         }
-        if rev.retracted {
+        if rev.kind == Amendment::Withdrawal {
             return response(
                 REPORT,
                 ids,
@@ -512,7 +567,24 @@ impl Changes {
             trail.clear_pending();
             return self.audience_reply(query, trail, h, listener, names, replay);
         }
-        self.hearing = None;
+        let reinstate = relay_language::reinstates_correction(text);
+        if reinstate {
+            // A relay tells us only the account after the withdrawal.
+            // Never guess what the player meant to restore from an older
+            // or competing version, even if the wording looks familiar.
+            if !in_focus
+                || trail.pending()
+                || self.pending.is_some()
+                || trail
+                    .selected
+                    .as_ref()
+                    .is_none_or(|(item, _)| Some(item) != h.focus.as_ref().map(|k| &k.1))
+            {
+                return missing_withdrawal();
+            }
+            self.pointed = true;
+        }
+        let selected_revision = self.hearing.take();
         if let Some(item) = named_recall(&q) {
             self.reset(trail);
             let key = ("handoff".to_string(), item.to_string());
@@ -579,7 +651,7 @@ impl Changes {
                 target: CorrectionTarget::Selected,
                 words: words.clone(),
             })
-        } else if undo {
+        } else if undo || reinstate {
             if !self.pointed || trail.pending() {
                 return unknown();
             }
@@ -736,6 +808,18 @@ impl Changes {
                     direct = Some(entry);
                     continue;
                 }
+                if reinstate {
+                    if let Some(last) = self.revision(entry).filter(|rev| {
+                        rev.kind == Amendment::Withdrawal
+                            && rev.route.is_empty()
+                            && shared(&rev.prior)
+                            && selected_revision
+                                .is_none_or(|i| std::ptr::eq(*rev, &self.history[i]))
+                    }) {
+                        choices.push((i, j, last.prior.report.clone()));
+                    }
+                    continue;
+                }
                 if undo {
                     // Retraction is itself a new report, never a destructive
                     // rewrite or a search backwards for some other edit.
@@ -745,7 +829,7 @@ impl Changes {
                         .rev()
                         .find(|rev| shared(&rev.amended))
                         .filter(|rev| {
-                            !rev.retracted
+                            rev.kind != Amendment::Withdrawal
                                 && rev.amended.via.is_none()
                                 && rev.amended.source == entry.source
                                 && rev.amended.report == entry.report
@@ -768,6 +852,21 @@ impl Changes {
                     choices.push((i, j, new));
                 }
             }
+        }
+        if reinstate && choices.len() != 1 {
+            if choices.is_empty() && h.pair().is_none() {
+                if let Some(rev) = h
+                    .latest()
+                    .and_then(|entry| self.revision(entry))
+                    .filter(|r| r.kind == Amendment::Reinstatement && r.route.is_empty())
+                {
+                    return response(REPORT, vec![rev.amended.source?], [
+                        "You’ve already reinstated that correction. I haven’t passed anything on this time.".into(),
+                        "I remember you standing by that correction again. I’ve left it as it was.".into(),
+                    ]);
+                }
+            }
+            return missing_withdrawal();
         }
         if choices.is_empty() {
             if let Some(seen) = direct.filter(|_| {
@@ -833,6 +932,10 @@ impl Changes {
             format!("your version of {teller}’s account")
         };
         let lines = match &report.fact {
+            _ if reinstate => [
+                format!("I’ll remember that you reinstated your correction. You’re saying {new}."),
+                format!("You’ve reinstated your correction. So your account is that {new}.")
+            ],
             _ if undo => [
                 format!("I’ll set that correction aside. Before that, you said {new}."),
                 format!("All right, back to the previous version of {name}. You said {new}.")
@@ -873,7 +976,13 @@ impl Changes {
             prior,
             amended,
             request,
-            retracted: undo,
+            kind: if undo {
+                Amendment::Withdrawal
+            } else if reinstate {
+                Amendment::Reinstatement
+            } else {
+                Amendment::Correction
+            },
             chose_teller,
             route: vec![],
             deliveries: vec![],
@@ -1098,7 +1207,7 @@ mod tests {
         s.audience(4, false);
         s.say(EDIT, Some((4, &[1])));
         let request = "Tell Cleo what I just changed.";
-        assert!(s.changes.check_recent(&s.accounts, request).is_none());
+        assert!(s.changes.check_recent(&s.accounts, request, true).is_none());
         let older = s.accounts.focus.clone();
         let mut other = s.changes.history[0].amended.report.clone();
         other.object = "key".into();
@@ -1108,9 +1217,9 @@ mod tests {
         s.say("I meant Eli instead of Bo.", Some((10, &[7])));
         assert_eq!(s.changes.history.len(), 2);
         s.accounts.focus = older;
-        let question = s.changes.check_recent(&s.accounts, request).unwrap();
+        let question = s.changes.check_recent(&s.accounts, request, true).unwrap();
         assert!(question.sources.is_empty());
-        assert!(s.changes.check_recent(&s.accounts, SEND).is_none());
+        assert!(s.changes.check_recent(&s.accounts, SEND, true).is_none());
     }
 
     #[test]
@@ -2370,16 +2479,219 @@ mod tests {
         assert_eq!(summary.sources, [22]);
         let current = eli
             .changes
-            .describe_withdrawals(summary.clone(), CAST[1], None);
+            .describe_revisions(summary.clone(), CAST[1], None);
         assert!(current
             .lines
             .iter()
             .all(|l| l.contains("withdrawn") && l.contains("Cleo Moss")));
         assert_eq!(
             eli.changes
-                .describe_withdrawals(summary.clone(), CAST[1], Some(&summary.lines[0])),
+                .describe_revisions(summary.clone(), CAST[1], Some(&summary.lines[0])),
             summary
         );
+    }
+
+    const REINSTATE: &str = "I stand by my correction again.";
+    const TELL_CLEO_AGAIN: &str = "Tell Cleo my correction stands again.";
+    const TELL_ELI_AGAIN: &str = "Pass Bo’s reinstatement on to Eli.";
+    const REINSTATED: &str = "Was that correction reinstated?";
+    const WHO_HEARD: &str = "Who heard that reinstatement?";
+
+    #[test]
+    fn reinstatement_reaches_each_listener_separately_and_preserves_the_withdrawal() {
+        for variant in 0..2 {
+            let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+            let mut eli = Scene::group_story();
+            let correction = cleo.send_to(0, 1, FORWARD);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, 10, FORWARD, &correction.lines[variant])
+                    .unwrap();
+            }
+            bo.audience(13, false);
+            bo.say("I take back my correction.", Some((13, &[4])));
+            let take_back = bo.send_to(2, 0, TELL_CLEO);
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, 16, TELL_CLEO, &take_back.lines[variant])
+                    .unwrap();
+            }
+            let forwarded = cleo.send_to(0, 1, TELL_ELI);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, 19, TELL_ELI, &forwarded.lines[variant])
+                    .unwrap();
+            }
+            // Neither a relay request nor a recipient guessing at what the
+            // player took back can put the correction back in force.
+            assert!(bo.send_to(2, 0, TELL_CLEO_AGAIN).sources.is_empty());
+            assert!(cleo.trace(0, REINSTATE).sources.is_empty());
+            assert!(cleo.send_to(0, 1, TELL_ELI_AGAIN).sources.is_empty());
+            bo.audience(22, false);
+            let answer = bo.say(REINSTATE, Some((22, &[13])));
+            assert_eq!(answer.sources, [13]);
+            assert!(answer
+                .lines
+                .iter()
+                .all(|l| l.contains("reinstated") && l.contains("to me")));
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [22]);
+            assert!(bo
+                .changes
+                .check_recent(&bo.accounts, TELL_CLEO_AGAIN, false)
+                .unwrap()
+                .sources
+                .is_empty());
+            assert!(bo
+                .changes
+                .check_recent(&bo.accounts, TELL_CLEO_AGAIN, true)
+                .is_none());
+            assert_eq!(bo.trace(2, "Who heard that withdrawal?").sources, [13, 16]);
+            assert_eq!(
+                bo.trace(2, "Did Cleo hear that reinstatement?").sources,
+                [16, 22]
+            );
+            assert_eq!(bo.trace(2, WITHDRAWN).sources, [13, 22]);
+            assert!(bo.send_to(2, 0, TELL_CLEO).sources.is_empty());
+            assert_eq!(cleo.trace(0, REINSTATED).sources, [16]);
+            assert_eq!(eli.trace(1, FIRST).sources, [19]);
+            let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+            assert_eq!(notice.sources, [1]);
+            assert!(notice.lines.iter().all(|l| l.contains("reinstated")));
+            assert!(cleo
+                .message(2, 0, 25, TELL_CLEO_AGAIN, &take_back.lines[variant])
+                .is_none());
+            assert!(cleo
+                .message(2, 0, 25, TELL_CLEO, &notice.lines[variant])
+                .is_none());
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, 25, TELL_CLEO_AGAIN, &notice.lines[variant])
+                    .unwrap();
+            }
+            assert!(bo.send_to(2, 0, TELL_CLEO_AGAIN).sources.is_empty());
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [22, 25]);
+            assert_eq!(cleo.trace(0, WHO_HEARD).sources, [25]);
+            let pending = cleo.trace(0, "Did Eli hear that reinstatement?");
+            assert_eq!(pending.sources, [19, 25]);
+            assert!(pending.lines.iter().all(|l| l.contains("withdrawal")));
+            assert!(cleo
+                .send_to(0, 1, "Pass Ada’s reinstatement on to Eli.")
+                .sources
+                .is_empty());
+            assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
+            assert_eq!(eli.trace(1, REINSTATED).sources, [19]);
+            let next = cleo.send_to(0, 1, TELL_ELI_AGAIN);
+            assert_eq!(next.sources, [1]);
+            for view in [&mut cleo, &mut eli] {
+                view.message(0, 1, 28, TELL_ELI_AGAIN, &next.lines[variant])
+                    .unwrap();
+            }
+            assert!(cleo.send_to(0, 1, TELL_ELI_AGAIN).sources.is_empty());
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [22, 25]);
+            assert_eq!(cleo.trace(0, WHO_HEARD).sources, [25, 28]);
+            assert_eq!(eli.trace(1, WHO_HEARD).sources, [28]);
+            assert_eq!(eli.trace(1, "Who heard that withdrawal?").sources, [19]);
+            assert_eq!(eli.trace(1, FIRST).sources, [28]);
+            for q in [REINSTATED, "Who told whom?", "What did Bo tell you?"] {
+                let latest = eli.trace(1, q);
+                assert_eq!(latest.sources, [28]);
+                assert!(
+                    latest.lines.iter().all(|l| l.contains("reinstated")
+                        && l.contains("Cleo Moss")
+                        && l.contains("Bo Wren")),
+                    "{:?}",
+                    latest.lines
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hearing_only_the_reinstatement_does_not_make_someone_a_withdrawal_witness() {
+        let mut bo = Scene::group_story();
+        for (id, words) in [(4, EDIT), (7, "Undo that correction."), (10, REINSTATE)] {
+            bo.audience(id, false);
+            assert_eq!(bo.say(words, Some((id, &[id - 3]))).sources, [id - 3]);
+        }
+        let mut cleo = Scene::group_story();
+        let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+        cleo.message(2, 0, 13, TELL_CLEO_AGAIN, &notice.lines[0])
+            .unwrap();
+        assert_eq!(cleo.trace(0, REINSTATED).sources, [13]);
+        let earlier = cleo.trace(0, "Who heard that withdrawal?");
+        assert_eq!(earlier.sources, [13]);
+        assert!(earlier.lines.iter().all(|line| line.contains("can’t")));
+        let private = cleo.send_to(0, 1, ANON);
+        assert!(private
+            .lines
+            .iter()
+            .all(|line| line.contains("reinstated") && !line.contains("from Bo Wren")));
+        let mut eli = Scene::group_story();
+        eli.message(0, 1, 16, ANON, &private.lines[1]).unwrap();
+        let account = eli.trace(1, REINSTATED);
+        assert_eq!(account.sources, [16]);
+        assert!(account
+            .lines
+            .iter()
+            .all(|line| line.contains("Cleo Moss") && !line.contains("from Bo Wren")));
+        assert!(eli
+            .send_to(1, 3, "Pass Bo’s reinstatement on to Ada.")
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn a_listener_who_missed_a_second_withdrawal_hears_fresh_news_not_a_self_delivery() {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        let mut previous = 4;
+        for id in [10, 19] {
+            bo.audience(id, false);
+            bo.say("Undo that correction.", Some((id, &[previous])));
+            bo.audience(id + 3, false);
+            bo.say(REINSTATE, Some((id + 3, &[id])));
+            previous = id + 3;
+            let notice = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, id + 6, TELL_CLEO_AGAIN, &notice.lines[0])
+                    .unwrap();
+            }
+            assert_eq!(bo.trace(2, WHO_HEARD).sources, [id + 3, id + 6]);
+            let heard = cleo.trace(0, WHO_HEARD);
+            assert_eq!(heard.sources, [id + 6]);
+            assert!(heard
+                .lines
+                .iter()
+                .all(|line| !line.contains("on to Cleo Moss")));
+        }
+    }
+
+    #[test]
+    fn only_the_selected_withdrawal_can_be_reinstated_once() {
+        let mut s = Scene::repeated();
+        assert!(s.say(REINSTATE, None).sources.is_empty());
+        s.say(FIRST, None);
+        s.say(EDIT, Some((10, &[1])));
+        assert!(s.say(REINSTATE, None).sources.is_empty());
+        s.say("Undo that correction.", Some((13, &[10])));
+        s.say(LAST, None);
+        assert!(s.say(REINSTATE, None).sources.is_empty());
+        s.say(FIRST, None);
+        assert!(s.say(REINSTATE, Some((16, &[10]))).sources.is_empty());
+        assert_eq!(s.say(FIRST, None).sources, [13]);
+        assert_eq!(
+            s.say("I reinstate my correction.", Some((19, &[13])))
+                .sources,
+            [13]
+        );
+        assert_eq!(s.say(REINSTATE, Some((20, &[19]))).sources, [19]);
+        assert_eq!(s.say(FIRST, None).sources, [19]);
+        assert_eq!(
+            s.say("Undo that correction.", Some((22, &[19]))).sources,
+            [19]
+        );
+        assert_eq!(
+            s.say("I take back my withdrawal.", Some((25, &[22])))
+                .sources,
+            [22]
+        );
+        assert_eq!(s.say(RECALL, None).sources, [22, 25]);
+        assert_eq!(s.say(LAST, None).sources, [7]);
     }
 
     #[test]
@@ -2438,5 +2750,21 @@ mod tests {
         let both = eli.trace(1, "Who said what?");
         assert_eq!(both.title, CONTRAST);
         assert_eq!(both.sources, [19, 28]);
+
+        bo.audience(31, false);
+        assert_eq!(bo.say(REINSTATE, Some((31, &[22]))).sources, [22]);
+        let again = bo.send_to(2, 0, TELL_CLEO_AGAIN);
+        cleo.message(2, 0, 34, TELL_CLEO_AGAIN, &again.lines[0])
+            .unwrap();
+        assert!(cleo
+            .send_to(0, 1, "Pass the reinstatement to Eli.")
+            .sources
+            .is_empty());
+        let onward = cleo.send_to(0, 1, TELL_ELI_AGAIN);
+        eli.message(0, 1, 37, TELL_ELI_AGAIN, &onward.lines[0])
+            .unwrap();
+        assert_eq!(eli.trace(1, "What did Ada tell you?").sources, [19]);
+        assert_eq!(eli.trace(1, "What did Bo tell you?").sources, [37]);
+        assert_eq!(eli.trace(1, "Who said what?").sources, [19, 37]);
     }
 }

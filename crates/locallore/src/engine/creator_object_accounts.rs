@@ -1006,7 +1006,7 @@ pub(super) fn resolve(
                     adjacent
                         || (previous_topic
                             && respondent == speaker
-                            && corrections::withdrawal_followup(words)),
+                            && corrections::revision_followup(words)),
                     &actor.name,
                     names,
                     group,
@@ -1037,7 +1037,7 @@ pub(super) fn resolve(
     }
     if relay.is_some() {
         return changes
-            .check_recent(&h, draft)
+            .check_recent(&h, draft, recent_topic)
             .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
     }
     if let Some(id) = preference.filter(|_| asks_source(draft)) {
@@ -1118,13 +1118,13 @@ pub(super) fn resolve(
         &mut trail,
         &mut h,
         draft,
-        adjacent || (recent_topic && corrections::withdrawal_followup(draft)),
+        adjacent || (recent_topic && corrections::revision_followup(draft)),
         listener,
         names,
         audience.len() > 1,
         None,
     ) {
-        let reply = changes.describe_withdrawals(reply, listener, submitted);
+        let reply = changes.describe_revisions(reply, listener, submitted);
         if reply.title == CONTRAST && !corrections::earlier_contrast(draft) {
             return Some(reply);
         }
@@ -1366,6 +1366,105 @@ mod object_account_tests {
         .unwrap();
         assert!(unknown.sources.is_empty());
         assert!(h.focus.is_none() && trail.selected.is_none());
+    }
+
+    #[test]
+    fn a_topic_return_reinstates_the_selected_item_without_rewriting_the_other() {
+        let mut h = Accounts::default();
+        let mut trail = handoffs::Trail::default();
+        let mut changes = corrections::Changes::default();
+        for (id, item) in [(1, "map"), (10, "scarf")] {
+            let mut report = claim(
+                0,
+                Transfer {
+                    from: CAST[0].into(),
+                    to: CAST[2].into(),
+                },
+            );
+            report.object = item.into();
+            trail.add(&mut h, report, Some(id), false, true);
+            for (event, words) in [
+                (id + 3, "No, I meant Jo, not Kai."),
+                (id + 6, "I take back my correction."),
+            ] {
+                let response = changes
+                    .discuss(
+                        &mut trail,
+                        &mut h,
+                        words,
+                        true,
+                        LISTENER,
+                        CAST,
+                        false,
+                        Some((event, &[event - 3])),
+                    )
+                    .unwrap();
+                assert_eq!(response.sources, [event - 3]);
+            }
+        }
+        // Leaving the conversation invalidates an unqualified edit.
+        let stale = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "My correction stands again.",
+                false,
+                LISTENER,
+                CAST,
+                false,
+                None,
+            )
+            .unwrap();
+        assert!(stale.sources.is_empty());
+        let question =
+            corrections::topic_return("Back to the map, was that correction withdrawn?").unwrap();
+        let answer = resume_topic(
+            &mut h,
+            &mut trail,
+            &mut changes,
+            question,
+            LISTENER,
+            CAST,
+            false,
+            Some((19, &[7])),
+        )
+        .unwrap();
+        assert_eq!(answer.sources, [7]);
+        let restored = changes
+            .discuss(
+                &mut trail,
+                &mut h,
+                "My correction stands again.",
+                true,
+                LISTENER,
+                CAST,
+                false,
+                Some((22, &[7])),
+            )
+            .unwrap();
+        assert_eq!(restored.sources, [7]);
+        assert!(restored
+            .lines
+            .iter()
+            .all(|line| line.contains("map") && line.contains("to me")));
+        for (item, source) in [("map", 22), ("scarf", 16)] {
+            let result = resume_topic(
+                &mut h,
+                &mut trail,
+                &mut changes,
+                (item, "Was that correction reinstated?"),
+                LISTENER,
+                CAST,
+                false,
+                None,
+            )
+            .unwrap();
+            assert_eq!(result.sources, [source]);
+            assert!(result
+                .lines
+                .iter()
+                .all(|line| line.contains("haven’t heard") == (item == "scarf")));
+        }
     }
 
     #[test]

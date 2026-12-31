@@ -271,7 +271,7 @@ function correctionReply(turn: CreatorExchange, event: number) {
         lead.agreement === undefined || lead.agreement >= event || lead.detail !== turn.response) return;
     // Start after the reminder of the old account so the two previews
     // show the part that actually changed.
-    const start = lead.detail.search(/(?:The correction I heard was that |I heard (?:another correction|the correction was withdrawn)\.)/u);
+    const start = lead.detail.search(/(?:The correction I heard was that |I heard (?:another correction|the correction was (?:withdrawn|reinstated))\.)/u);
     if (start < 0) return;
     return { speaker: turn.actor.name, answer: lead.detail.slice(start) };
 }
@@ -359,12 +359,16 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
             <button type="button" onClick={() => onChoose(label)}>{label}</button>
         </div>
     );
-    // A private withdrawal does not recall messages from other listeners.
-    // Offer a question, never a command that reopens the conversation for them.
+    // Only ask about the change this speaker just acknowledged in private.
+    // Let the player decide whether to pass it on.
     if (verified && comparison.title === "Account reported" && listeners.length === 0 &&
-        comparison.agreement !== undefined && comparison.agreement < comparison.source &&
-        /^(?:I’ll set that correction aside\. |All right, back to the previous version of )/u.test(comparison.detail)) {
-        return question("Who heard that withdrawal?");
+        comparison.agreement !== undefined && comparison.agreement < comparison.source) {
+        if (/^(?:I’ll set that correction aside\. |All right, back to the previous version of )/u.test(comparison.detail)) {
+            return question("Who heard that withdrawal?");
+        }
+        if (/^(?:I’ll remember that you reinstated your correction\. |You’ve reinstated your correction\. )/u.test(comparison.detail)) {
+            return question("Who heard that reinstatement?");
+        }
     }
     if (history && verified && comparison.title === "Accounts differ" &&
         comparison.detail.includes("passed on the correction") &&

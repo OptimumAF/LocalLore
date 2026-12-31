@@ -277,6 +277,10 @@ try {
             "Let Eli know what you heard from Bo.",
             "Forward the correction to Eli.",
             "Send the corrected account to Pip.",
+            "Pass Bo’s withdrawal on to Eli.",
+            "Pass Bo’s reinstatement on to Eli.",
+            "Tell Eli I took back my withdrawal.",
+            "Tell Eli my correction stands again.",
         ]) {
             // Even when none of the names is present, never default to the group.
             assert.equal(await page.evaluate((draft) => window.checkAudience(draft), line), true, line);
@@ -485,6 +489,15 @@ try {
         assert.ok(await links.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
         await links.first().press("Enter");
         assert.equal(await page.evaluate(() => window.opened), 15);
+        const restored = "I heard the correction was reinstated. The account now is that I handed the swatch to Bo Wren.";
+        const updated = "Sol, remember the earlier version? " + restored;
+        const relay = { input: "Pass Pip’s reinstatement on to Sol.", response: updated, gameplay: {
+            title: "Account reported", kind: "lead", detail: updated, agreement: 7,
+        } };
+        await showChain([13, 16], [relay, { ...relay, listeners: ["fern"] }]);
+        await links.filter({ hasText: restored }).waitFor();
+        assert.equal(await links.count(), 1);
+        assert.equal(await links.first().locator("small").innerText(), "“" + restored + "”");
         await showChain([23], custody);
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());
@@ -546,6 +559,29 @@ try {
         assert.equal(await page.evaluate(() => window.sent), undefined);
         await field.fill("I'd like to say something else.");
         assert.equal(await ask.count(), 0);
+        await field.fill("");
+        const reinstatement = "I’ll remember that you reinstated your correction. You’re saying Pip handed the swatch to Fern.";
+        const heard = page.getByRole("button", {name: "Who heard that reinstatement?"});
+        for (const overrides of [{revision: 6}, {listeners: ["fern"]}, {agreement: 8}, {agreement: undefined},
+            {title: "Work account"}, {detail: "Another answer."}, {actor: {id: "fern"}},
+            {prompt: "Which correction do you want to bring back? Tell me what changed."},
+            {prompt: "Pip already heard that the correction was reinstated."}]) {
+            await showChoices({prompt: reinstatement, agreement: 4, ...overrides});
+            assert.equal(await heard.count(), 0);
+        }
+        await showChoices({prompt: reinstatement, agreement: 4});
+        assert.ok(await heard.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await heard.press("Enter");
+        assert.equal(await field.inputValue(), "Who heard that reinstatement?");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("Did Fern hear that reinstatement?");
+        await showChoices({prompt: "You’ve reinstated your correction. So your account is that Pip handed the swatch to Fern.", agreement: 4});
+        assert.equal(await heard.count(), 0);
+        assert.equal(await field.inputValue(), "Did Fern hear that reinstatement?");
+        await field.fill("");
+        await heard.click();
+        assert.equal(await field.inputValue(), "Who heard that reinstatement?");
         await field.fill("");
         await showChoices({prompt});
         await group.waitFor();

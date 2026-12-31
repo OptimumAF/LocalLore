@@ -89,12 +89,12 @@ fn clause(entry: &Entry, speaker: &str, recipient: &str) -> String {
     )
 }
 
-fn restored(origin: &Entry, sender: &str, recipient: &str, undo: bool) -> [String; 2] {
+fn restored(origin: &Entry, sender: &str, recipient: &str, kind: Amendment) -> [String; 2] {
     let old = clause(origin, sender, recipient);
-    let news = if undo {
-        "I heard the correction was withdrawn."
-    } else {
-        "I heard another correction."
+    let news = match kind {
+        Amendment::Withdrawal => "I heard the correction was withdrawn.",
+        Amendment::Reinstatement => "I heard the correction was reinstated.",
+        Amendment::Correction => "I heard another correction.",
     };
     [
         format!("{recipient}, {news} We’re back to the account where {old}."),
@@ -102,12 +102,12 @@ fn restored(origin: &Entry, sender: &str, recipient: &str, undo: bool) -> [Strin
     ]
 }
 
-fn introductions(origin: &Entry, sender: &str, recipient: &str, undo: bool) -> [String; 2] {
+fn introductions(origin: &Entry, sender: &str, recipient: &str, kind: Amendment) -> [String; 2] {
     let old = clause(origin, sender, recipient);
-    let intro = if undo {
-        "I heard the correction was withdrawn. The account now is"
-    } else {
-        "The correction I heard was"
+    let intro = match kind {
+        Amendment::Withdrawal => "I heard the correction was withdrawn. The account now is",
+        Amendment::Reinstatement => "I heard the correction was reinstated. The account now is",
+        Amendment::Correction => "The correction I heard was",
     };
     [
         format!("{recipient}, remember the story that {old}? {intro} that "),
@@ -123,7 +123,7 @@ fn delivered(
     recipient: &str,
     names: &[&str],
     detail: &str,
-) -> Option<(ObjectClaim, bool)> {
+) -> Option<(ObjectClaim, Amendment)> {
     let person = |words: &str, subject| {
         let mut matches = names
             .iter()
@@ -133,17 +133,17 @@ fn delivered(
         let found = matches.next()?;
         matches.next().is_none().then(|| found.to_owned())
     };
-    for undo in [false, true] {
-        if restored(origin, sender, recipient, undo)
+    for kind in Amendment::ALL {
+        if restored(origin, sender, recipient, kind)
             .iter()
             .any(|line| line == detail)
         {
-            return Some((origin.report.clone(), undo));
+            return Some((origin.report.clone(), kind));
         }
     }
     let detail = detail.strip_suffix('.')?;
-    for undo in [false, true] {
-        for start in introductions(origin, sender, recipient, undo) {
+    for kind in Amendment::ALL {
+        for start in introductions(origin, sender, recipient, kind) {
             let Some(body) = detail.strip_prefix(&start) else {
                 continue;
             };
@@ -156,7 +156,7 @@ fn delivered(
             }
             let mut report = origin.report.clone();
             report.fact = Transfer { from, to };
-            return (report != origin.report).then_some((report, undo));
+            return (report != origin.report).then_some((report, kind));
         }
     }
     None
@@ -188,11 +188,14 @@ fn read_route<'a>(
     Some((body, route))
 }
 
-fn request(draft: &str) -> Option<(String, Option<String>, bool)> {
+// A general relay can carry any current version. Naming a withdrawal or
+// reinstatement asks for that exact kind of message, never creates one.
+fn request(draft: &str) -> Option<(String, Option<String>, Option<Amendment>)> {
     match relay_language::parse(draft)? {
-        Query::Relay(to) => Some((to, None, false)),
-        Query::Forward { from, to } => Some((to, Some(from), false)),
-        Query::PassWithdrawal { from, to } => Some((to, from, true)),
+        Query::Relay(to) => Some((to, None, None)),
+        Query::Forward { from, to } => Some((to, Some(from), None)),
+        Query::PassWithdrawal { from, to } => Some((to, from, Some(Amendment::Withdrawal))),
+        Query::PassReinstatement { from, to } => Some((to, from, Some(Amendment::Reinstatement))),
         _ => None,
     }
 }
@@ -210,9 +213,9 @@ impl Revision {
     // messenger. Neither the handoff nor the earlier conversation was seen.
     fn retelling(&self, listener: &str) -> String {
         let detail = self.amended.report.statement(listener);
-        if self.retracted {
+        if let Some(status) = self.kind.status() {
             return format!(
-                "{} That correction was withdrawn. The account now is that {detail}.",
+                "{} That correction was {status}. The account now is that {detail}.",
                 self.path(listener)
             );
         }
@@ -234,7 +237,7 @@ impl Changes {
             if earlier.amended.source != prior.source || earlier.amended.report != prior.report {
                 continue;
             }
-            if earlier.amended.report != r.amended.report || earlier.retracted != r.retracted {
+            if earlier.amended.report != r.amended.report || earlier.kind != r.kind {
                 return None;
             }
             if earlier.amended.via.is_none() {
@@ -389,7 +392,20 @@ impl Changes {
         &self,
         h: &Accounts,
         draft: &str,
+        recent_topic: bool,
     ) -> Option<AccountComparison> {
+        // After an unrelated conversation, ask which handoff instead of
+        // sending the last reinstatement to somebody by mistake.
+        if !recent_topic
+            && (matches!(
+                relay_language::parse(draft),
+                Some(Query::PassReinstatement { .. })
+            ) || self
+                .current(h)
+                .is_some_and(|r| r.kind == Amendment::Reinstatement))
+        {
+            return unknown();
+        }
         if !draft
             .split_whitespace()
             .any(|w| w.eq_ignore_ascii_case("just"))
@@ -445,7 +461,7 @@ impl Changes {
         draft: &str,
         group: &BTreeSet<String>,
     ) -> Option<AccountComparison> {
-        let (label, from, withdrawal) = request(draft)?;
+        let (label, from, requested) = request(draft)?;
         let label = label.as_str();
         // Desktop keeps a failed or duplicate request in the private
         // conversation. Give the same explanation there without sending.
@@ -470,16 +486,14 @@ impl Changes {
             return unavailable();
         };
         let disputed = self.rivals(h).is_some();
-        if withdrawal {
-            // A request to pass on a withdrawal does not itself withdraw
-            // anything. “I took it back” requires a direct statement.
+        if let Some(kind) = requested {
             let mut candidates =
                 h.topics
                     .get(h.focus.as_ref()?)?
                     .iter()
                     .filter_map(|entry| self.revision(entry))
                     .filter(|r| {
-                        r.retracted
+                        r.kind == kind
                             && match from.as_deref() {
                                 None => true,
                                 Some("you") => r.route.is_empty(),
@@ -489,6 +503,12 @@ impl Changes {
                             }
                     });
             let Some(chosen) = candidates.next() else {
+                if kind == Amendment::Reinstatement {
+                    return response(REPORT, vec![], [
+                        "I haven’t passed anything on. Which correction stands again?".into(),
+                        "I haven’t heard that the correction was reinstated. What should I know?".into(),
+                    ]);
+                }
                 return response(
                     REPORT,
                     vec![],
@@ -500,11 +520,12 @@ impl Changes {
                 );
             };
             if candidates.next().is_some() || (disputed && from.is_none()) {
+                let news = kind.noun();
                 return response(
                     REPORT,
                     vec![],
                     [
-                        "Whose withdrawal should I pass on? I’ve heard different accounts.".into(),
+                        format!("Whose {news} should I pass on? I’ve heard different accounts."),
                         "Which version do you mean? Tell me who passed it on.".into(),
                     ],
                 );
@@ -545,6 +566,14 @@ impl Changes {
                 ],
             );
         }
+        if rev.kind == Amendment::Reinstatement
+            && (trail.selected.is_none()
+                || self
+                    .hearing
+                    .is_some_and(|i| !std::ptr::eq(rev, &self.history[i])))
+        {
+            return unknown();
+        }
         let original = self.original(&rev.prior);
         if !self.shared(original, group)
             || original.direct
@@ -562,7 +591,13 @@ impl Changes {
                         .is_some_and(|seen| group.is_subset(seen))
                 })
         {
-            if withdrawal {
+            if rev.kind == Amendment::Reinstatement {
+                return response(REPORT, vec![], [
+                    format!("{to} already heard that the correction was reinstated."),
+                    format!("{to} already knows about the reinstatement. You could ask what they think."),
+                ]);
+            }
+            if requested == Some(Amendment::Withdrawal) {
                 return response(REPORT, vec![], [
                     format!("{to} already heard that the correction was withdrawn."),
                     format!("{to} already knows about the withdrawal. You could ask what they think."),
@@ -578,9 +613,9 @@ impl Changes {
         }
         let new = clause(&rev.amended, sender, to);
         let lines = if rev.amended.report == original.report {
-            restored(original, sender, to, rev.retracted)
+            restored(original, sender, to, rev.kind)
         } else {
-            introductions(original, sender, to, rev.retracted).map(|start| format!("{start}{new}."))
+            introductions(original, sender, to, rev.kind).map(|start| format!("{start}{new}."))
         };
         let route = if from.is_some() {
             rev.route.as_slice()
@@ -616,7 +651,7 @@ impl Changes {
                 };
                 path == route
                     && delivered(original, sender, to, names, body)
-                        .is_some_and(|(r, undo)| r == rev.amended.report && undo == rev.retracted)
+                        .is_some_and(|(r, kind)| r == rev.amended.report && kind == rev.kind)
             })
         {
             return unavailable();
@@ -637,11 +672,11 @@ impl Changes {
         detail: &str,
     ) -> Option<()> {
         let group = self.audiences.get(&id)?;
-        let (label, from, withdrawal) = request(draft)?;
+        let (label, from, requested) = request(draft)?;
         let to = self.recipient(&label, sender, names, group)?;
         let (detail, mut route) = read_route(detail, sender, to, names)?;
         match from {
-            Some(label) if withdrawal && label == "you" && route.is_empty() => (),
+            Some(label) if requested.is_some() && label == "you" && route.is_empty() => (),
             Some(label) if name(&label, sender, names)? == route.last()? => (),
             None if route.is_empty() => (),
             _ => return None,
@@ -663,19 +698,19 @@ impl Changes {
                     {
                         continue;
                     }
-                    if let Some((report, undo)) = delivered(old, sender, to, names, detail) {
-                        if withdrawal && !undo {
+                    if let Some((report, kind)) = delivered(old, sender, to, names, detail) {
+                        if requested.is_some_and(|expected| expected != kind) {
                             return None;
                         }
                         let known = self.listeners(&[entry.source?]).contains(&sender);
                         let exact = known
                             && entry.report == report
                             && self.revision(entry).is_some_and(|r| {
-                                r.retracted == undo
+                                r.kind == kind
                                     && (route.len() == 1 || r.route == route[..route.len() - 1])
                             });
                         let same_path = self.revision(entry).is_some_and(|r| r.route == route);
-                        found.push((item.clone(), i, j, report, undo, (exact, same_path, known)));
+                        found.push((item.clone(), i, j, report, kind, (exact, same_path, known)));
                     }
                 }
             }
@@ -687,7 +722,7 @@ impl Changes {
         }) {
             return None;
         }
-        let (item, i, j, report, retracted, score) = found.iter().max_by_key(|v| v.5)?.clone();
+        let (item, i, j, report, kind, score) = found.iter().max_by_key(|v| v.5)?.clone();
         if score.2 && found.iter().filter(|v| v.5 == score).count() > 1 {
             return None;
         }
@@ -711,7 +746,11 @@ impl Changes {
                 && r.amended.source == prior.source
                 && r.amended.report == report
                 && prior.report == report
-                && r.retracted == retracted
+                && r.kind == kind
+                // The same correction can stand again after another
+                // withdrawal this listener missed. The sender records
+                // delivery, the recipient records a new incoming message.
+                && !(kind == Amendment::Reinstatement && prior.via.as_deref() == Some(sender))
         }) {
             rev.deliveries.push((id, to.to_owned()));
         } else {
@@ -725,9 +764,7 @@ impl Changes {
                 self.original(prior).clone()
             } else if independent
                 && (prior.report != amended.report
-                    || self
-                        .revision(prior)
-                        .is_some_and(|old| old.retracted != retracted))
+                    || self.revision(prior).is_some_and(|old| old.kind != kind))
             {
                 // A live report can agree with the version restored on
                 // another path. Agreement does not withdraw both edits.
@@ -739,7 +776,7 @@ impl Changes {
             self.history.push(Revision {
                 prior,
                 amended,
-                retracted,
+                kind,
                 request: None,
                 chose_teller: false,
                 route,
@@ -772,7 +809,7 @@ impl Changes {
         let origin = self.original(entry).clone();
         let corrected = if updated {
             let Some(revision) = self.current(h).filter(|r| {
-                !r.retracted
+                r.kind != Amendment::Withdrawal
                     && r.amended.source == entry.source
                     && r.amended.report == entry.report
                     && entry.report != origin.report
@@ -849,7 +886,7 @@ impl Changes {
             .get(h.focus.as_ref()?)?
             .iter()
             .filter_map(|entry| self.revision(entry))
-            .filter(|r| r.retracted);
+            .filter(|r| r.kind == Amendment::Withdrawal);
         let r = prior.next()?;
         if prior.next().is_some() {
             return self
@@ -870,55 +907,98 @@ impl Changes {
     // A downstream listener can only cite the message they heard. In
     // particular, a question about someone taking it back is not evidence
     // that the withdrawal happened, nor that anyone else heard it.
-    fn withdrawal_status(
+    fn revision_status(
         &self,
         h: &Accounts,
         listener: &str,
         query: &Query,
         target: Option<&str>,
     ) -> Option<AccountComparison> {
+        let kind = match query {
+            Query::Reinstated | Query::ReinstatementAudience | Query::HeardReinstatement(_) => {
+                Amendment::Reinstatement
+            }
+            _ => Amendment::Withdrawal,
+        };
+        let audience = matches!(
+            query,
+            Query::WithdrawalAudience | Query::ReinstatementAudience
+        );
         let Some(latest) = self.current(h) else {
             return response(
                 REPORT,
                 vec![],
                 [
-                    "I haven’t heard of a withdrawal. Which correction do you mean?".into(),
+                    format!(
+                        "I haven’t heard of a {}. Which correction do you mean?",
+                        kind.noun()
+                    ),
                     "I don’t know which correction you mean. Who handed what to whom?".into(),
                 ],
             );
         };
-        let mut withdrawals = h
+        let mut notices = h
             .topics
             .get(h.focus.as_ref()?)?
             .iter()
             .filter_map(|entry| self.revision(entry))
-            .filter(|r| r.retracted);
-        let r = withdrawals.next().unwrap_or(latest);
-        if withdrawals.next().is_some() || (!r.retracted && self.rivals(h).is_some()) {
+            .filter(|r| r.kind == kind);
+        let r = notices.next().unwrap_or(latest);
+        if notices.next().is_some() || (r.kind != kind && self.rivals(h).is_some()) {
             return self
                 .compare_routes(h, listener, &Query::Versions)
                 .or_else(unknown);
         }
         let id = r.amended.source?;
-        if !r.retracted {
-            let detail = r.amended.report.statement(listener);
-            let path = r.path(listener);
+        let detail = r.amended.report.statement(listener);
+        let path = r.path(listener);
+        if r.kind != kind {
+            // The audience of the previous notice did not hear this one
+            // automatically. Preserve it when a player asks about that step.
+            if let Some(prior) = self
+                .revision(&r.prior)
+                .filter(|p| p.kind == kind && r.kind != Amendment::Correction)
+            {
+                if audience {
+                    return self.notice_audience(prior, listener);
+                }
+                if let Some(who) = target {
+                    return self.heard_notice(prior, who, listener);
+                }
+                if let Some(now) = r.kind.status() {
+                    let then = kind.status()?;
+                    return response(REPORT, vec![prior.amended.source?, id], [
+                        format!("I heard it was {then}, then {now}. {path} The latest account is that {detail}."),
+                        format!("It was {then}, but I’ve since heard it was {now}. {path} Now I have it that {detail}."),
+                    ]).or_else(unknown);
+                }
+            }
+            if r.kind == Amendment::Reinstatement {
+                // Hearing a reinstatement doesn't prove who withdrew it,
+                // or who else witnessed the earlier withdrawal.
+                return response(REPORT, vec![id], [
+                    format!("{path} I heard it was reinstated. I can’t place the earlier withdrawal."),
+                    format!("I heard the correction was reinstated. {path} I can’t say who heard the withdrawal."),
+                ]).or_else(unknown);
+            }
+            let status = kind.status()?;
+            let earlier = r.kind.noun();
             if let Some(who) = target {
                 let sent = r.deliveries.iter().find(|(_, name)| name == who);
                 let source = sent.map_or(id, |(event, _)| *event);
                 let known = if sent.is_some() {
-                    format!("I told {who} about the correction.")
+                    format!("I told {who} about the {earlier}.")
                 } else if self.previous_listener {
                     format!("I don’t know what {who} heard.")
                 } else if r.route.last().is_some_and(|sender| sender == who) {
-                    format!("{who} told me about the correction.")
+                    format!("{who} told me about the {earlier}.")
                 } else if r.route.iter().any(|name| name == who) {
                     r.path(listener)
                 } else if self.listeners(&[id]).contains(&who)
                     && r.request
                         .is_none_or(|ask| self.listeners(&[ask]).contains(&who))
                 {
-                    format!("{who} heard the correction with me.")
+                    format!("{who} heard the {earlier} with me.")
                 } else {
                     format!("I don’t know what {who} heard.")
                 };
@@ -926,29 +1006,41 @@ impl Changes {
                     REPORT,
                     vec![source],
                     [
-                        format!("{known} I haven’t heard that it was withdrawn."),
-                        format!("I haven’t heard that the correction was withdrawn. {known}"),
+                        if r.kind == Amendment::Withdrawal {
+                            format!("{known} I haven’t heard that the correction was reinstated.")
+                        } else {
+                            format!("{known} I haven’t heard that it was {status}.")
+                        },
+                        format!("I haven’t heard that the correction was {status}. {known}"),
                     ],
                 )
                 .or_else(unknown);
             }
+            if r.kind == Amendment::Withdrawal {
+                return response(REPORT, vec![id], [
+                    format!("{path} I heard the correction was withdrawn. I haven’t heard it was reinstated."),
+                    format!("I haven’t heard that the correction was reinstated. {path} I heard it was withdrawn."),
+                ]).or_else(unknown);
+            }
             return response(REPORT, vec![id], [
-                format!("I haven’t heard that it was withdrawn. {path} The version I have is that {detail}."),
-                format!("{path} I heard that {detail}. I haven’t heard that the correction was withdrawn."),
+                format!("I haven’t heard that it was {status}. {path} The version I have is that {detail}."),
+                format!("{path} I heard that {detail}. I haven’t heard that the correction was {status}."),
             ]).or_else(unknown);
         }
-        if matches!(query, Query::WithdrawalAudience) {
-            return self.withdrawal_audience(r, listener);
+        if audience {
+            return self.notice_audience(r, listener);
         }
         let Some(who) = target else {
-            let detail = r.amended.report.statement(listener);
             let path = match r.route.as_slice() {
                 [] => "You told me directly.".to_owned(),
-                [.., sender] if sender == listener => "I passed on the withdrawal.".to_owned(),
-                _ => r.path(listener),
+                [.., sender] if sender == listener => format!("I passed on the {}.", kind.noun()),
+                _ => path,
             };
+            let action = kind.status()?;
             let status = if r.route.is_empty() {
-                "You told me yourself that you’d withdrawn the correction.".to_owned()
+                format!("You told me yourself that you’d {action} the correction.")
+            } else if kind == Amendment::Reinstatement {
+                format!("{path} I heard the correction was reinstated, but I can’t say who reinstated it.")
             } else {
                 format!("{path} I heard the correction was withdrawn, but I can’t say who took it back.")
             };
@@ -965,18 +1057,20 @@ impl Changes {
                     REPORT,
                     vec![id],
                     [
-                        format!("{path} The correction was withdrawn."),
-                        format!("I heard the correction was withdrawn. {path}"),
+                        format!("{path} The correction was {action}."),
+                        format!("I heard the correction was {action}. {path}"),
                     ],
                 )
             })
             .or_else(unknown);
         };
-        self.heard_withdrawal(r, who, listener)
+        self.heard_notice(r, who, listener)
     }
 
-    fn withdrawal_audience(&self, r: &Revision, listener: &str) -> Option<AccountComparison> {
+    fn notice_audience(&self, r: &Revision, listener: &str) -> Option<AccountComparison> {
         let id = r.amended.source?;
+        let status = r.kind.status()?;
+        let notice = r.kind.noun();
         // Earlier names in a relayed account are reported sources, not
         // witnesses of this exchange. Only count the people present.
         let present = self
@@ -987,13 +1081,19 @@ impl Changes {
             .join(", ");
         let heard = match r.route.last() {
             Some(sender) if sender != listener && r.route.len() > 1 => format!(
-                "{} That’s how I heard about the withdrawal.",
+                "{} That’s how I heard about the {notice}.",
                 r.path(listener)
             ),
             Some(sender) if sender != listener => {
-                format!("{sender} told me the correction was withdrawn.")
+                format!("{sender} told me the correction was {status}.")
             }
-            Some(_) => format!("I told {present} the correction was withdrawn."),
+            Some(_) => format!("I told {present} the correction was {status}."),
+            None if r.kind == Amendment::Reinstatement && present.is_empty() => {
+                "You reinstated that correction in private with me.".into()
+            }
+            None if r.kind == Amendment::Reinstatement => {
+                format!("{present} and I heard you reinstate that correction.")
+            }
             None if present.is_empty() => {
                 "You took that correction back in private with me.".into()
             }
@@ -1012,7 +1112,7 @@ impl Changes {
         let next = if later.is_empty() {
             "I don’t know who else has heard.".to_owned()
         } else {
-            format!("I passed the withdrawal on to {later} afterward.")
+            format!("I passed the {notice} on to {later} afterward.")
         };
         response(
             REPORT,
@@ -1027,31 +1127,34 @@ impl Changes {
                 REPORT,
                 vec![id],
                 [
-                    "I heard the correction was withdrawn. Whose name should I check?".into(),
-                    "I heard about the withdrawal. Can you ask about one person at a time?".into(),
+                    format!("I heard the correction was {status}. Whose name should I check?"),
+                    format!("I heard about the {notice}. Can you ask about one person at a time?"),
                 ],
             )
         })
     }
 
-    fn heard_withdrawal(
-        &self,
-        r: &Revision,
-        who: &str,
-        listener: &str,
-    ) -> Option<AccountComparison> {
+    fn heard_notice(&self, r: &Revision, who: &str, listener: &str) -> Option<AccountComparison> {
         let id = r.amended.source?;
+        let status = r.kind.status()?;
+        let notice = r.kind.noun();
         if let Some((event, _)) = r.deliveries.iter().find(|(_, name)| name == who) {
-            return response(REPORT, vec![*event], [
-                format!("I told {who} the correction was withdrawn. I don’t know what they believe."),
-                format!("Yes, I passed the withdrawal on to {who}. You can ask what they think."),
-            ]);
+            return response(
+                REPORT,
+                vec![*event],
+                [
+                    format!(
+                        "I told {who} the correction was {status}. I don’t know what they believe."
+                    ),
+                    format!("Yes, I passed the {notice} on to {who}. You can ask what they think."),
+                ],
+            );
         }
         if self.listeners(&[id]).contains(&who) {
             let lead = if r.route.last().is_some_and(|n| n == who) {
-                format!("{who} told me the correction was withdrawn.")
+                format!("{who} told me the correction was {status}.")
             } else {
-                format!("{who} was there when I heard the correction was withdrawn.")
+                format!("{who} was there when I heard the correction was {status}.")
             };
             return response(
                 REPORT,
@@ -1068,16 +1171,17 @@ impl Changes {
                 REPORT,
                 vec![id],
                 [
-                    format!("{path} That’s how I heard about the withdrawal."),
-                    format!("{path} I only heard about the withdrawal secondhand."),
+                    format!("{path} That’s how I heard about the {notice}."),
+                    format!("{path} I only heard about the {notice} secondhand."),
                 ],
             )
             .or_else(unknown);
         }
-        // Look at just the version being withdrawn. A different report of
-        // this handoff does not establish who heard this particular edit.
+        // Only use the preceding version on this path. A different
+        // account of this handoff has its own audience.
         let earlier = self.revision(&r.prior).and_then(|old| {
-            old.deliveries
+            let event = old
+                .deliveries
                 .iter()
                 .find(|(_, person)| person == who)
                 .map(|(event, _)| *event)
@@ -1088,20 +1192,27 @@ impl Changes {
                                 .request
                                 .is_none_or(|ask| self.listeners(&[ask]).contains(&who))
                     })
-                })
+                })?;
+            Some((event, old.kind.noun()))
         });
-        if let Some(event) = earlier {
+        if let Some((event, earlier)) = earlier {
+            if r.kind == Amendment::Reinstatement {
+                return response(REPORT, vec![event, id], [
+                    format!("{who} heard about the {earlier}. I don’t know if they heard the correction was reinstated."),
+                    format!("I know {who} heard about the {earlier}. I’m not sure they’ve heard about the reinstatement."),
+                ]);
+            }
             return response(REPORT, vec![event, id], [
-                format!("{who} heard the earlier correction. I don’t know if they heard it was withdrawn."),
-                format!("I know {who} heard the correction. I’m not sure they’ve heard about the withdrawal."),
+                format!("{who} heard the earlier correction. I don’t know if they heard it was {status}."),
+                format!("I know {who} heard the correction. I’m not sure they’ve heard about the {notice}."),
             ]);
         }
         response(
             REPORT,
             vec![id],
             [
-                format!("I heard the correction was withdrawn. I don’t know if {who} heard."),
-                format!("I can’t say if {who} heard about the withdrawal. You could ask them."),
+                format!("I heard the correction was {status}. I don’t know if {who} heard."),
+                format!("I can’t say if {who} heard about the {notice}. You could ask them."),
             ],
         )
     }
@@ -1126,11 +1237,15 @@ impl Changes {
             }
         }
         match query {
-            Query::Relay(_) | Query::Forward { .. } | Query::PassWithdrawal { .. } => None,
-            Query::WithdrawalAudience | Query::Withdrawn => {
-                self.withdrawal_status(h, listener, &query, None)
-            }
-            Query::HeardWithdrawal(ref label) => {
+            Query::Relay(_)
+            | Query::Forward { .. }
+            | Query::PassWithdrawal { .. }
+            | Query::PassReinstatement { .. } => None,
+            Query::WithdrawalAudience
+            | Query::Withdrawn
+            | Query::ReinstatementAudience
+            | Query::Reinstated => self.revision_status(h, listener, &query, None),
+            Query::HeardWithdrawal(ref label) | Query::HeardReinstatement(ref label) => {
                 let Some(who) = name(label, listener, names) else {
                     return response(
                         REPORT,
@@ -1141,7 +1256,7 @@ impl Changes {
                         ],
                     );
                 };
-                self.withdrawal_status(h, listener, &query, (who != listener).then_some(who))
+                self.revision_status(h, listener, &query, (who != listener).then_some(who))
             }
             Query::Via(label) => {
                 if rev.is_none() {
@@ -1215,8 +1330,8 @@ impl Changes {
                     _ if r.route.is_empty() => "There was no one in between.",
                     _ => "That’s as far back as I can trace it.",
                 };
-                let account = if r.retracted {
-                    format!("The correction was withdrawn. The account now is that {detail}.")
+                let account = if let Some(status) = r.kind.status() {
+                    format!("The correction was {status}. The account now is that {detail}.")
                 } else {
                     format!("The correction was that {detail}.")
                 };
@@ -1324,17 +1439,25 @@ impl Changes {
                     ]);
                 }
                 let lines = match via {
-                    Some(sender) if sender != listener && r.route.len() > 1 && !r.retracted => [
-                        format!("{sender} told me about the correction. I heard that {detail}."),
-                        format!(
+                    Some(sender)
+                        if sender != listener
+                            && r.route.len() > 1
+                            && r.kind == Amendment::Correction =>
+                    {
+                        [
+                            format!(
+                                "{sender} told me about the correction. I heard that {detail}."
+                            ),
+                            format!(
                             "I heard it from {sender}. They said the correction was that {detail}."
                         ),
-                    ],
+                        ]
+                    }
                     Some(sender) if sender != listener => {
-                        let which = if r.retracted {
-                            "the correction was withdrawn"
-                        } else {
-                            "you’d corrected the account"
+                        let which = match r.kind {
+                            Amendment::Withdrawal => "the correction was withdrawn",
+                            Amendment::Reinstatement => "the correction was reinstated",
+                            Amendment::Correction => "you’d corrected the account",
                         };
                         [
                             format!(

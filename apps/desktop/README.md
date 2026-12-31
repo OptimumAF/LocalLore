@@ -58,8 +58,9 @@ choose **Import title file** in **My Titles**, select the file, and confirm
 same definition again finds the existing local title.
 
 Fake inference remains explicit. The production app stores accepted turns in
-`stories-v1.sqlite` under Tauri's app-local data directory, outside the source
-checkout. Startup resumes the first stable saved story; the library can resume
+`Library-v2/stories-v1.sqlite` inside the profile (Tauri app-local data or
+portable Player Data). Keep the entire profile together when switching versions.
+See [Desktop save and resume](../../docs/desktop/APP_DURABILITY.md). Startup resumes the first stable saved story; the library can resume
 any listed story. Story Lab's saved workspace details show its path and schema.
 Close releases a live session and retains its save. New and Reset create distinct
 saved stories and retain earlier history. Up to four sessions can be open.

@@ -1333,6 +1333,28 @@
     }
 }
 
+.library-save-history {
+    margin: -0.35rem 0 1.15rem;
+    color: var(--shell-soft);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.library-save-history summary {
+    width: fit-content;
+    max-width: 100%;
+    cursor: pointer;
+    padding-block: 0.25rem;
+    color: var(--shell-gold);
+}
+.library-save-history summary:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+.library-save-history p {
+    margin: 0.35rem 0 0;
+    max-width: 62ch;
+}
+
 .shell-library-browse {
     display: flex;
     align-items: center;

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { TitleReport } from "./TitleReport";
 import { editionLabel, ListingMetadata, sharesListingName, storyFocus, titleCopyLabel, titleWithCopy } from "./ListingMetadata";
 import { creatorCast } from "./creator-play";
@@ -1145,6 +1145,40 @@ export function Discover({
     );
 }
 
+function SaveHistoryNote() {
+    const [status, setStatus] = useState<"copied" | "separate" | "unavailable">();
+    useEffect(() => {
+        let open = true;
+        const core = window.__TAURI__?.core;
+        if (!core) return;
+        void core.invoke("save_generation_status").then((raw) => {
+            if (!open || !raw || typeof raw !== "object") return;
+            if ("legacyUnavailable" in raw && raw.legacyUnavailable === true) setStatus("unavailable");
+            else if ("legacyChanged" in raw && raw.legacyChanged === true) setStatus("separate");
+            else if ("migrated" in raw && raw.migrated === true) setStatus("copied");
+        }).catch(() => {
+            // Reading version history is optional. The Library remains usable.
+        });
+        return () => { open = false; };
+    }, []);
+    if (!status) return null;
+    return (
+        <details className="library-save-history">
+            <summary>{status === "unavailable" ? "Couldn’t check the earlier library" : status === "separate"
+                ? "Your earlier library changed"
+                : "Your earlier saves are preserved"}</summary>
+            <p>
+                {status === "unavailable"
+                    ? "You can keep playing here. Leave the earlier files in place and check their permissions."
+                    : status === "separate"
+                    ? "Open the earlier version to check its saves. Return here for your latest progress in this version."
+                    : "We copied your library when you updated. The earlier version still opens your original saves."}
+                {" "}Progress in the two versions stays separate. Back up the entire save folder to keep both.
+            </p>
+        </details>
+    );
+}
+
 export function PersonalLibrary({
     options,
     onOptionsChange,
@@ -1253,6 +1287,7 @@ export function PersonalLibrary({
                     </button>
                 </div>
             </header>
+            <SaveHistoryNote />
             <div className="shell-library-browse">
                 {titles.filter((title) => !title.id.startsWith("cast-")).length > 1 && (
                     <label>Title order

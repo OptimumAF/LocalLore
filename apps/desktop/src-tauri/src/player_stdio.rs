@@ -48,6 +48,7 @@ fn player_assets() -> Result<Value, String> {
             }),
         );
     }
+    files.insert("saveDirectory".into(), json!(crate::save_generation::DIR));
     Ok(Value::Object(files))
 }
 
@@ -64,7 +65,7 @@ fn has_link(path: &Path) -> Result<bool, String> {
     Ok(is_link(&m))
 }
 
-fn shared_save(path: &Path) -> Result<bool, String> {
+pub(crate) fn shared_save(path: &Path) -> Result<bool, String> {
     let file = File::open(path).map_err(|_| "Cannot inspect agent save")?;
     #[cfg(windows)]
     {
@@ -141,15 +142,19 @@ struct Session {
     captures: capture_exports::CaptureBroker,
     label: String,
     epoch: u64,
+    generation: crate::save_generation::Status,
+    profile: PathBuf,
     _profile_lock: ProfileOwnership,
 }
 
 impl Session {
     fn open(dir: &Path) -> Result<Self, String> {
         let lock = open_profile(dir)?;
+        let (saves, generation) = crate::save_generation::open(dir, &lock)
+            .map_err(|_| "LibraryUnavailable: keep the profile intact and check disk space and file access. If an older version closed unexpectedly, open it and quit normally before retrying.")?;
         let exe = std::env::current_exe().map_err(|_| "ExecutableUnavailable")?;
         let runtime = exe.parent().ok_or("ExecutableUnavailable")?.join("runtime");
-        let workspace = WorkspaceState::new(dir.join("stories-v1.sqlite"))?;
+        let workspace = WorkspaceState::new(saves.join("stories-v1.sqlite"))?;
         let epoch = workspace.lease.begin()?;
         workspace
             .close_gate
@@ -162,13 +167,15 @@ impl Session {
             model: Arc::new(models::ModelManager::desktop(
                 dir.join("models"),
                 runtime,
-                dir.join(selected_story_preference::FILE_NAME),
+                saves.join(selected_story_preference::FILE_NAME),
             )),
             permits: Arc::new(Semaphore::new(4)),
             archive: Arc::default(),
             captures: Default::default(),
             label: format!("main-{epoch}"),
             epoch,
+            profile: dir.to_owned(),
+            generation,
             _profile_lock: lock,
         })
     }
@@ -185,6 +192,7 @@ impl Session {
         }
         match cmd {
             "player_assets" => player_assets(),
+            "save_generation_status" => response(self.generation),
             // The renderer clears stale previews on an observer change,
             // including when no private capture has been requested.
             "capture_revoke" => {
@@ -394,7 +402,7 @@ impl Session {
                 crate::player_transfer::player_transfer(
                     cmd,
                     args,
-                    w.path.parent().ok_or("InvalidProfile")?,
+                    &self.profile,
                     w,
                     self.epoch,
                     &self.archive,

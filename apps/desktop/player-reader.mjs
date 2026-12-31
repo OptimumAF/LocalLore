@@ -277,6 +277,7 @@ export async function createPlayer(paths, options) {
             .digest("hex"),
     };
     const native = host(exe, paths.profile);
+    let saveDir = paths.profile;
     let browser;
     try {
         if (
@@ -284,6 +285,13 @@ export async function createPlayer(paths, options) {
             options.verifyAssets
         ) {
             const embedded = await native.call("player_assets", {});
+            // A previous player still reads the root even after a newer player
+            // has created its own Library in this same profile.
+            if (embedded.saveDirectory !== undefined) {
+                if (embedded.saveDirectory !== "Library-v2")
+                    throw Error("Unknown player save directory");
+                saveDir = path.join(paths.profile, embedded.saveDirectory);
+            }
             for (const name of ["app.js", "style.css"]) {
                 const contents = await readFile(path.join(dist, name));
                 const hash = createHash("sha256")
@@ -389,7 +397,7 @@ export async function createPlayer(paths, options) {
                     let clearing;
                     if (recoveringVoice && cmd === "player_preferences" && args.changes) {
                         for (const [key, value] of Object.entries(args.changes)) {
-                            clearing ||= pendingVoiceForDraft(paths.profile, key, value);
+                            clearing ||= pendingVoiceForDraft(saveDir, key, value);
                         }
                     }
                     const result = await native.call(cmd, args);
@@ -728,7 +736,7 @@ export async function createPlayer(paths, options) {
                     if (!id || (id === initial?.turn && !retrying))
                         return { pending: true, ...(await view()) };
                     const scope = recoveredDraft ?? (submission?.turn === id ? submission.scope : undefined);
-                    const rec = saved(paths.profile, await presentation(), id, scope, true);
+                    const rec = saved(saveDir, await presentation(), id, scope, true);
                     if (!rec) return { ...(await view()), pending: true, committed: false };
                     const visible = await page
                         .locator(
@@ -758,7 +766,7 @@ export async function createPlayer(paths, options) {
                     return { ...rec, visible, reply };
                 }
                 case "record":
-                    return saved(paths.profile, await presentation(), a.turn);
+                    return saved(saveDir, await presentation(), a.turn);
                 case "source":
                     await page
                         .locator("#reader-turn-" + Number(a.end))

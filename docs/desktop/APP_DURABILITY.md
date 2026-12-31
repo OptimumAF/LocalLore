@@ -1,10 +1,30 @@
 # Desktop app save and resume
 
 The desktop adapter calls `locallore-workspace::open` with an app-owned
-`stories-v1.sqlite` path from Tauri `app_local_data_dir`. Initialization, replay,
+`Library-v2/stories-v1.sqlite` path under Tauri `app_local_data_dir` or portable
+`Player Data`. Initialization, replay,
 reads, submitted-request persistence and commit run on blocking workers. A
 four-permit generation budget does not block cancel/status control calls. The
 engine and SQLite owner remain the shared canonical implementation.
+
+### Switching desktop versions
+
+The profile lock covers both versions. On first launch the player stages a
+copy of the root story and preference databases, including committed WAL
+data. It checks both snapshots before publishing `Library-v2` by rename.
+The previous player still uses the originals. The current player never
+imports them again after publication. Neither version merges subsequent
+turns, preferences or deletions from the other.
+
+Back up the entire closed profile, including `.Library-v2-created` and
+`Library-v2/origin.json`. A missing active database or an orphaned marker
+stops startup rather than silently restoring old progress. Keep the folder
+intact for recovery. If the previous player quit during a transaction,
+open and close that version cleanly before retrying the first upgrade.
+The Library notice compares the original story database and WAL bytes.
+A checkpoint alone can change that fingerprint.
+
+### Resuming
 
 The frontend reads `workspace`, then resumes its first story (the shared library
 sorts by stable story ID), or creates the original Lantern Quay scene when the

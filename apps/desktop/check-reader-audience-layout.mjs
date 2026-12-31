@@ -271,6 +271,16 @@ try {
             "Pass the drawing to me.",
         ].map(line => window.checkAudience(line))), [true, true, true, true, false, false]);
         assert.equal(await page.evaluate(() => window.checkAudience("Bo, tell Eli what I corrected.", true)), true);
+        for (const line of [
+            "Pass Bo’s correction on to Eli.",
+            "Tell Pip what Bo Wren told you.",
+            "Let Eli know what you heard from Bo.",
+            "Forward the correction to Eli.",
+            "Send the corrected account to Pip.",
+        ]) {
+            // Even when none of the names is present, never default to the group.
+            assert.equal(await page.evaluate((draft) => window.checkAudience(draft), line), true, line);
+        }
         const summary = page.locator(".creator-conversation-audience summary");
         await summary.waitFor();
         for (const scale of [100, 150, 200]) {

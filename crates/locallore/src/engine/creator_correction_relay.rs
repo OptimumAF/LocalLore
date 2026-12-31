@@ -162,7 +162,72 @@ fn delivered(
     None
 }
 
+// Ordinary messages still carry only the correction. An explicit “tell
+// Eli what Bo told you” also authorizes naming the source. The message
+// itself is the recipient’s entire evidence for the earlier links.
+fn read_route<'a>(
+    detail: &'a str,
+    sender: &str,
+    to: &str,
+    names: &[&str],
+) -> Option<(&'a str, Vec<String>)> {
+    let Some((body, path)) = detail.rsplit_once(" I heard this from ") else {
+        return Some((detail, vec![]));
+    };
+    let mut route = vec![];
+    for part in path.strip_suffix('.')?.split(", via ") {
+        if part == sender
+            || part == to
+            || route.iter().any(|n| n == part)
+            || names.iter().filter(|n| **n == part).count() != 1
+        {
+            return None;
+        }
+        route.push(part.to_owned());
+    }
+    Some((body, route))
+}
+
+fn request(draft: &str) -> Option<(String, Option<String>)> {
+    match relay_language::parse(draft)? {
+        Query::Relay(to) => Some((to, None)),
+        Query::Forward { from, to } => Some((to, Some(from))),
+        _ => None,
+    }
+}
+
+impl Revision {
+    pub(super) fn path(&self, listener: &str) -> String {
+        match self.route.split_last() {
+            None => "You told me directly.".to_owned(),
+            Some((last, _)) if last == listener => "I passed the correction on.".to_owned(),
+            Some((last, [])) => format!("{last} told me."),
+            Some((last, prior)) => format!("{last} told me it came from {}.", prior.join(", via ")),
+        }
+    }
+}
+
 impl Changes {
+    // A matching retelling adds a source. It doesn't erase hearing the
+    // edit directly, even if more than one messenger repeats it. Stop at
+    // a different version, including a retraction with the same wording.
+    pub(super) fn direct_confirmation(&self, r: &Revision) -> Option<u64> {
+        let mut prior = &r.prior;
+        for earlier in self.history.iter().rev() {
+            if earlier.amended.source != prior.source || earlier.amended.report != prior.report {
+                continue;
+            }
+            if earlier.amended.report != r.amended.report || earlier.retracted != r.retracted {
+                return None;
+            }
+            if earlier.amended.via.is_none() {
+                return earlier.amended.source;
+            }
+            prior = &earlier.prior;
+        }
+        None
+    }
+
     fn current<'a>(&'a self, h: &Accounts) -> Option<&'a Revision> {
         let key = h.focus.as_ref().filter(|k| k.0 == "handoff")?;
         let versions = h.topics.get(key)?;
@@ -232,9 +297,11 @@ impl Changes {
         h: &Accounts,
         sender: &str,
         names: &[&str],
-        label: &str,
+        draft: &str,
         group: &BTreeSet<String>,
     ) -> Option<AccountComparison> {
+        let (label, from) = request(draft)?;
+        let label = label.as_str();
         // Desktop keeps a failed or duplicate request in the private
         // conversation. Give the same explanation there without sending.
         let delivery = group.len() == 2;
@@ -257,6 +324,28 @@ impl Changes {
         let Some(rev) = self.current(h) else {
             return unavailable();
         };
+        if h.pair().is_some_and(|p| {
+            p.0.iter()
+                .any(|e| e.source.is_some_and(|id| self.competing.contains_key(&id)))
+        }) {
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "I have two different corrections. Which one should I pass on?".into(),
+                    "Those accounts disagree. What should I tell them happened?".into(),
+                ],
+            );
+        }
+        if let Some(label) = from.as_deref() {
+            if !name(label, sender, names).is_some_and(|n| rev.route.last().is_some_and(|s| s == n))
+            {
+                return response(REPORT,vec![],[
+                    "That’s not who I heard this version from. Which correction do you mean?".into(),
+                    "I can’t credit them with that correction. Which handoff should I ask about?".into(),
+                ]);
+            }
+        }
         let original = self.original(&rev.prior);
         if !self.shared(original, group)
             || original.direct
@@ -266,7 +355,7 @@ impl Changes {
             return unavailable();
         }
         if rev.deliveries.iter().any(|(_, who)| who == to)
-            || rev.amended.via.as_deref() == Some(to)
+            || rev.route.iter().any(|n| n == to)
             || self.shared(&rev.amended, group)
                 && rev.request.is_none_or(|id| {
                     self.audiences
@@ -288,6 +377,16 @@ impl Changes {
         } else {
             introductions(original, sender, to, rev.retracted).map(|start| format!("{start}{new}."))
         };
+        let route = if from.is_some() {
+            rev.route.as_slice()
+        } else {
+            &[]
+        };
+        let lines = if route.is_empty() {
+            lines
+        } else {
+            lines.map(|line| format!("{line} I heard this from {}.", route.join(", via ")))
+        };
         let Some(source) = original.source else {
             return unavailable();
         };
@@ -305,8 +404,12 @@ impl Changes {
             .count();
         if origins != 1
             || !lines.iter().all(|line| {
-                delivered(original, sender, to, names, line)
-                    .is_some_and(|(r, undo)| r == rev.amended.report && undo == rev.retracted)
+                let Some((body, path)) = read_route(line, sender, to, names) else {
+                    return false;
+                };
+                path == route
+                    && delivered(original, sender, to, names, body)
+                        .is_some_and(|(r, undo)| r == rev.amended.report && undo == rev.retracted)
             })
         {
             return unavailable();
@@ -321,13 +424,21 @@ impl Changes {
         h: &mut Accounts,
         sender: &str,
         names: &[&str],
-        label: &str,
+        draft: &str,
         id: u64,
         source: u64,
         detail: &str,
     ) -> Option<()> {
         let group = self.audiences.get(&id)?;
-        let to = self.recipient(label, sender, names, group)?;
+        let (label, from) = request(draft)?;
+        let to = self.recipient(&label, sender, names, group)?;
+        let (detail, mut route) = read_route(detail, sender, to, names)?;
+        match from {
+            Some(label) if name(&label, sender, names)? == route.last()? => (),
+            None if route.is_empty() => (),
+            _ => return None,
+        }
+        route.push(sender.to_owned());
         let mut found = vec![];
         for (item, legs) in &trail.items {
             for (i, leg) in legs.iter().enumerate() {
@@ -387,6 +498,7 @@ impl Changes {
                 retracted,
                 request: None,
                 chose_teller: false,
+                route,
                 deliveries: vec![],
             });
         }
@@ -492,7 +604,11 @@ impl Changes {
     ) -> Option<AccountComparison> {
         let query = relay_language::parse(text)?;
         let rev = self.current(h);
-        if matches!(&query, Query::Source) || matches!(&query,Query::Old(who) if who=="you") {
+        if matches!(
+            &query,
+            Query::Source | Query::Chain | Query::Confidence | Query::Origin
+        ) || matches!(&query,Query::Old(who) if who=="you")
+        {
             if let Some(pair) = h.pair().filter(|p| {
                 p.0.iter()
                     .any(|e| e.source.is_some_and(|id| self.competing.contains_key(&id)))
@@ -509,7 +625,79 @@ impl Changes {
             }
         }
         match query {
-            Query::Relay(_) => None,
+            Query::Relay(_) | Query::Forward { .. } => None,
+            Query::Chain | Query::Origin | Query::Confidence => {
+                let Some(r) = rev else {
+                    if !normalized(text).contains("correct") {
+                        return None;
+                    }
+                    return response(
+                        REPORT,
+                        vec![],
+                        [
+                            "I haven’t heard a correction to that handoff. What changed?".into(),
+                            "Which correction do you mean? I don’t have one for that handoff."
+                                .into(),
+                        ],
+                    );
+                };
+                let detail = r.amended.report.statement(listener);
+                let how = r.path(listener);
+                if let (Some(sender), Some(id)) = (
+                    r.amended.via.as_deref().filter(|n| *n != listener),
+                    self.direct_confirmation(r),
+                ) {
+                    let later = if r.route.len() == 1 {
+                        format!("{sender} passed the same account on to me later.")
+                    } else {
+                        how
+                    };
+                    let first = if matches!(query, Query::Confidence) {
+                        "You told me firsthand. I can’t verify the handoff itself."
+                    } else {
+                        "You told me directly before I heard it from anyone else."
+                    };
+                    return response(
+                        REPORT,
+                        vec![id, r.amended.source?],
+                        [format!("{first} {later}"), format!("{later} {first}")],
+                    );
+                }
+                let status = match query {
+                    Query::Confidence if r.route.is_empty() => {
+                        "I heard the correction firsthand. I can’t verify the handoff."
+                    }
+                    Query::Confidence => "That’s secondhand. I can’t verify the handoff.",
+                    Query::Origin if !r.route.is_empty() => {
+                        "I can’t say who first made the correction."
+                    }
+                    Query::Chain if r.route.len() == 1 => {
+                        "I don’t know who told them. You could ask them directly."
+                    }
+                    _ if r.route.is_empty() => "There was no one in between.",
+                    _ => "That’s as far back as I can trace it.",
+                };
+                let account = if r.retracted {
+                    format!("The correction was withdrawn. The account now is that {detail}.")
+                } else {
+                    format!("The correction was that {detail}.")
+                };
+                response(
+                    REPORT,
+                    vec![r.amended.source?],
+                    [
+                        format!("{how} {status} {account}"),
+                        format!("{how} {account} {status}"),
+                    ],
+                )
+                .or_else(|| {
+                    response(
+                        REPORT,
+                        vec![r.amended.source?],
+                        [format!("{how} {status}"), format!("{status} {how}")],
+                    )
+                })
+            }
             Query::Delivered(person) => {
                 let Some(target) = name(&person, listener, names).filter(|n| *n != listener) else {
                     return response(
@@ -589,20 +777,21 @@ impl Changes {
                 }
                 let detail = r.amended.report.statement(listener);
                 let via = r.amended.via.as_deref();
-                if let Some(sender) = via.filter(|n| {
-                    *n != listener
-                        && r.amended.report == r.prior.report
-                        && r.prior.via.is_none()
-                        && self.history.iter().any(|v| {
-                            v.amended.source == r.prior.source && v.amended.report == r.prior.report
-                        })
-                }) {
-                    return response(REPORT,vec![r.prior.source?,r.amended.source?],[
+                if let (Some(sender), Some(id)) =
+                    (via.filter(|n| *n != listener), self.direct_confirmation(r))
+                {
+                    return response(REPORT,vec![id,r.amended.source?],[
                         format!("You told me that {detail}. {sender} passed on the same correction later."),
                         format!("I heard that {detail} from you first, and then from {sender}."),
                     ]);
                 }
                 let lines = match via {
+                    Some(sender) if sender != listener && r.route.len() > 1 && !r.retracted => [
+                        format!("{sender} told me about the correction. I heard that {detail}."),
+                        format!(
+                            "I heard it from {sender}. They said the correction was that {detail}."
+                        ),
+                    ],
                     Some(sender) if sender != listener => {
                         let which = if r.retracted {
                             "the correction was withdrawn"
@@ -764,6 +953,12 @@ impl Changes {
                 {
                     ids.push(*id);
                     [format!("I passed the correction on to {who}. You’d have to ask which version they believe."),format!("I told {who} what changed. I don’t know if it changed their mind.")]
+                } else if r.route.len() > 1 && r.route.iter().any(|n| n == who) {
+                    let path = r.path(listener);
+                    [
+                        format!("{path} I don’t know which version {who} believes."),
+                        format!("{path} You could ask {who} what they think."),
+                    ]
                 } else if self.listeners(&ids).contains(&who)
                     && r.request
                         .is_none_or(|id| self.listeners(&[id]).contains(&who))
@@ -790,17 +985,32 @@ impl Changes {
                             v.deliveries
                                 .iter()
                                 .find(|(_, n)| n == who)
-                                .map(|(id, _)| (*id, &v.amended))
+                                .map(|(id, _)| (*id, &v.amended, None))
                                 .or_else(|| {
                                     let id = v.amended.source?;
-                                    (self.listeners(&[id]).contains(&who)
+                                    if self.listeners(&[id]).contains(&who)
                                         && v.request
-                                            .is_none_or(|n| self.listeners(&[n]).contains(&who)))
-                                    .then_some((id, &v.amended))
+                                            .is_none_or(|n| self.listeners(&[n]).contains(&who))
+                                    {
+                                        return Some((id, &v.amended, None));
+                                    }
+                                    v.route.iter().any(|n| n == who).then_some((
+                                        id,
+                                        &v.amended,
+                                        Some(v),
+                                    ))
                                 })
                         });
                     let original = self.original(&r.prior);
-                    let (id, entry) = last.unwrap_or((original.source?, original));
+                    let (id, entry, reported) = last.unwrap_or((original.source?, original, None));
+                    if let Some(previous) = reported {
+                        ids.insert(0, id);
+                        let path = previous.path(listener);
+                        return response(REPORT,ids,[
+                            format!("{path} That was the earlier version. I don’t know if {who} heard the latest change or what they believe."),
+                            format!("{path} That only tells me about the earlier version. You could ask {who} what they believe now."),
+                        ]);
+                    }
                     if !self.listeners(&[id]).contains(&who) {
                         return response(
                             REPORT,

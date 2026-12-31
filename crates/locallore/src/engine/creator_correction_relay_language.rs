@@ -1,0 +1,374 @@
+//! Dialogue about the focused amendment. Only a direct request to a single
+//! named recipient is eligible for delivery. The caller resolves the name.
+use super::{questions::label, Engine};
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Query {
+    Relay(String),
+    Old(String),
+    Still(String),
+    Source,
+    Hold,
+}
+
+impl Engine {
+    /// Keep the player's wording and resolve this name against the cast.
+    pub fn correction_relay_target(draft: &str) -> Option<String> {
+        match parse(draft)? {
+            Query::Relay(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// Includes questions about people who needn't join the conversation.
+    pub fn asks_about_correction_relay(draft: &str) -> bool {
+        if parse(draft).is_some() {
+            return true;
+        }
+        // Even a quoted, conditional or declined request must stay in the
+        // current conversation. Letting the general address picker handle it
+        // could reveal the draft to the person the player is discussing.
+        let line = draft.to_lowercase();
+        let words = line
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|word| !word.is_empty())
+            .collect::<Vec<_>>();
+        let mentions_edit = words.contains(&"correction")
+            || words.contains(&"corrected")
+            || words.windows(3).any(|w| w == ["what", "i", "changed"])
+            || words
+                .windows(4)
+                .any(|w| w == ["what", "i", "just", "changed"]);
+        mentions_edit
+            && words.iter().any(|word| {
+                matches!(
+                    *word,
+                    "tell" | "told" | "let" | "pass" | "share" | "relay" | "repeat" | "explain"
+                )
+            })
+    }
+}
+
+fn correction(topic: &str) -> bool {
+    let head = ["my ", "the ", "that ", "this "]
+        .iter()
+        .find_map(|prefix| topic.strip_prefix(prefix))
+        .unwrap_or(topic);
+    matches!(
+        head,
+        "correction" | "corrected version" | "corrected account"
+    ) || matches!(
+        topic,
+        "what i corrected" | "what i changed" | "what i just corrected" | "what i just changed"
+    )
+}
+
+fn recipient(name: &str) -> Option<&str> {
+    if name.split_whitespace().any(|word| {
+        matches!(
+            word,
+            "me" | "you"
+                | "who"
+                | "she"
+                | "he"
+                | "they"
+                | "her"
+                | "him"
+                | "them"
+                | "us"
+                | "everyone"
+                | "anyone"
+                | "nobody"
+                | "someone"
+                | "never"
+                | "unless"
+                | "please"
+                | "then"
+                | "maybe"
+                | "now"
+                | "when"
+                | "too"
+                | "first"
+                | "next"
+        )
+    }) {
+        return None;
+    }
+    label(name)
+}
+
+fn relay(q: &str) -> Option<Query> {
+    let request = [
+        "can you ",
+        "could you ",
+        "would you ",
+        "will you ",
+        "i want you to ",
+    ]
+    .iter()
+    .find_map(|prefix| q.strip_prefix(prefix))
+    .unwrap_or(q);
+    let request = request.strip_prefix("please ").unwrap_or(request);
+    let request = request
+        .strip_suffix(", please")
+        .or_else(|| request.strip_suffix(" please"))
+        .unwrap_or(request);
+    let held = ["don't ", "do not ", "never ", "not "]
+        .iter()
+        .find_map(|prefix| request.strip_prefix(prefix));
+    let delivery = |name| {
+        recipient(name).map(|name| {
+            if held.is_some() {
+                Query::Hold
+            } else {
+                Query::Relay(name.to_owned())
+            }
+        })
+    };
+    let request = held.unwrap_or(request);
+    if let Some(rest) = request.strip_prefix("tell ") {
+        for (index, _) in rest.match_indices(' ') {
+            let topic = &rest[index + 1..];
+            if correction(topic.strip_prefix("about ").unwrap_or(topic)) {
+                return delivery(&rest[..index]);
+            }
+        }
+    }
+    if let Some(rest) = request.strip_prefix("let ") {
+        let (name, topic) = rest.split_once(" know ")?;
+        if correction(topic.strip_prefix("about ").unwrap_or(topic)) {
+            return delivery(name);
+        }
+    }
+    if let Some(rest) = request.strip_prefix("share ") {
+        if let Some((topic, name)) = rest.split_once(" with ") {
+            return correction(topic).then(|| delivery(name))?;
+        }
+    }
+    let (action, name) = request.rsplit_once(" to ")?;
+    let topic = [
+        "pass on ",
+        "pass along ",
+        "pass ",
+        "relay ",
+        "share ",
+        "repeat ",
+        "explain ",
+    ]
+    .iter()
+    .find_map(|prefix| action.strip_prefix(prefix))?;
+    let topic = if action.starts_with("pass ") {
+        topic
+            .strip_suffix(" on")
+            .or_else(|| topic.strip_suffix(" along"))
+            .unwrap_or(topic)
+    } else {
+        topic
+    };
+    if correction(topic) {
+        return delivery(name);
+    }
+    None
+}
+
+fn old_account(text: &str) -> bool {
+    if matches!(
+        text,
+        "what i said before"
+            | "what i said originally"
+            | "what i first said"
+            | "what i originally said"
+    ) {
+        return true;
+    }
+    let Some(version) = ["the ", "my ", "that ", "your "]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+    else {
+        return false;
+    };
+    let Some((age, kind)) = version.split_once(' ') else {
+        return false;
+    };
+    matches!(age, "old" | "original" | "earlier" | "first" | "previous")
+        && matches!(kind, "story" | "account" | "version" | "report")
+}
+
+fn old_report(q: &str, question: bool) -> Option<Query> {
+    let (subject, rest) = q.split_once(" still ")?;
+    let asking = ["does ", "do ", "is ", "are "]
+        .iter()
+        .find_map(|prefix| subject.strip_prefix(prefix));
+    let name = asking.unwrap_or(subject);
+    if !matches!(name, "i" | "you") {
+        recipient(name)?;
+    }
+    let topic = [
+        "believe ",
+        "believes ",
+        "trust ",
+        "trusts ",
+        "buy ",
+        "buys ",
+        "going by ",
+    ]
+    .iter()
+    .find_map(|prefix| rest.strip_prefix(prefix))?;
+    if !old_account(topic) {
+        return None;
+    }
+    if asking.is_some() || question {
+        return Some(Query::Old(name.to_owned()));
+    }
+    Some(Query::Still(name.to_owned()))
+}
+
+pub(super) fn parse(text: &str) -> Option<Query> {
+    if text.len() > 512 || text.contains(['\n', '\r']) {
+        return None;
+    }
+    let line = text
+        .to_lowercase()
+        .replace('’', "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let q = line.trim_end_matches(['?', '.', '!']).trim_end();
+    if let Some(query) = old_report(q, line.ends_with('?')) {
+        return Some(query);
+    }
+    if matches!(q, "who told you that" | "who passed it on to you")
+        || [
+            "who told you ",
+            "who passed on ",
+            "who relayed ",
+            "did you hear ",
+        ]
+        .iter()
+        .any(|prefix| {
+            q.strip_prefix(prefix)
+                .is_some_and(|topic| correction(topic.strip_prefix("about ").unwrap_or(topic)))
+        })
+    {
+        return Some(Query::Source);
+    }
+    relay(q)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_delivery_request_returns_the_single_recipient() {
+        for line in [
+            "Tell Cleo what I corrected.",
+            "Tell Cleo about my correction.",
+            "Can you pass that correction on to Cleo?",
+            "Could you please let Cleo know about the correction?",
+            "Please pass along my correction to Cleo.",
+            "Will you tell Cleo what I just changed, please?",
+            "Share the corrected account with Cleo.",
+            "Relay the corrected version to Cleo.",
+        ] {
+            assert_eq!(
+                Engine::correction_relay_target(line).as_deref(),
+                Some("cleo"),
+                "{line}"
+            );
+            assert!(Engine::asks_about_correction_relay(line));
+        }
+        assert_eq!(
+            Engine::correction_relay_target("  TELL  Val O’Neil what I corrected ! ").as_deref(),
+            Some("val o'neil")
+        );
+    }
+
+    #[test]
+    fn asking_about_an_older_report_or_its_source_does_not_relay_it() {
+        for (line, person) in [
+            ("Does Cleo still believe the old story?", "cleo"),
+            ("Does Fern Vale still trust my first account?", "fern vale"),
+            ("Do you still believe the original version?", "you"),
+            ("Do I still believe the old story?", "i"),
+            ("Cleo still believes the old account?", "cleo"),
+            ("Is Sol still going by what I said before?", "sol"),
+        ] {
+            assert_eq!(parse(line), Some(Query::Old(person.into())), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "Who told you about the correction?",
+            "Who told you that?",
+            "Did you hear my correction?",
+            "Who passed on that correction?",
+        ] {
+            assert_eq!(parse(line), Some(Query::Source), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+    }
+
+    #[test]
+    fn a_report_of_an_old_belief_is_distinct_from_asking_about_it() {
+        for (line, person) in [
+            ("Cleo still believes the old story.", "cleo"),
+            ("I still believe the original version.", "i"),
+            ("Cleo Moss still trusts the first account.", "cleo moss"),
+        ] {
+            assert_eq!(parse(line), Some(Query::Still(person.into())), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+    }
+
+    #[test]
+    fn hold_back_drafts_even_when_a_delivery_verb_names_the_listener() {
+        for line in [
+            "Don't tell Cleo what I corrected.",
+            "Could you not tell Cleo what I corrected?",
+            "Please don’t pass my correction on to Cleo.",
+        ] {
+            assert_eq!(parse(line), Some(Query::Hold), "{line}");
+        }
+        assert!(!Engine::asks_about_correction_relay(
+            "Tell Cleo I changed my mind."
+        ));
+        for line in [
+            "Did you tell Cleo about my correction?",
+            "She said “Tell Cleo what I corrected.”",
+            "Could you tell Cleo what I changed if I agree?",
+            "Should I pass the correction on to Cleo?",
+            "Don't tell Cleo what I corrected.",
+        ] {
+            assert!(Engine::asks_about_correction_relay(line), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+    }
+
+    #[test]
+    fn keep_discussion_qualifications_and_compound_drafts_out_of_delivery() {
+        for line in [
+            "If I tell Cleo what I corrected, will that help?",
+            "Should I tell Cleo about the correction?",
+            "Tell Cleo and Bo what I corrected.",
+            "Tell Cleo about the correction only if Bo is there.",
+            "Pass my correction to Cleo unless Bo is nearby.",
+            "Tell Cleo what I corrected, but keep the rest private.",
+            "Tell Cleo about the first correction.",
+            "Tell Cleo about the correction to the second handoff.",
+            "Tell Cleo what I corrected. Give Bo the drawing.",
+            "Tell Cleo\nwhat I corrected.",
+            "Tell her about my correction.",
+            "Share the drawing with Cleo.",
+            "Does Cleo still believe the old story or the new one?",
+            "Cleo no longer believes the first story.",
+            "If Cleo still believes the old account.",
+            "Cleo and Bo still believe the original report.",
+            "Cleo still believes the original story unless I tell her.",
+            "Who told you about the drawing?",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+        }
+    }
+}

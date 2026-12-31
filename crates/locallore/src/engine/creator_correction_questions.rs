@@ -56,7 +56,7 @@ fn audience(q: &str) -> Option<(Option<&str>, bool, &str)> {
 
 // Keep full names intact for the cast's unique-name check. Reject a second
 // request, a qualified answer, or a clause disguised as an item.
-fn label(s: &str) -> Option<&str> {
+pub(super) fn label(s: &str) -> Option<&str> {
     if s.is_empty() || s.split_whitespace().count() > 4 {
         return None;
     }

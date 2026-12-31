@@ -2262,17 +2262,24 @@ mod tests {
     #[test]
     fn a_denial_does_not_silently_restore_an_edit_or_erase_a_witness() {
         let mut bo = Scene::group_story();
-        bo.changes
-            .heard(4, &BTreeSet::from(["bo".into(), "eli".into()]));
-        bo.say(EDIT, Some((4, &[1])));
+        bo.changes.heard(
+            4,
+            &BTreeSet::from(["player".into(), "bo".into(), "eli".into()]),
+        );
+        assert_eq!(bo.say(EDIT, Some((4, &[1]))).sources, [1]);
         let answer = bo.trace(2, ELI_HEARD);
         assert_eq!(answer.sources, [4]);
         assert!(answer
             .lines
             .iter()
             .all(|s| s.contains("Eli Fen heard the correction with me")));
-        bo.audience(7, false);
-        bo.say("I take back my correction.", Some((7, &[4])));
+        bo.changes
+            .heard(7, &BTreeSet::from(["player".into(), "bo".into()]));
+        assert_eq!(
+            bo.say("I take back my correction.", Some((7, &[4])))
+                .sources,
+            [4]
+        );
         let denial = bo.trace(2, "I haven’t taken it back.");
         assert_eq!(denial.sources, [7]);
         assert!(denial

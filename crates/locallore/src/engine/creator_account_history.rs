@@ -20,6 +20,8 @@ struct Account<R = Report> {
     // utterance will both cite that single statement on subsequent turns.
     source: Option<u64>,
     direct: bool,
+    // An intermediary is distinct from the teller of the original account.
+    via: Option<String>,
 }
 
 fn oppose(one: &str, other: &str) -> bool {
@@ -139,6 +141,7 @@ impl<R: Version> History<R> {
             report,
             source,
             direct,
+            via: None,
         });
     }
 

@@ -109,6 +109,12 @@ impl Entry {
             } else {
                 format!("I saw that {what}.")
             }
+        } else if let Some(via) = self.via.as_deref() {
+            if via == listener {
+                format!("I passed on the correction that {what}.")
+            } else {
+                format!("{via} passed on the correction that {what}.")
+            }
         } else if claim.teller == "you" {
             format!("You said {what}.")
         } else if claim.teller == listener {
@@ -123,6 +129,8 @@ fn contrast(pair: &Pair<'_, ObjectClaim>, listener: &str) -> String {
     let [a, b] = pair.0;
     if a.direct
         || b.direct
+        || a.via.is_some()
+        || b.via.is_some()
         || a.report.teller == listener
         || b.report.teller == listener
         || a.report.teller == "you"
@@ -258,7 +266,9 @@ impl Accounts {
         if entry.direct {
             return response(REPORT, ids, [line.clone(), format!("{line} I was there.")]);
         }
-        let note = if saw && name != listener {
+        let note = if entry.via.is_some() {
+            "I can’t tell you who saw it happen.".into()
+        } else if saw && name != listener {
             format!("I don’t know whether {name} saw it happen.")
         } else {
             "I only know that version through you.".into()
@@ -407,6 +417,8 @@ fn answer(
             "That’s what I can vouch for."
         } else if matches!(intent, Some(Intent::Recall)) {
             "That’s the only account I have here."
+        } else if latest.via.is_some() {
+            "I can’t confirm it firsthand."
         } else if asking {
             "I only know that version through you."
         } else {
@@ -637,6 +649,17 @@ pub(super) fn resolve(
     {
         return None;
     }
+    // Only an explicit command can ask a speaker to draw on their own
+    // account. Never use this private projection for an ordinary group reply.
+    let relay = Engine::correction_relay_target(draft);
+    let recipients = audience;
+    let private;
+    let audience = if relay.is_some() {
+        private = BTreeSet::from([speaker.to_owned()]);
+        &private
+    } else {
+        audience
+    };
     let mut h = Accounts::default();
     let mut trail = handoffs::Trail::default();
     let mut changes = corrections::Changes::for_engine(engine);
@@ -682,7 +705,33 @@ pub(super) fn resolve(
         };
         let group = turn.events()[0].witnesses().len() > 2;
         changes.heard(id, turn.events()[0].witnesses());
-        if let Some(claims) = transfers(words, &actor.name, names, prior, group) {
+        if let Some(to) = Engine::correction_relay_target(words) {
+            changes.reset(&mut trail);
+            let events = turn.events();
+            let heard = events[0].witnesses();
+            if last.title == REPORT
+                && change.gameplay.len() == 1
+                && last.kind == CreatorGameplayKind::Lead
+                && last.source == events[1].sequence()
+                && heard.len() == 3
+                && heard.contains(&engine.seed.player)
+                && events.iter().all(|event| event.witnesses() == heard)
+                && matches!(events[2].outcome(), Effect::Said(answer) if answer.text==last.detail)
+            {
+                if let Some(source) = last.agreement.filter(|s| *s < id) {
+                    changes.receive(
+                        &mut trail,
+                        &mut h,
+                        &actor.name,
+                        names,
+                        &to,
+                        id,
+                        source,
+                        &last.detail,
+                    );
+                }
+            }
+        } else if let Some(claims) = transfers(words, &actor.name, names, prior, group) {
             changes.reset(&mut trail);
             for (i, report) in claims.into_iter().enumerate() {
                 let ordered = i > 0 || object_language::timed(words);
@@ -734,6 +783,9 @@ pub(super) fn resolve(
             prior_speaker = Some(respondent);
             h.continuing = speaker == respondent;
         }
+    }
+    if let Some(to) = relay {
+        return changes.relay(&trail, &h, listener, names, &to, recipients);
     }
     let adjacent = h.continuing;
     let timed = timed.or_else(|| {
@@ -823,7 +875,13 @@ pub(super) fn resolve(
         {
             if let Some(pair) = h.pair() {
                 let [a, b] = pair.0;
-                let lines = if a.direct || b.direct {
+                let lines = if a.via.is_some() || b.via.is_some() {
+                    let versions = contrast(&pair, listener);
+                    [
+                        format!("{versions} Which account do you trust?"),
+                        format!("{versions} I’d keep the two accounts separate."),
+                    ]
+                } else if a.direct || b.direct {
                     let (direct, other) = if a.direct { (a, b) } else { (b, a) };
                     let seen = direct.account(listener);
                     let name = &other.report.teller;

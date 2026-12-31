@@ -591,8 +591,9 @@ pub(super) fn resolve(
     speaker: &str,
     audience: &BTreeSet<String>,
     draft: &str,
+    submitted: Option<&str>,
 ) -> Option<AccountComparison> {
-    if !audience.contains(speaker) {
+    if !audience.contains(speaker) || draft.trim().is_empty() {
         return None;
     }
     let listener = &engine.state.actors.get(speaker)?.name;
@@ -613,6 +614,7 @@ pub(super) fn resolve(
             listener,
             &names,
             intent.as_ref(),
+            submitted,
         ) {
             return Some(answer);
         }

@@ -290,11 +290,16 @@ export function AccountExchanges({ exchange, scope }: { exchange: CreatorExchang
                 const action = effects.find(g => g.source === event && g.division?.step === "perform")?.division;
                 const choice = effects.some(g => g.title === "Player judgment" && g.kind === "lead");
                 const actionRecord = recordedAction(turn, event);
-                const spoken = action ?? correctionReply(turn, event);
+                const personal = turn.reply && turn.creator?.source === event && effects.some(g =>
+                    g.source === event && g.kind === "shared" && g.title === "In their own words");
+                const reported = personal ? { speaker: turn.actor.name, answer: turn.response } : correctionReply(turn, event);
+                const spoken = action ?? reported;
                 const label = actionRecord?.label ?? (spoken ? spoken.speaker + "’s reply" :
                     choice ? "your decision" : "your account");
-                const line = actionRecord?.detail ??
-                    accountExcerpt(spoken ? spoken.answer : historyWords(scope, history.playerId, turn, ""));
+                // A short correction can put the recipient in the middle of
+                // the sentence. Let it wrap instead of cutting out the name.
+                const line = actionRecord?.detail ?? reported?.answer ??
+                    accountExcerpt(action ? action.answer : historyWords(scope, history.playerId, turn, ""));
                 return (
                     <button type="button" key={turn.after} className="sheet-source authored-account-source"
                         data-reader-source={turn.after}
@@ -349,7 +354,8 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
     const comparison = latest.creator?.gameplay?.at(-1);
     if (history && latest.reply && comparison?.kind === "lead" && comparison.title === "Accounts differ" &&
         comparison.detail === latest.response && comparison.source === latest.creator?.source &&
-        !/^who (?:said what|told you what)\??$/iu.test(latest.input.trim())) {
+        comparison.detail.includes("passed on the correction") &&
+        !/^who (?:said what|told you what)\??$/iu.test(playerWords(latest, "").trim())) {
         const accounts = accountExchanges(history, latest);
         if (accounts.length > 1 && accounts.some(({ turn, event }) => correctionReply(turn, event))) {
             return (

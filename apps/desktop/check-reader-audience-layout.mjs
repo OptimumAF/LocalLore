@@ -467,7 +467,7 @@ try {
         }
         await page.keyboard.press("Enter");
         assert.equal(await page.evaluate(() => window.opened), 21);
-        const forwarded = "The correction I heard was that I handed it to Bo. I heard this from Pip.";
+        const forwarded = "The correction I heard was that I handed the swatch to Bo Wren. I heard this from Pip Arden.";
         const response = "Sol, remember the earlier version? " + forwarded;
         const messenger = { input: "Tell Sol what Pip told you.", response, gameplay: {
             title: "Account reported", kind: "lead", detail: response, agreement: 7,

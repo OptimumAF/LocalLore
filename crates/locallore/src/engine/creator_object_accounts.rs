@@ -718,6 +718,60 @@ fn resume_topic(
     answer
 }
 
+fn asks_preference(words: &str) -> bool {
+    let text = normalized(words);
+    [
+        "what do you like about ",
+        "what do you dislike about ",
+        "how do you feel about ",
+    ]
+    .iter()
+    .any(|prefix| text.starts_with(prefix))
+}
+
+fn asks_source(words: &str) -> bool {
+    matches!(
+        normalized(words).trim_end_matches(['?', '.', '!']),
+        "who told you that" | "who told you" | "where did you hear that"
+    )
+}
+
+// A previously accepted comparison can have older wording. Regenerate
+// only the same audience's contrast for the same two linked exchanges.
+// New previews always use the route-aware wording.
+fn account_wording(
+    mut reply: AccountComparison,
+    h: &Accounts,
+    listener: &str,
+    submitted: Option<&str>,
+) -> AccountComparison {
+    let Some(line) = submitted else { return reply };
+    if reply.lines.iter().any(|s| s == line) {
+        return reply;
+    }
+    if reply.title == CONTRAST {
+        if let Some(pair) = h.pair().filter(|p| p.sources() == reply.sources) {
+            let summary = contrast(&pair, listener);
+            let old = [
+                format!("{summary} Which account do you trust?"),
+                format!("{summary} I can’t say which version is right."),
+            ];
+            if old.iter().all(|s| s.len() <= 320) && old.iter().any(|s| s == line) {
+                reply.lines = old;
+            }
+        }
+    } else if reply.title == REPORT {
+        if let Some(prefix) = reply.lines[0].strip_suffix(" I thought you meant me.") {
+            let old = format!("{prefix} I had me down as the recipient.");
+            if old == line && old.len() <= 320 {
+                reply.lines[0] = old;
+            }
+        }
+    }
+    reply
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve(
     engine: &Engine,
     speaker: &str,
@@ -726,6 +780,7 @@ pub(super) fn resolve(
     listener: &str,
     names: &[&str],
     intent: Option<&Intent>,
+    submitted: Option<&str>,
 ) -> Option<AccountComparison> {
     if draft.len() > 512 || draft.contains(['\n', '\r']) {
         return None;
@@ -778,6 +833,7 @@ pub(super) fn resolve(
     let mut changes = corrections::Changes::for_engine(engine);
     let mut prior_speaker = None;
     let mut recent_topic = false;
+    let mut preference = None;
     let follow_up = corrections::needs_recent_message(&text);
     for turn in engine.receipts() {
         if follow_up {
@@ -787,6 +843,18 @@ pub(super) fn resolve(
                 turn.events().iter().map(|e| e.witnesses()),
             );
         }
+        // Unheard turns cannot displace a private conversation. A visible
+        // change of subject ends the reference even in a different group.
+        let prior_preference = if preference.is_some()
+            && turn
+                .events()
+                .iter()
+                .any(|e| e.witnesses().contains(speaker))
+        {
+            preference.take()
+        } else {
+            None
+        };
         let previous = prior_speaker.take();
         h.continuing = false;
         for (id, direct) in object_evidence::witnessed(engine, turn, speaker, audience) {
@@ -816,6 +884,22 @@ pub(super) fn resolve(
         let Some(actor) = engine.state.actors.get(respondent) else {
             continue;
         };
+        if last.title == "In their own words"
+            && respondent == speaker
+            && last.kind == CreatorGameplayKind::Shared
+            && last.source == turn.events()[1].sequence()
+            && asks_preference(words)
+        {
+            preference = Some(last.source);
+            continue;
+        }
+        if prior_preference.is_some()
+            && last.title == REPORT
+            && last.agreement == prior_preference
+            && asks_source(words)
+        {
+            continue;
+        }
         let scoped = matches!(last.title.as_str(), REPORT | CONTRAST | DECISION | MEMORY);
         if !scoped && !matches!(last.title.as_str(), "Player claim" | "Player report") {
             continue;
@@ -953,6 +1037,16 @@ pub(super) fn resolve(
             .check_recent(&h, draft)
             .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
     }
+    if let Some(id) = preference.filter(|_| asks_source(draft)) {
+        return response(
+            REPORT,
+            vec![id],
+            [
+                "That was my own opinion. I was speaking for myself.".into(),
+                "That’s how I feel about it. I wasn’t quoting anyone.".into(),
+            ],
+        );
+    }
     if follow_up && !recent_topic {
         return None;
     }
@@ -1027,7 +1121,10 @@ pub(super) fn resolve(
         audience.len() > 1,
         None,
     ) {
-        return Some(reply);
+        if reply.title == CONTRAST && !corrections::earlier_contrast(draft) {
+            return Some(reply);
+        }
+        return Some(account_wording(reply, &h, listener, submitted));
     }
     // Possession is historical evidence. Even direct observation that a
     // person held an object cannot answer an ownership question.
@@ -1340,6 +1437,55 @@ mod object_account_tests {
             )
             .unwrap();
         assert_eq!(follow.sources, [4]);
+    }
+
+    #[test]
+    fn older_comparisons_require_the_same_pair_and_exact_words() {
+        let mut h = Accounts::default();
+        h.add(claim(0, Owner(CAST[0].into())), Some(1), false);
+        h.add(claim(2, Owner(CAST[2].into())), Some(4), false);
+        let pair = h.pair().unwrap();
+        assert!(corrections::earlier_contrast("Who told whom?"));
+        assert!(!corrections::earlier_contrast("Who said what?"));
+        let old = format!("{} Which account do you trust?", contrast(&pair, LISTENER));
+        let current =
+            response(CONTRAST, pair.sources(), ["First".into(), "Second".into()]).unwrap();
+        let restored = account_wording(current.clone(), &h, LISTENER, Some(&old));
+        assert_eq!(restored.lines[0], old);
+        assert_eq!(restored.sources, [1, 4]);
+        assert_eq!(
+            account_wording(current.clone(), &h, LISTENER, None),
+            current
+        );
+        assert_eq!(
+            account_wording(
+                current.clone(),
+                &h,
+                LISTENER,
+                Some("Which account do you trust?")
+            ),
+            current
+        );
+        let mut different = current;
+        different.sources = vec![4, 7];
+        assert_eq!(
+            account_wording(different.clone(), &h, LISTENER, Some(&old)),
+            different
+        );
+        let old = "So you’re saying Jo received it. I had me down as the recipient.";
+        let amended = response(
+            REPORT,
+            vec![1],
+            [
+                "So you’re saying Jo received it. I thought you meant me.".into(),
+                "Other".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            account_wording(amended, &h, LISTENER, Some(old)).lines[0],
+            old
+        );
     }
 
     #[test]

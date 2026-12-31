@@ -136,6 +136,16 @@ pub(super) fn needs_recent_message(text: &str) -> bool {
         )
 }
 
+// Only these existing questions used to receive a generic contrast.
+pub(super) fn earlier_contrast(text: &str) -> bool {
+    use relay_language::Query;
+    match relay_language::parse(text) {
+        Some(Query::Source | Query::Chain | Query::Confidence | Query::Origin) => true,
+        Some(Query::Old(label)) => label == "you",
+        _ => false,
+    }
+}
+
 pub(super) fn relevant(text: &str) -> bool {
     recall(text)
         || questions::parse(text).is_some()
@@ -764,7 +774,11 @@ impl Changes {
                 let now = target(to,listener);
                 [
                     if !in_focus && now == "you" {
-                        format!("So you’re saying {new}. I had {earlier} down as the recipient.")
+                        if earlier == "me" {
+                            format!("So you’re saying {new}. I thought you meant me.")
+                        } else {
+                            format!("So you’re saying {new}. I had {earlier} down as the recipient.")
+                        }
                     } else {
                         format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}.")
                     },

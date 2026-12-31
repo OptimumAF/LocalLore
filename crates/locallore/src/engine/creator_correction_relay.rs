@@ -208,6 +208,26 @@ impl Revision {
 }
 
 impl Changes {
+    // A matching retelling adds a source. It doesn't erase hearing the
+    // edit directly, even if more than one messenger repeats it. Stop at
+    // a different version, including a retraction with the same wording.
+    pub(super) fn direct_confirmation(&self, r: &Revision) -> Option<u64> {
+        let mut prior = &r.prior;
+        for earlier in self.history.iter().rev() {
+            if earlier.amended.source != prior.source || earlier.amended.report != prior.report {
+                continue;
+            }
+            if earlier.amended.report != r.amended.report || earlier.retracted != r.retracted {
+                return None;
+            }
+            if earlier.amended.via.is_none() {
+                return earlier.amended.source;
+            }
+            prior = &earlier.prior;
+        }
+        None
+    }
+
     fn current<'a>(&'a self, h: &Accounts) -> Option<&'a Revision> {
         let key = h.focus.as_ref().filter(|k| k.0 == "handoff")?;
         let versions = h.topics.get(key)?;
@@ -623,6 +643,26 @@ impl Changes {
                 };
                 let detail = r.amended.report.statement(listener);
                 let how = r.path(listener);
+                if let (Some(sender), Some(id)) = (
+                    r.amended.via.as_deref().filter(|n| *n != listener),
+                    self.direct_confirmation(r),
+                ) {
+                    let later = if r.route.len() == 1 {
+                        format!("{sender} passed the same account on to me later.")
+                    } else {
+                        how
+                    };
+                    let first = if matches!(query, Query::Confidence) {
+                        "You told me firsthand. I can’t verify the handoff itself."
+                    } else {
+                        "You told me directly before I heard it from anyone else."
+                    };
+                    return response(
+                        REPORT,
+                        vec![id, r.amended.source?],
+                        [format!("{first} {later}"), format!("{later} {first}")],
+                    );
+                }
                 let status = match query {
                     Query::Confidence if r.route.is_empty() => {
                         "I heard the correction firsthand. I can’t verify the handoff."
@@ -737,15 +777,10 @@ impl Changes {
                 }
                 let detail = r.amended.report.statement(listener);
                 let via = r.amended.via.as_deref();
-                if let Some(sender) = via.filter(|n| {
-                    *n != listener
-                        && r.amended.report == r.prior.report
-                        && r.prior.via.is_none()
-                        && self.history.iter().any(|v| {
-                            v.amended.source == r.prior.source && v.amended.report == r.prior.report
-                        })
-                }) {
-                    return response(REPORT,vec![r.prior.source?,r.amended.source?],[
+                if let (Some(sender), Some(id)) =
+                    (via.filter(|n| *n != listener), self.direct_confirmation(r))
+                {
+                    return response(REPORT,vec![id,r.amended.source?],[
                         format!("You told me that {detail}. {sender} passed on the same correction later."),
                         format!("I heard that {detail} from you first, and then from {sender}."),
                     ]);
@@ -950,17 +985,32 @@ impl Changes {
                             v.deliveries
                                 .iter()
                                 .find(|(_, n)| n == who)
-                                .map(|(id, _)| (*id, &v.amended))
+                                .map(|(id, _)| (*id, &v.amended, None))
                                 .or_else(|| {
                                     let id = v.amended.source?;
-                                    (self.listeners(&[id]).contains(&who)
+                                    if self.listeners(&[id]).contains(&who)
                                         && v.request
-                                            .is_none_or(|n| self.listeners(&[n]).contains(&who)))
-                                    .then_some((id, &v.amended))
+                                            .is_none_or(|n| self.listeners(&[n]).contains(&who))
+                                    {
+                                        return Some((id, &v.amended, None));
+                                    }
+                                    v.route.iter().any(|n| n == who).then_some((
+                                        id,
+                                        &v.amended,
+                                        Some(v),
+                                    ))
                                 })
                         });
                     let original = self.original(&r.prior);
-                    let (id, entry) = last.unwrap_or((original.source?, original));
+                    let (id, entry, reported) = last.unwrap_or((original.source?, original, None));
+                    if let Some(previous) = reported {
+                        ids.insert(0, id);
+                        let path = previous.path(listener);
+                        return response(REPORT,ids,[
+                            format!("{path} That was the earlier version. I don’t know if {who} heard the latest change or what they believe."),
+                            format!("{path} That only tells me about the earlier version. You could ask {who} what they believe now."),
+                        ]);
+                    }
                     if !self.listeners(&[id]).contains(&who) {
                         return response(
                             REPORT,

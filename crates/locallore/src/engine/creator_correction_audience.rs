@@ -192,11 +192,8 @@ impl Changes {
                     .is_some_and(|p| !recipients.contains(&p) && !rev.route.iter().any(|n| n == p))
                 {
                     "I don’t know if they heard it elsewhere.".to_owned()
-                } else if rev.amended.report == rev.prior.report
-                    && rev.prior.via.is_none()
-                    && self.history.iter().any(|r| same(&r.amended, &rev.prior))
-                {
-                    links.insert(0, rev.prior.source?);
+                } else if let Some(id) = self.direct_confirmation(rev) {
+                    links.insert(0, id);
                     "You’d already told me the same thing.".to_owned()
                 } else {
                     "That was a separate conversation.".to_owned()

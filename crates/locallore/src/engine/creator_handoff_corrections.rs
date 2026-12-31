@@ -1212,6 +1212,18 @@ mod tests {
         let mut c = Scene::shared();
         c.private_cleo_edit(EDIT);
         c.deliver(10, 1, &s.relay().lines[1]).unwrap();
+        for q in [
+            "Did you hear it firsthand?",
+            "Who first corrected that?",
+            "Who told whom?",
+        ] {
+            let answer = c.ask_cleo(q);
+            assert_eq!(answer.sources, [7, 10]);
+            assert!(answer.lines.iter().all(|l| l.contains("You told me")
+                && l.contains("Bo Wren")
+                && !l.contains("secondhand")
+                && !l.contains("can’t say")));
+        }
         for q in [SOURCE, "Who heard the correction?"] {
             let heard = c.ask_cleo(q);
             assert_eq!(heard.sources, [7, 10]);
@@ -1500,6 +1512,27 @@ mod tests {
         bo.say("Undo that correction.", Some((13, &[4])));
         cleo.message(2, 0, 16, SEND, &bo.relay().lines[1]).unwrap();
         assert_eq!(eli.trace(1, "Who told whom?").sources, [10]);
+        let private = cleo.send_to(0, 1, ANON);
+        let mut other = Scene::group_story();
+        other.message(0, 1, 10, FORWARD, &pass.lines[0]).unwrap();
+        other.message(0, 1, 19, ANON, &private.lines[1]).unwrap();
+        let before = other.trace(1, "Does Bo still believe the old story?");
+        assert_eq!(before.sources, [10, 19]);
+        assert!(before
+            .lines
+            .iter()
+            .all(|l| l.contains("from Bo Wren") && !l.contains("missed") && l.contains("earlier")));
+        for q in ["Who told whom?", "Did Bo hear the correction?", SOURCE] {
+            let current = other.trace(1, q);
+            assert_eq!(current.sources, [19]);
+            assert!(current
+                .lines
+                .iter()
+                .all(|l| !l.contains("Bo Wren") && l.contains("Cleo Moss")));
+        }
+        let prior = other.trace(1, "Who heard my first correction?");
+        assert_eq!(prior.sources, [10]);
+        assert!(prior.lines.iter().all(|l| l.contains("from Bo Wren")));
         let undo = cleo.send_to(0, 1, FORWARD);
         assert_eq!(undo.sources, [1]);
         eli.message(0, 1, 19, FORWARD, &undo.lines[1]).unwrap();

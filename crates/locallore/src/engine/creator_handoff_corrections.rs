@@ -35,6 +35,9 @@ struct Revision {
 #[derive(Default)]
 pub(super) struct Changes {
     history: Vec<Revision>,
+    // A recipient can have a private amendment and a different shared
+    // retelling of the same original. Keep both in their private view.
+    competing: BTreeMap<u64, u64>,
     // A player's report of a belief is not the character's own testimony.
     beliefs: Vec<relay::BeliefReport>,
     // Keep the numbering the player used in the original group, even
@@ -158,6 +161,16 @@ impl Changes {
         };
         if self.shared(entry, group) {
             return Some(entry);
+        }
+        // The other leg entry already supplies the shared version. Do not
+        // also reconstruct the common ancestor as a second group account.
+        if entry
+            .source
+            .and_then(|id| self.competing.get(&id))
+            .and_then(|id| self.audiences.get(id))
+            .is_some_and(|seen| group.is_subset(seen))
+        {
+            return None;
         }
         for earlier in self.history.iter().rev() {
             if earlier.amended.source == entry.source && earlier.amended.report == entry.report {
@@ -1011,6 +1024,186 @@ mod tests {
             .iter()
             .all(|s| s.contains("withdrawn")));
         assert_eq!(c.ask_cleo(LAST).sources, [7]);
+    }
+
+    impl Scene {
+        fn private_cleo_edit(&mut self, edit: &str) {
+            self.changes
+                .heard(7, &BTreeSet::from(["cleo".into(), "player".into()]));
+            let reply = self
+                .changes
+                .discuss(
+                    &mut self.trail,
+                    &mut self.accounts,
+                    edit,
+                    true,
+                    NAMES[0],
+                    NAMES,
+                    false,
+                    Some((7, &[1])),
+                )
+                .unwrap();
+            assert_eq!(reply.sources, [1]);
+        }
+    }
+
+    #[test]
+    fn independent_corrections_coexist_until_the_player_decides() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let mut c = Scene::shared();
+        c.private_cleo_edit("No, I meant me, not Eli.");
+        let relay = s.relay();
+        s.deliver(10, 1, &relay.lines[0]).unwrap();
+        c.deliver(10, 1, &relay.lines[0]).unwrap();
+        for q in [FIRST, SOURCE, "Do you still believe the original story?"] {
+            let competing = c.ask_cleo(q);
+            assert_eq!(competing.title, CONTRAST);
+            assert_eq!(competing.sources, [7, 10]);
+            assert!(competing
+                .lines
+                .iter()
+                .all(|l| l.contains("Bo Wren") && l.contains("to you")));
+        }
+        let stance = parse("I believe Bo.", NAMES[0], NAMES);
+        let choice = c
+            .accounts
+            .stance(stance.as_ref(), "I believe Bo.", NAMES[0], NAMES)
+            .unwrap();
+        let reply = answer(
+            &c.accounts,
+            NAMES[0],
+            stance.as_ref(),
+            Some(choice),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(reply.sources, [7, 10]);
+        assert!(reply.lines.iter().all(|s| s.contains("Bo Wren")));
+        // Replaying a joint question includes only the relay, not the
+        // private correction nor the stale common original.
+        c.audience(13, true);
+        let shared = c.say(FIRST, Some((13, &[10])));
+        assert_eq!(shared.sources, [10]);
+        assert_eq!(c.ask_cleo(FIRST).sources, [7, 10]);
+        s.audience(16, false);
+        s.say("I meant Eli instead of Bo.", Some((16, &[4])));
+        let again = s.relay();
+        c.deliver(19, 1, &again.lines[1]).unwrap();
+        assert_eq!(c.ask_cleo(FIRST).sources, [7, 19]);
+    }
+
+    #[test]
+    fn matching_private_revisions_are_not_a_delivery_to_oneself() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let mut c = Scene::shared();
+        c.private_cleo_edit(EDIT);
+        c.deliver(10, 1, &s.relay().lines[1]).unwrap();
+        for q in [SOURCE, "Who heard the correction?"] {
+            let heard = c.ask_cleo(q);
+            assert_eq!(heard.sources, [7, 10]);
+            assert!(heard
+                .lines
+                .iter()
+                .all(|l| l.contains("Bo Wren") && !l.contains("to Cleo Moss")));
+        }
+        assert_eq!(c.ask_cleo(FIRST).sources, [10]);
+    }
+
+    #[test]
+    fn an_update_to_a_shared_revision_advances_both_views() {
+        let mut s = Scene::shared();
+        let mut c = Scene::shared();
+        for view in [&mut s, &mut c] {
+            view.audience(4, true);
+            view.say(EDIT, Some((4, &[1])));
+        }
+        s.audience(7, false);
+        s.say("I meant Eli instead of Bo.", Some((7, &[4])));
+        let relay = s.relay();
+        c.deliver(10, 1, &relay.lines[0]).unwrap();
+        assert_eq!(c.ask_cleo(FIRST).sources, [10]);
+        assert_eq!(c.ask_cleo(SOURCE).sources, [10]);
+        assert_eq!(c.ask_cleo("Who heard my first correction?").sources, [4]);
+    }
+
+    #[test]
+    fn a_recipient_can_pass_the_correction_on_without_exposing_the_first_relay() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let mut c = Scene::shared();
+        c.deliver(7, 1, &s.relay().lines[1]).unwrap();
+        c.changes.cast.insert("eli".into(), NAMES[1].into());
+        c.changes
+            .audiences
+            .get_mut(&1)
+            .unwrap()
+            .insert("eli".into());
+        let group = BTreeSet::from(["cleo".to_owned(), "eli".to_owned()]);
+        let second = c
+            .changes
+            .relay(&c.trail, &c.accounts, NAMES[0], NAMES, "eli", &group)
+            .unwrap();
+        assert_eq!(second.sources, [1]);
+        let mut witnessed = group;
+        witnessed.insert("player".into());
+        c.changes.heard(10, &witnessed);
+        c.changes
+            .receive(
+                &mut c.trail,
+                &mut c.accounts,
+                NAMES[0],
+                NAMES,
+                "eli",
+                10,
+                1,
+                &second.lines[0],
+            )
+            .unwrap();
+        for q in ["Who heard that correction?", "Did Eli hear my correction?"] {
+            let reply = c.ask_cleo(q);
+            assert_eq!(reply.sources, [7, 10]);
+            assert!(reply
+                .lines
+                .iter()
+                .all(|line| line.contains("Bo Wren") && line.contains("Eli Fen")));
+        }
+        let mut eli = Scene::shared();
+        eli.changes.cast = c.changes.cast.clone();
+        eli.changes.heard(1, &witnessed);
+        eli.changes.heard(10, &witnessed);
+        eli.changes
+            .receive(
+                &mut eli.trail,
+                &mut eli.accounts,
+                NAMES[0],
+                NAMES,
+                "eli",
+                10,
+                1,
+                &second.lines[0],
+            )
+            .unwrap();
+        let report = eli
+            .changes
+            .discuss(
+                &mut eli.trail,
+                &mut eli.accounts,
+                SOURCE,
+                true,
+                NAMES[1],
+                NAMES,
+                false,
+                None,
+            )
+            .unwrap();
+        assert_eq!(report.sources, [10]);
+        assert!(report.lines.iter().all(|line| line.contains("Cleo Moss")));
     }
 
     #[test]

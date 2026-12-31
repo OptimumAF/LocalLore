@@ -190,11 +190,25 @@ impl<R: Version> Pair<'_, R> {
         ids
     }
 
+    // Two private corrections can name the same original storyteller.
+    // A preference then needs to distinguish the later messenger.
+    fn attributed_to<'b>(&self, entry: &'b Account<R>) -> &'b str {
+        let teller = entry.report.teller();
+        if self.0[0].report.teller() == self.0[1].report.teller() {
+            entry.via.as_deref().unwrap_or(teller)
+        } else {
+            teller
+        }
+    }
+
     fn by(&self, person: &str) -> Option<&Account<R>> {
-        self.0
+        let mut matches = self
+            .0
             .iter()
             .copied()
-            .find(|entry| entry.report.teller() == person)
+            .filter(|entry| self.attributed_to(entry) == person);
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
     }
 }
 

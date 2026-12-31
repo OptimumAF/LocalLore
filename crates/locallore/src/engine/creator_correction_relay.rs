@@ -319,7 +319,11 @@ impl Changes {
             for (i, leg) in legs.iter().enumerate() {
                 for (j, entry) in leg.iter().enumerate() {
                     let old = self.original(entry);
-                    if old.source != Some(source) || old.direct || !self.shared(old, group) {
+                    if old.source != Some(source)
+                        || old.direct
+                        || !self.shared(old, group)
+                        || self.version_for(entry, Some(group)).is_none()
+                    {
                         continue;
                     }
                     if let Some((report, undo)) = delivered(old, sender, to, names, detail) {
@@ -334,10 +338,15 @@ impl Changes {
         let (item, i, j, report, retracted) = found.pop()?;
         let leg = &mut trail.items.get_mut(&item)?[i];
         let prior = &leg[j];
+        // A messenger who missed a private revision cannot supersede it.
+        // Anchor their retelling to the last version they both heard. If
+        // that revision was shared, it is a normal update, not a dispute.
+        let independent = !self.listeners(&[prior.source?]).contains(&sender);
         // The sender's own projection keeps the private amendment and its
         // original audience. A listener who missed it gets a new source.
         if let Some(rev) = self.history.iter_mut().rev().find(|r| {
-            r.amended.source == prior.source
+            !independent
+                && r.amended.source == prior.source
                 && r.amended.report == report
                 && prior.report == report
                 && r.retracted == retracted
@@ -350,7 +359,13 @@ impl Changes {
                 direct: false,
                 via: Some(sender.to_owned()),
             };
-            let prior = leg.remove(j);
+            let prior = if independent && prior.report != amended.report {
+                let shared = self.version_for(prior, Some(group))?.clone();
+                self.competing.insert(prior.source?, id);
+                shared
+            } else {
+                leg.remove(j)
+            };
             leg.push(amended.clone());
             self.history.push(Revision {
                 prior,
@@ -452,6 +467,22 @@ impl Changes {
     ) -> Option<AccountComparison> {
         let query = relay_language::parse(text)?;
         let rev = self.current(h);
+        if matches!(&query, Query::Source) || matches!(&query,Query::Old(who) if who=="you") {
+            if let Some(pair) = h.pair().filter(|p| {
+                p.0.iter()
+                    .any(|e| e.source.is_some_and(|id| self.competing.contains_key(&id)))
+            }) {
+                let summary = contrast(&pair, listener);
+                return response(
+                    CONTRAST,
+                    pair.sources(),
+                    [
+                        format!("{summary} Which account do you trust?"),
+                        format!("{summary} I can’t say which version is right."),
+                    ],
+                );
+            }
+        }
         match query {
             Query::Relay(_) => None,
             Query::Still(ref person) | Query::Updated(ref person) => {
@@ -505,6 +536,19 @@ impl Changes {
                 }
                 let detail = r.amended.report.statement(listener);
                 let via = r.amended.via.as_deref();
+                if let Some(sender) = via.filter(|n| {
+                    *n != listener
+                        && r.amended.report == r.prior.report
+                        && r.prior.via.is_none()
+                        && self.history.iter().any(|v| {
+                            v.amended.source == r.prior.source && v.amended.report == r.prior.report
+                        })
+                }) {
+                    return response(REPORT,vec![r.prior.source?,r.amended.source?],[
+                        format!("You told me that {detail}. {sender} passed on the same correction later."),
+                        format!("I heard that {detail} from you first, and then from {sender}."),
+                    ]);
+                }
                 let lines = match via {
                     Some(sender) if sender != listener => {
                         let which = if r.retracted {

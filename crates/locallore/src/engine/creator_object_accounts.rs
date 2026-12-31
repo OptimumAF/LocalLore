@@ -297,7 +297,7 @@ impl Accounts {
                 let fact =
                     object_language::preference(words, listener, names, &self.latest()?.report)?;
                 let chosen = pair.0.into_iter().find(|a| a.report.fact == fact)?;
-                return Some(Judgment::ByContent(chosen.report.teller.clone()));
+                return Some(Judgment::ByContent(pair.attributed_to(chosen).to_owned()));
             }
             _ => return None,
         };
@@ -388,12 +388,34 @@ fn answer(
                 if let Some(id) = witness.source.filter(|id| !sources.contains(id)) {
                     sources.insert(0, id);
                 }
+                if let Some(indirect) = same.0.iter().find(|e| e.via.is_some()) {
+                    let relayed = indirect.account(listener);
+                    return response(
+                        REPORT,
+                        sources,
+                        [
+                            format!("{line} {relayed} That matches what I saw."),
+                            format!("{relayed} I saw the same thing. {line}"),
+                        ],
+                    );
+                }
                 return response(
                     REPORT,
                     sources,
                     [
                         format!("{line} That matches what you told me."),
                         format!("That fits what I saw. {line}"),
+                    ],
+                );
+            }
+            if let Some(indirect) = same.0.iter().find(|e| e.via.is_some()) {
+                let relayed = indirect.account(listener);
+                return response(
+                    REPORT,
+                    same.sources(),
+                    [
+                        format!("{relayed} Both accounts agree."),
+                        format!("Both versions match. {relayed}"),
                     ],
                 );
             }
@@ -529,6 +551,7 @@ fn answer(
     }
     let summary = contrast(&pair, listener);
     let hint = match &latest.report.fact {
+        Transfer { .. } if pair.0.iter().any(|a| a.via.is_some()) => "Which account do you trust?",
         Action { .. } if !pair.0.iter().any(|a| a.direct) => {
             "I can’t tell who did it from those accounts alone."
         }

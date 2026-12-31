@@ -14,6 +14,10 @@ pub(super) enum Query {
     Reinstated,
     ReinstatementAudience,
     HeardReinstatement(String),
+    Order,
+    CurrentVersion,
+    WithdrawalFirst,
+    ReinstatementFirst,
     Origin,
     Chain,
     Versions,
@@ -827,6 +831,128 @@ fn versions(q: &str) -> Option<Query> {
     Some(Query::Via(name.into()))
 }
 
+// Hearing a message first is different from saying its event happened
+// first. Keep reports about delivery order out of the player's clarifications.
+fn timing_question(q: &str) -> Option<Query> {
+    match q {
+        "which came first"
+        | "which one came first"
+        | "which came last"
+        | "which happened first"
+        | "which happened last"
+        | "which was earlier"
+        | "which came first, the withdrawal or the reinstatement"
+        | "which came first, the reinstatement or the withdrawal"
+        | "which did you hear first"
+        | "which one did you hear first"
+        | "which did you hear last"
+        | "which reached you first"
+        | "which reached you last"
+        | "which message arrived first"
+        | "what did you hear first"
+        | "what did you hear last"
+        | "what order did you hear them in"
+        | "in what order did you hear them"
+        | "did you hear them out of order"
+        | "did the withdrawal come first"
+        | "did the reinstatement come first"
+        | "did the withdrawal reach you first"
+        | "did the reinstatement reach you first"
+        | "did you get them out of order"
+        | "did those messages arrive out of order"
+        | "did you hear that withdrawal late"
+        | "did you hear that reinstatement late" => Some(Query::Order),
+        "which version stands now"
+        | "which version stands"
+        | "which version still stands"
+        | "what version are you going by"
+        | "which one stands now"
+        | "which version is current"
+        | "which account stands now"
+        | "where does my correction stand"
+        | "does my correction still stand"
+        | "does that correction still stand"
+        | "is my correction still withdrawn"
+        | "what's the latest on my correction"
+        | "which version are you going by"
+        | "which version are you going with now"
+        | "which version do you have now"
+        | "which version is up to date" => Some(Query::CurrentVersion),
+        _ => None,
+    }
+}
+
+// Recognize both clauses in full. A player can date two messages without
+// taking back a correction again or sending a message to another listener.
+fn clarification(q: &str) -> Option<Query> {
+    use Query::{ReinstatementFirst, WithdrawalFirst};
+    let q = after_prefix(q, &["actually, ", "to be clear, ", "no, "]).unwrap_or(q);
+    let notice = |part: &str| match part {
+        "the withdrawal"
+        | "that withdrawal"
+        | "my withdrawal"
+        | "the retraction"
+        | "i took it back"
+        | "i took back my correction"
+        | "i withdrew it"
+        | "i withdrew my correction"
+        | "i retracted my correction" => Some(WithdrawalFirst),
+        "the reinstatement"
+        | "that reinstatement"
+        | "my reinstatement"
+        | "i reinstated it"
+        | "i reinstated my correction"
+        | "i restored my correction"
+        | "i stood by my correction again"
+        | "i stood by it again" => Some(ReinstatementFirst),
+        _ => None,
+    };
+    for ending in [
+        " came first",
+        " happened first",
+        " was first",
+        " was old news",
+        " is old news",
+        " was earlier",
+    ] {
+        if let Some(earlier) = q.strip_suffix(ending) {
+            return notice(earlier);
+        }
+    }
+    if let Some(later) = q
+        .strip_suffix(" came later")
+        .or_else(|| q.strip_suffix(" came last"))
+    {
+        return match notice(later)? {
+            ReinstatementFirst => Some(WithdrawalFirst),
+            WithdrawalFirst => Some(ReinstatementFirst),
+            _ => None,
+        };
+    }
+    let (earlier, later) = if let Some(clause) = q.strip_prefix("before ") {
+        let (later, earlier) = clause.split_once(", ")?;
+        (earlier, later)
+    } else if let Some(clause) = q.strip_prefix("after ") {
+        clause.split_once(", ")?
+    } else if let Some((later, earlier)) = q.split_once(" after ") {
+        (earlier, later.strip_suffix(" came").unwrap_or(later))
+    } else if let Some((earlier, later)) = q.split_once(" before ") {
+        (earlier.strip_suffix(" came").unwrap_or(earlier), later)
+    } else {
+        let (first, next) = q
+            .split_once(", then ")
+            .or_else(|| q.split_once(" and then "))
+            .or_else(|| q.split_once(". then "))?;
+        let first = first
+            .strip_prefix("first ")
+            .or_else(|| first.strip_suffix(" first"))
+            .unwrap_or(first);
+        (first, next)
+    };
+    let first = notice(earlier)?;
+    (first != notice(later)?).then_some(first)
+}
+
 fn change_question(q: &str) -> Option<Query> {
     if [
         "who reinstated ",
@@ -896,7 +1022,7 @@ fn change_question(q: &str) -> Option<Query> {
 }
 
 fn ask(q: &str) -> Option<Query> {
-    if let Some(query) = change_question(q) {
+    if let Some(query) = timing_question(q).or_else(|| change_question(q)) {
         return Some(query);
     }
     if matches!(
@@ -982,6 +1108,9 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     let line = normalize(text)?;
     let q = line.trim_end_matches(['?', '.', '!']).trim_end();
     if !line.contains('?') {
+        if let Some(query) = clarification(q) {
+            return Some(query);
+        }
         if refuses(q) {
             return Some(Query::Hold);
         }
@@ -1007,6 +1136,96 @@ pub(super) fn parse(text: &str) -> Option<Query> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordering_questions_are_private_even_after_a_topic_return() {
+        for line in [
+            "Which came first?",
+            "Which did you hear first?",
+            "Did the withdrawal come first?",
+            "Which came first, the withdrawal or the reinstatement?",
+            "In what order did you hear them?",
+            "Did you hear them out of order?",
+        ] {
+            assert_eq!(parse(line), Some(Query::Order), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+            let draft = format!("Back to the drawing, {line}");
+            assert_eq!(topic_return(&draft), Some(("drawing", line)));
+            assert_eq!(Engine::correction_relay_target(&draft), None);
+        }
+        for line in [
+            "Which version stands now?",
+            "Which version are you going by?",
+            "Where does my correction stand?",
+            "What’s the latest on my correction?",
+            "Does that correction still stand?",
+        ] {
+            assert_eq!(parse(line), Some(Query::CurrentVersion), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None);
+            assert_eq!(
+                topic_return(&format!("About the swatch: {line}")),
+                Some(("swatch", line))
+            );
+        }
+    }
+
+    #[test]
+    fn dating_the_two_updates_does_not_repeat_either_of_them() {
+        for line in [
+            "The withdrawal came first.",
+            "Actually, the reinstatement came later.",
+            "I took it back before I reinstated it.",
+            "I reinstated my correction after I withdrew it.",
+            "I took it back first, then I stood by it again.",
+            "That withdrawal was old news.",
+            "The withdrawal came before the reinstatement.",
+            "After I withdrew it, I reinstated it.",
+            "First I took it back, then I reinstated it.",
+        ] {
+            assert_eq!(parse(line), Some(Query::WithdrawalFirst), "{line}");
+            assert!(!withdraws_correction(line));
+            assert!(!reinstates_correction(line));
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "The reinstatement came first.",
+            "To be clear, the withdrawal came last.",
+            "I took it back after I reinstated it.",
+            "I reinstated it before I withdrew it.",
+            "I reinstated my correction. Then I took it back.",
+            "That reinstatement was old news.",
+            "The withdrawal came after the reinstatement.",
+            "Before I withdrew it, I reinstated it.",
+        ] {
+            assert_eq!(parse(line), Some(Query::ReinstatementFirst), "{line}");
+            assert!(!withdraws_correction(line));
+            assert!(!reinstates_correction(line));
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "The withdrawal came first?",
+            "Did I take it back before I reinstated it?",
+            "I heard the withdrawal first.",
+            "You heard the reinstatement first.",
+            "The withdrawal didn't come first.",
+            "I never took it back before I reinstated it.",
+            "I might have withdrawn it before I reinstated it.",
+            "I took it back before I reinstated it if Bo’s right.",
+            "I withdrew it before I retracted my correction.",
+            "I took it back before I reinstated it. Then tell Bo.",
+            "Cleo said “The withdrawal came first.”",
+            "Tell Cleo the withdrawal came first.",
+            "Pass the reinstatement on to Cleo before I take it back.",
+            "Back to the box, the reinstatement came first.",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+            assert_eq!(topic_return(line), None, "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None, "{line}");
+        }
+    }
 
     #[test]
     fn a_direct_withdrawal_is_local_and_requires_a_clear_statement() {

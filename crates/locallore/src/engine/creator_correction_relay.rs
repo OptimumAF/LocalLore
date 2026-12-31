@@ -566,6 +566,18 @@ impl Changes {
                 ],
             );
         }
+        if self.superseded(h, rev) {
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "You said that came first. Do you want me to pass on the later news instead?"
+                        .into(),
+                    "You told me that was the earlier message. Should I share the newer one?"
+                        .into(),
+                ],
+            );
+        }
         if rev.kind == Amendment::Reinstatement
             && (trail.selected.is_none()
                 || self
@@ -945,6 +957,11 @@ impl Changes {
         query: &Query,
         target: Option<&str>,
     ) -> Option<AccountComparison> {
+        if matches!(query, Query::Withdrawn | Query::Reinstated) {
+            if let Some(answer) = self.ordered_summary(h, listener, None) {
+                return Some(answer);
+            }
+        }
         let kind = match query {
             Query::Reinstated | Query::ReinstatementAudience | Query::HeardReinstatement(_) => {
                 Amendment::Reinstatement
@@ -1268,6 +1285,10 @@ impl Changes {
             }
         }
         match query {
+            Query::Order
+            | Query::CurrentVersion
+            | Query::WithdrawalFirst
+            | Query::ReinstatementFirst => self.order_answer(h, listener, &query, replay),
             Query::Relay(_)
             | Query::Forward { .. }
             | Query::PassWithdrawal { .. }

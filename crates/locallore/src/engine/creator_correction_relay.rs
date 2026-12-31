@@ -205,6 +205,22 @@ impl Revision {
             Some((last, prior)) => format!("{last} told me it came from {}.", prior.join(", via ")),
         }
     }
+    // Describe the statement actually heard, including any named upstream
+    // messenger. Neither the handoff nor the earlier conversation was seen.
+    fn retelling(&self, listener: &str) -> String {
+        let detail = self.amended.report.statement(listener);
+        if self.retracted {
+            return format!(
+                "{} That correction was withdrawn. The account now is that {detail}.",
+                self.path(listener)
+            );
+        }
+        match self.route.as_slice() {
+            [] => format!("You told me directly that {detail}."),
+            [sender] if sender != listener => format!("{sender} told me that {detail}."),
+            _ => format!("{} In that version, {detail}.", self.path(listener)),
+        }
+    }
 }
 
 impl Changes {
@@ -236,6 +252,135 @@ impl Changes {
                 .iter()
                 .any(|v| v.source == r.amended.source && v.report == r.amended.report)
         })
+    }
+
+    // Only compare rival amendments of one and the same original
+    // exchange. The same object can have more than one disputed handoff.
+    fn rivals<'a>(&'a self, h: &Accounts) -> Option<[&'a Revision; 2]> {
+        let [a, b] = h.pair()?.0;
+        let first = self.revision(a)?;
+        let second = self.revision(b)?;
+        let old = self.original(&first.prior);
+        let other = self.original(&second.prior);
+        (old.source == other.source && old.report == other.report).then_some([first, second])
+    }
+
+    fn compare_routes(
+        &self,
+        h: &Accounts,
+        listener: &str,
+        query: &Query,
+    ) -> Option<AccountComparison> {
+        let [a, b] = self.rivals(h)?;
+        let ids = vec![a.amended.source?, b.amended.source?];
+        let summary = format!("{} {}", a.retelling(listener), b.retelling(listener));
+        let end = match query {
+            Query::Confidence => [
+                "I can’t verify the handoff.",
+                "I can’t say which account is true.",
+            ],
+            Query::Origin => [
+                "I can’t trace it any further.",
+                "That’s as far back as I can trace it.",
+            ],
+            _ => [
+                "Which account do you trust?",
+                "I can’t say which version is right.",
+            ],
+        };
+        response(CONTRAST, ids.clone(), end.map(|q| format!("{summary} {q}")))
+            .or_else(|| {
+                response(
+                    CONTRAST,
+                    ids,
+                    [
+                        format!(
+                            "{} {} Which version should we look at?",
+                            a.path(listener),
+                            b.path(listener)
+                        ),
+                        format!(
+                            "{} {} Whose version do you want to hear?",
+                            a.path(listener),
+                            b.path(listener)
+                        ),
+                    ],
+                )
+            })
+            .or_else(unknown)
+    }
+
+    fn via(
+        &self,
+        h: &Accounts,
+        listener: &str,
+        names: &[&str],
+        label: &str,
+    ) -> Option<AccountComparison> {
+        let who = if label == "you" {
+            "you"
+        } else {
+            let Some(person) = name(label, listener, names) else {
+                return response(
+                    REPORT,
+                    vec![],
+                    [
+                        "Who do you mean? Can you give me their full name?".into(),
+                        "Which person do you mean? What’s their full name?".into(),
+                    ],
+                );
+            };
+            person
+        };
+        let versions = h.topics.get(h.focus.as_ref()?)?;
+        let mut matching = versions.iter().filter_map(|entry| {
+            let rev = self.revision(entry)?;
+            if who == "you" {
+                if rev.route.is_empty() {
+                    return Some(rev);
+                }
+                let direct = self.direct_confirmation(rev)?;
+                return self
+                    .history
+                    .iter()
+                    .find(|r| r.amended.source == Some(direct));
+            }
+            rev.route.iter().any(|n| n == who).then_some(rev)
+        });
+        let Some(r) = matching.next() else {
+            return response(
+                REPORT,
+                vec![],
+                [
+                    "I didn’t hear a correction from them for this handoff. Who passed it on?"
+                        .into(),
+                    "I can’t trace that correction to that source. Who told whom?".into(),
+                ],
+            );
+        };
+        if matching.next().is_some() {
+            return self
+                .compare_routes(h, listener, &Query::Versions)
+                .or_else(unknown);
+        }
+        let summary = r.retelling(listener);
+        let ids = vec![r.amended.source?];
+        response(
+            REPORT,
+            ids.clone(),
+            [summary.clone(), format!("{summary} That’s what I heard.")],
+        )
+        .or_else(|| {
+            response(
+                REPORT,
+                ids,
+                [
+                    r.path(listener),
+                    format!("{} That’s as far back as I can trace it.", r.path(listener)),
+                ],
+            )
+        })
+        .or_else(unknown)
     }
 
     // Explicit recency wins over an older handoff brought back into focus.
@@ -321,30 +466,44 @@ impl Changes {
         let Some(to) = self.recipient(label, sender, names, group) else {
             return address();
         };
-        let Some(rev) = self.current(h) else {
+        let Some(mut rev) = self.current(h) else {
             return unavailable();
         };
-        if h.pair().is_some_and(|p| {
-            p.0.iter()
-                .any(|e| e.source.is_some_and(|id| self.competing.contains_key(&id)))
-        }) {
+        let disputed = self.rivals(h).is_some();
+        if let Some(label) = from.as_deref() {
+            let Some(person) = name(label, sender, names) else {
+                return address();
+            };
+            // Asking what came *through* an upstream source is fine. Passing
+            // it on requires the immediate messenger and one live version.
+            let mut candidates = h
+                .topics
+                .get(h.focus.as_ref()?)?
+                .iter()
+                .filter_map(|entry| self.revision(entry))
+                .filter(|r| r.route.last().is_some_and(|s| s == person));
+            let Some(chosen) = candidates.next() else {
+                return response(REPORT,vec![],[
+                    "That’s not who I heard this version from. Which correction do you mean?".into(),
+                    "I can’t credit them with that correction. Which handoff should I ask about?".into(),
+                ]);
+            };
+            if candidates.next().is_some() {
+                return response(REPORT, vec![], [
+                    format!("I’ve heard more than one version from {person}. Which one do you mean?"),
+                    format!("{person} gave me different versions. What should I tell them?"),
+                ]);
+            }
+            rev = chosen;
+        } else if disputed {
             return response(
                 REPORT,
                 vec![],
                 [
                     "I have two different corrections. Which one should I pass on?".into(),
-                    "Those accounts disagree. What should I tell them happened?".into(),
+                    "Those accounts disagree. Whose version should I pass on?".into(),
                 ],
             );
-        }
-        if let Some(label) = from.as_deref() {
-            if !name(label, sender, names).is_some_and(|n| rev.route.last().is_some_and(|s| s == n))
-            {
-                return response(REPORT,vec![],[
-                    "That’s not who I heard this version from. Which correction do you mean?".into(),
-                    "I can’t credit them with that correction. Which handoff should I ask about?".into(),
-                ]);
-            }
         }
         let original = self.original(&rev.prior);
         if !self.shared(original, group)
@@ -396,10 +555,12 @@ impl Changes {
             .items
             .values()
             .flatten()
-            .flatten()
-            .map(|e| self.original(e))
-            .filter(|e| {
-                e.source == Some(source) && clause(e, sender, to) == clause(original, sender, to)
+            .filter(|leg| {
+                leg.iter().any(|entry| {
+                    let e = self.original(entry);
+                    e.source == Some(source)
+                        && clause(e, sender, to) == clause(original, sender, to)
+                })
             })
             .count();
         if origins != 1
@@ -439,6 +600,10 @@ impl Changes {
             _ => return None,
         }
         route.push(sender.to_owned());
+        // Multiple *versions* of one original share a citation. A new
+        // delivery advances the branch this messenger knows, never a
+        // different private revision. Distinct original exchanges with
+        // matching wording remain ambiguous and fail closed.
         let mut found = vec![];
         for (item, legs) in &trail.items {
             for (i, leg) in legs.iter().enumerate() {
@@ -452,15 +617,29 @@ impl Changes {
                         continue;
                     }
                     if let Some((report, undo)) = delivered(old, sender, to, names, detail) {
-                        found.push((item.clone(), i, j, report, undo));
+                        let known = self.listeners(&[entry.source?]).contains(&sender);
+                        let exact = known
+                            && entry.report == report
+                            && self.revision(entry).is_some_and(|r| {
+                                r.retracted == undo
+                                    && (route.len() == 1 || r.route == route[..route.len() - 1])
+                            });
+                        found.push((item.clone(), i, j, report, undo, (exact, known)));
                     }
                 }
             }
         }
-        if found.len() != 1 {
+        let (item, i, j, ..) = found.first()?;
+        let origin = self.original(&trail.items[item][*i][*j]);
+        if found.iter().any(|(k, n, pos, ..)| {
+            k != item || n != i || self.original(&trail.items[k][*n][*pos]).report != origin.report
+        }) {
             return None;
         }
-        let (item, i, j, report, retracted) = found.pop()?;
+        let (item, i, j, report, retracted, score) = found.iter().max_by_key(|v| v.5)?.clone();
+        if score.1 && found.iter().filter(|v| v.5 == score).count() > 1 {
+            return None;
+        }
         let leg = &mut trail.items.get_mut(&item)?[i];
         let prior = &leg[j];
         // A messenger who missed a private revision cannot supersede it.
@@ -486,7 +665,6 @@ impl Changes {
             };
             let prior = if independent && prior.report != amended.report {
                 let shared = self.version_for(prior, Some(group))?.clone();
-                self.competing.insert(prior.source?, id);
                 shared
             } else {
                 leg.remove(j)
@@ -501,6 +679,7 @@ impl Changes {
                 route,
                 deliveries: vec![],
             });
+            self.index_paths(leg);
         }
         let key = ("handoff".to_owned(), item.clone());
         h.topics.insert(key.clone(), leg.clone());
@@ -606,26 +785,36 @@ impl Changes {
         let rev = self.current(h);
         if matches!(
             &query,
-            Query::Source | Query::Chain | Query::Confidence | Query::Origin
+            Query::Versions | Query::Source | Query::Chain | Query::Confidence | Query::Origin
         ) || matches!(&query,Query::Old(who) if who=="you")
         {
-            if let Some(pair) = h.pair().filter(|p| {
-                p.0.iter()
-                    .any(|e| e.source.is_some_and(|id| self.competing.contains_key(&id)))
-            }) {
-                let summary = contrast(&pair, listener);
-                return response(
-                    CONTRAST,
-                    pair.sources(),
-                    [
-                        format!("{summary} Which account do you trust?"),
-                        format!("{summary} I can’t say which version is right."),
-                    ],
-                );
+            if let Some(answer) = self.compare_routes(h, listener, &query) {
+                return Some(answer);
             }
         }
         match query {
             Query::Relay(_) | Query::Forward { .. } => None,
+            Query::Via(label) => {
+                if rev.is_none() {
+                    return normalized(text).contains("correct").then(unknown).flatten();
+                }
+                self.via(h, listener, names, &label)
+            }
+            Query::Versions => {
+                let Some(r) = rev else {
+                    return normalized(text).contains("correct").then(unknown).flatten();
+                };
+                let summary = r.retelling(listener);
+                response(
+                    REPORT,
+                    vec![r.amended.source?],
+                    [
+                        format!("{summary} I only have one current version of that correction."),
+                        format!("I’ve heard one version of that correction. {summary}"),
+                    ],
+                )
+                .or_else(unknown)
+            }
             Query::Chain | Query::Origin | Query::Confidence => {
                 let Some(r) = rev else {
                     if !normalized(text).contains("correct") {

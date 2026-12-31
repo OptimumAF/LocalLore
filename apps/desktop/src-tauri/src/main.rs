@@ -871,7 +871,7 @@ fn main() {
                             eprintln!("LocalLore could not prepare the Library: {error}");
                             show_windows_reader_error(
                                 windows::core::w!("LocalLore could not open your Library"),
-                                windows::core::w!("Keep the entire profile folder intact. Check free space and file access, then try again. If this continues, see Quick start.md in the install folder for help."),
+                                windows::core::w!("Keep the entire profile folder intact. Check free space and file access. If an older version closed unexpectedly, open it and quit normally before trying again. For help, see Quick start.md in the install folder."),
                             );
                             app.handle().exit(1);
                             return Ok(());

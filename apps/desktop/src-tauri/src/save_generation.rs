@@ -26,6 +26,8 @@ const CREATED: &str = ".Library-v2-created";
 pub(crate) struct Status {
     migrated: bool,
     legacy_changed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_unavailable: Option<bool>,
 }
 
 #[tauri::command]
@@ -167,6 +169,55 @@ fn snapshot(root: &Path, stage: &Path, name: &str) -> io::Result<String> {
     Ok(source)
 }
 
+// Only armed after create_dir succeeds, never for a pre-existing path. Do
+// not scan sibling attempts or recursively delete unfamiliar contents.
+struct PendingStage<'a> {
+    path: &'a Path,
+    published: bool,
+}
+
+impl Drop for PendingStage<'_> {
+    fn drop(&mut self) {
+        if !self.published && self.cleanup().is_err() {
+            eprintln!("Could not clear an incomplete Library copy. Keep the profile intact.");
+        }
+    }
+}
+
+impl PendingStage<'_> {
+    fn cleanup(&self) -> io::Result<()> {
+        let pins = crate::archive::pin(self.path).map_err(|_| invalid())?;
+        let mut files = Vec::new();
+        for item in fs::read_dir(self.path)? {
+            let path = item?.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(invalid)?;
+            let database = [STORIES, PREFS].iter().any(|base| {
+                matches!(
+                    name.strip_prefix(*base),
+                    Some("" | "-wal" | "-journal" | "-shm")
+                )
+            });
+            // A schema upgrade may also have created a safety copy inside
+            // this attempt. The actual previous database remains at root.
+            let backup =
+                name.starts_with("stories-v1.sqlite.before-v") && name.ends_with(".sqlite");
+            if name != ORIGIN && !database && !backup {
+                return Err(invalid());
+            }
+            entry(&path, false)?.ok_or_else(invalid)?;
+            files.push(path);
+        }
+        for file in files {
+            fs::remove_file(file)?;
+        }
+        drop(pins);
+        fs::remove_dir(self.path)
+    }
+}
+
 fn publish(root: &Path, target: &Path) -> io::Result<Origin> {
     // Unpublished directories never receive player writes. An interrupted
     // attempt is kept separate from retries and from both playable versions.
@@ -176,6 +227,10 @@ fn publish(root: &Path, target: &Path) -> io::Result<Origin> {
         .as_nanos();
     let stage = root.join(format!(".Library-v2-{}-{nonce}", std::process::id()));
     fs::create_dir(&stage)?;
+    let mut pending = PendingStage {
+        path: &stage,
+        published: false,
+    };
     let legacy_sha256 = snapshot(root, &stage, STORIES)?;
     let prefs = snapshot(root, &stage, PREFS)?;
     if legacy_sha256 != fingerprint(root, STORIES)? || prefs != fingerprint(root, PREFS)? {
@@ -189,7 +244,8 @@ fn publish(root: &Path, target: &Path) -> io::Result<Origin> {
     if entry(target, true)?.is_some() {
         return Err(invalid());
     }
-    fs::rename(stage, target)?;
+    fs::rename(&stage, target)?;
+    pending.published = true;
     Ok(origin)
 }
 
@@ -201,7 +257,7 @@ pub(crate) fn open(root: &Path, _ownership: &ProfileOwnership) -> io::Result<(Pa
     if receipt.is_some_and(|len| len != 0) {
         return Err(invalid());
     }
-    let (origin, changed) = if entry(&target, true)?.is_some() {
+    let (origin, changed, unavailable) = if entry(&target, true)?.is_some() {
         if !inspect(&target, STORIES, false)? || !inspect(&target, PREFS, false)? {
             return Err(invalid());
         }
@@ -216,15 +272,22 @@ pub(crate) fn open(root: &Path, _ownership: &ProfileOwnership) -> io::Result<(Pa
         {
             return Err(invalid());
         }
-        let changed = fingerprint(root, STORIES)? != *digest;
-        (origin, changed)
+        // After publication the old Library is only a source of advisory
+        // status. A failed read must never replace or strand current saves.
+        match fingerprint(root, STORIES) {
+            Ok(current) => {
+                let changed = current != *digest;
+                (origin, changed, None)
+            }
+            Err(_) => (origin, true, Some(true)),
+        }
     } else {
         // If only the active directory was lost, re-importing an older save
         // here would silently roll back new progress.
         if receipt.is_some() {
             return Err(invalid());
         }
-        (publish(root, &target)?, false)
+        (publish(root, &target)?, false, None)
     };
     // A crash after the directory rename is recoverable from its own origin.
     if receipt.is_none() {
@@ -235,6 +298,7 @@ pub(crate) fn open(root: &Path, _ownership: &ProfileOwnership) -> io::Result<(Pa
         Status {
             migrated: !origin.legacy_sha256.is_empty(),
             legacy_changed: changed,
+            legacy_unavailable: unavailable,
         },
     ))
 }
@@ -394,6 +458,45 @@ mod tests {
         fs::hard_link(profile.0.join(STORIES), profile.0.join("duplicate")).unwrap();
         assert!(profile.launch().is_err());
         assert!(!profile.0.join(DIR).exists());
+    }
+
+    #[test]
+    fn failed_attempts_clean_only_their_own_private_copy() {
+        let profile = Fixture::new();
+        create(&profile.0);
+        let original = fingerprint(&profile.0, STORIES).unwrap();
+        let prior = profile.0.join(".Library-v2-previous-attempt");
+        fs::create_dir(&prior).unwrap();
+        fs::write(prior.join(STORIES), b"keep earlier evidence").unwrap();
+        fs::write(profile.0.join(PREFS), [7; 256]).unwrap();
+        for _ in 0..2 {
+            assert!(profile.launch().is_err());
+            let stages: Vec<_> = fs::read_dir(&profile.0)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|p| p.is_dir())
+                .collect();
+            assert_eq!(stages, vec![prior.clone()]);
+            assert_eq!(
+                fs::read(prior.join(STORIES)).unwrap(),
+                b"keep earlier evidence"
+            );
+            assert_eq!(fingerprint(&profile.0, STORIES).unwrap(), original);
+            assert_eq!(fs::read(profile.0.join(PREFS)).unwrap(), [7; 256]);
+        }
+    }
+
+    #[test]
+    fn broken_inactive_library_does_not_strand_current_saves() {
+        let profile = Fixture::new();
+        create(&profile.0);
+        let (active, _) = profile.launch().unwrap();
+        let scope = create(&active);
+        fs::write(profile.0.join(STORIES), b"broken").unwrap();
+        let (returned, status) = profile.launch().unwrap();
+        assert!(status.legacy_changed && status.legacy_unavailable == Some(true));
+        resume(&returned, &scope);
+        assert_eq!(fs::read(profile.0.join(STORIES)).unwrap(), b"broken");
     }
 
     #[test]

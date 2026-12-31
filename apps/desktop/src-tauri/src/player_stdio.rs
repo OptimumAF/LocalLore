@@ -151,7 +151,7 @@ impl Session {
     fn open(dir: &Path) -> Result<Self, String> {
         let lock = open_profile(dir)?;
         let (saves, generation) = crate::save_generation::open(dir, &lock)
-            .map_err(|_| "LibraryUnavailable: keep the entire profile intact and check the save files")?;
+            .map_err(|_| "LibraryUnavailable: keep the profile intact and check disk space and file access. If an older version closed unexpectedly, open it and quit normally before retrying.")?;
         let exe = std::env::current_exe().map_err(|_| "ExecutableUnavailable")?;
         let runtime = exe.parent().ok_or("ExecutableUnavailable")?.join("runtime");
         let workspace = WorkspaceState::new(saves.join("stories-v1.sqlite"))?;

@@ -38,6 +38,10 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Change your mind again.** Once Cleo has told Eli you took it back, tell Bo privately “I stand by my correction again.” Choose **Who heard that reinstatement?** to draft a question, or ask in your own words. Eli still remembers the withdrawal. To update him through Cleo, ask Bo “Tell Cleo my correction stands again.” Then ask Cleo “Pass Bo’s reinstatement on to Eli.” Ask Eli “Who told whom?” to hear how the news reached him.
 
+**When news arrives late.** Start fresh with Bo, Cleo and Eli in the Dome. Tell all three “Cleo says she gave the drawing to Eli.” Tell Bo privately “Correction to the first handoff: Cleo gave it to Bo.” Then say “I take back my correction.” Ask Bo “Tell Cleo I took it back.” Now say “I stand by my correction again.” Ask Bo “Tell Eli my correction stands again.”
+
+Ask Cleo “Pass Bo’s withdrawal on to Eli.” Eli heard about the reinstatement first, even though you took the correction back before that. Ask him “Who got the drawing first?” and then “Which came first?” You can leave it open, or tell him “That withdrawal was old news.” Ask “Which version stands now?” to see what he remembers. The shortcuts fill in a draft you can edit.
+
 **When two corrections disagree.** Start the same conversation, but before Bo tells Cleo, tell Eli privately “No, I meant me, not Eli.” Once Cleo has passed on Bo’s correction, ask Eli “Who told you what?” or “Which version came from Bo?” You can also choose **Who said what?** when it appears. It puts the question in the message box so you can change it before sending. Choose **Compare accounts** to read the original exchanges.
 
 **Pick up an earlier subject.** Try talking about a scarf, then ask “Back to the drawing, who told whom?” If you’re convinced, say “I believe Cleo.” You can also say “I don’t believe either of them.” Ask “Who did I believe?” later to see what Eli remembers. Your choice doesn’t change where the drawing is.

@@ -55,9 +55,9 @@ const bundle = await build({
             window.showChoices = (props) => root.render(<HandoffFixture {...props}/>);
             window.showAccount = (source, title = "Work account", receipts = [], comparison) => {
                 const accounts = Array.isArray(source) ? source : [source];
-                const earlier = receipts.map(({ input, response, gameplay, listeners = ["fern", "sol"] }, i) => {
+                const earlier = receipts.map(({ input, response, gameplay, actor = fern, listeners = ["fern", "sol"] }, i) => {
                     const event = 14 + 3 * i;
-                    return {actor: fern, listenerIds: listeners, input, response, reply: !!response, eventIds: [event - 1, event, event + 1],
+                    return {actor, listenerIds: listeners, input, response, reply: !!response, eventIds: [event - 1, event, event + 1],
                         after: event + 1, creator: {source: event, gameplay: [{source: event, ...gameplay}]}};
                 });
                 const before = 12 + 3 * earlier.length;
@@ -576,6 +576,99 @@ try {
             assert.equal(await compare.count(), 0);
             await showRivals("Who got the swatch first?", {...receipt, listeners: ["fern"]});
             assert.equal(await compare.count(), 0);
+        }
+        const timing = page.getByRole("group", {name: "Draft which change came first"});
+        const firstChange = page.getByRole("button", {name: "Which came first?"});
+        const current = page.getByRole("button", {name: "Which version stands now?"});
+        const notice = (status) => {
+            const response = "Sol, I heard the correction was " + status + ". The account now is that I handed it to Pip.";
+            return { input: "Tell Sol what changed.", response, gameplay: {
+                title: "Account reported", kind: "lead", detail: response, agreement: 7,
+            } };
+        };
+        const withdrawn = notice("withdrawn"), reinstated = notice("reinstated");
+        const timingReply = async (input, response, receipts, title = "Accounts differ") => {
+            await page.evaluate(([input, response, sources, heading]) =>
+                window.showAccount([16, 13], heading, sources, {input, response}), [input, response, receipts, title]);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+        const conflict = "Fern said the correction was reinstated. Pip said the correction was withdrawn.";
+        await timingReply("Who said what?", conflict, [reinstated, withdrawn]);
+        await firstChange.press("Enter");
+        assert.equal(await field.inputValue(), "Which came first?");
+        assert.equal(await compare.count(), 0);
+        await field.fill("");
+        for (const [first, later] of [["withdrawal", "reinstatement"], ["reinstatement", "withdrawal"]]) {
+            const receipts = first === "withdrawal" ? [withdrawn, reinstated] : [reinstated, withdrawn];
+            const prompt = "I heard about the " + first + " first, then the " + later + ". Which happened first?";
+            await timingReply("Which came first?", prompt, receipts);
+            await timing.waitFor();
+            const options = timing.getByRole("button");
+            assert.deepEqual(await options.allTextContents(), ["Withdrawal first", "Reinstatement first"]);
+            assert.ok(await timing.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+            assert.ok(await options.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+            const firstOption = first === "withdrawal" ? options.first() : options.last();
+            if (first === "withdrawal") await firstOption.press("Space");
+            else await firstOption.click();
+            assert.equal(await field.inputValue(), "The " + first + " came first.");
+            assert.ok(await field.evaluate(el => document.activeElement === el));
+            assert.equal(await page.evaluate(() => window.sent), undefined);
+            await field.fill("I haven’t decided which to trust.");
+            await timingReply("Which came first?", prompt, receipts.toReversed());
+            assert.equal(await timing.count(), 0);
+            assert.equal(await field.inputValue(), "I haven’t decided which to trust.");
+            await field.fill("");
+            const clarification = (first === "withdrawal" ? "So" : "You’re saying") +
+                " the " + first + " came first. That leaves the correction " + (first === "withdrawal" ? "reinstated." : "withdrawn.");
+            await timingReply("The " + first + " came first.", clarification, receipts, "Account reported");
+            await current.click();
+            assert.equal(await field.inputValue(), "Which version stands now?");
+            await field.fill("");
+            for (const hidden of [
+                {...receipts[0], listeners: ["fern"]},
+                {...receipts[0], gameplay: {...receipts[0].gameplay, event_witness_ids: ["fern"]}},
+                {...receipts[0], response: "A different account."},
+                receipts[1],
+            ]) {
+                await timingReply("Which came first?", prompt, [hidden, receipts[1]]);
+                assert.equal(await timing.count(), 0);
+                await timingReply("Who said what?", conflict, [hidden, receipts[1]]);
+                assert.equal(await firstChange.count(), 0);
+                await timingReply("The " + first + " came first.", clarification, [hidden, receipts[1]], "Account reported");
+                assert.equal(await current.count(), 0);
+            }
+        }
+        const directNotice = "I’ll set that correction aside. Before that, you said Fern gave the swatch to Pip.";
+        const privateNotice = {input: "Undo that correction.", actor: {id: "sol", name: "Sol Fen"}, listeners: ["sol"], response: directNotice,
+            gameplay: {kind: "lead", title: "Account reported", detail: directNotice, agreement: 7}};
+        // Timing cites speech 13 and 16. The accepted replies have sources
+        // 14 and 17 and cannot substitute for either speaker’s request.
+        const directOrder = async (source, local, clarified) => {
+            await page.evaluate(([source, local, relay, clarified]) =>
+                window.showAccount([source, 16], clarified ? "Account reported" : "Accounts differ", [local, relay],
+                    clarified ? {input: "The withdrawal came first.", response: "So the withdrawal came first. That leaves the correction reinstated."}
+                        : {input: "Which came first?", response: "I heard about the withdrawal first from you, then the reinstatement from Fern. Which happened first?"}),
+                [source, local, reinstated, clarified]);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+        await directOrder(13, privateNotice, false);
+        await timing.getByRole("button", {name: "Withdrawal first"}).press("Enter");
+        assert.equal(await field.inputValue(), "The withdrawal came first.");
+        await field.fill("");
+        await directOrder(13, privateNotice, true);
+        await current.click();
+        assert.equal(await field.inputValue(), "Which version stands now?");
+        await field.fill("");
+        for (const [event, local] of [
+            [14, privateNotice],
+            [13, {...privateNotice, listeners: ["fern"]}],
+            [13, {...privateNotice, gameplay: {...privateNotice.gameplay, event_witness_ids: ["fern"]}}],
+            [13, {...privateNotice, gameplay: {...privateNotice.gameplay, source: 13}}],
+        ]) {
+            await directOrder(event, local, false);
+            assert.equal(await timing.count(), 0);
+            await directOrder(event, local, true);
+            assert.equal(await current.count(), 0);
         }
         const withdrawal = "I’ll set that correction aside. Before that, you said Fern handed the swatch to Pip.";
         const ask = page.getByRole("button", {name: "Who heard that withdrawal?"});

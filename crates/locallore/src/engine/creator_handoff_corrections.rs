@@ -7,6 +7,8 @@ use object_language::CorrectionTarget;
 
 #[path = "creator_correction_audience.rs"]
 mod audience;
+#[path = "creator_correction_order.rs"]
+mod order;
 #[path = "creator_correction_relay.rs"]
 mod relay;
 #[path = "creator_correction_relay_language.rs"]
@@ -75,6 +77,8 @@ pub(super) struct Changes {
     previous_denial: bool,
     previous_listener: bool,
     history: Vec<Revision>,
+    // Local delivery IDs, not the sender's private sequence of events.
+    orders: BTreeMap<[u64; 2], (u64, Amendment)>,
     // A recipient can have a private amendment and a different shared
     // retelling of the same original. Keep both in their private view.
     competing: BTreeMap<u64, Vec<u64>>,
@@ -125,7 +129,7 @@ pub(super) fn withdraws_correction(text: &str) -> bool {
     relay_language::withdraws_correction(text)
 }
 
-pub(super) fn revision_followup(text: &str) -> bool {
+fn revision_followup(text: &str) -> bool {
     withdraws_correction(text)
         || relay_language::denies_withdrawal(text)
         || relay_language::reinstates_correction(text)
@@ -156,6 +160,9 @@ pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) ->
 // shouldn't resurrect the last handoff after a change of subject.
 pub(super) fn needs_recent_message(text: &str) -> bool {
     use relay_language::Query;
+    if order::question(text) {
+        return true;
+    }
     !text.contains("correct")
         && !text.contains("changed")
         && matches!(
@@ -229,6 +236,34 @@ fn linked(replay: Option<(u64, &[u64])>, ids: &[u64]) -> bool {
 }
 
 impl Changes {
+    // A private aside the listener missed breaks speaker adjacency, but
+    // an explicit numbered handoff still identifies a step of the recent
+    // shared report. Never resume a pending choice or a bare "first one".
+    pub(super) fn resumes_revision(&self, trail: &Trail, h: &Accounts, text: &str) -> bool {
+        if revision_followup(text) {
+            return true;
+        }
+        if !h.focus.as_ref().is_some_and(|k| k.0 == "handoff")
+            || trail.items.len() != 1
+            || trail.pending()
+            || self.pending.is_some()
+            || h.pair().is_some()
+        {
+            return false;
+        }
+        let Some(edit) = object_language::correction(text) else {
+            return false;
+        };
+        matches!(edit.target, CorrectionTarget::Index(_))
+            && normalized(text)
+                .split_once([':', '.', ','])
+                .is_some_and(|(label, _)| {
+                    label
+                        .split_whitespace()
+                        .any(|w| matches!(w, "handoff" | "hand-off" | "transfer"))
+                })
+    }
+
     pub(super) fn corrected(&self, leg: &[Entry]) -> bool {
         leg.iter().any(|entry| self.revision(entry).is_some())
     }
@@ -333,7 +368,13 @@ impl Changes {
         replay: Option<(u64, &[u64])>,
     ) -> Option<AccountComparison> {
         let Some(group) = self.replay_scope(replay) else {
-            return trail.ask(h, text, adjacent, listener, names);
+            let reply = trail.ask(h, text, adjacent, listener, names)?;
+            if reply.title == CONTRAST && !self.orders.is_empty() {
+                if let Some(summary) = self.ordered_summary(h, listener, Some(&reply.sources)) {
+                    return Some(summary);
+                }
+            }
+            return Some(reply);
         };
         let reply = trail.scoped(
             |entry| self.version_for(entry, Some(group)).cloned(),
@@ -551,6 +592,22 @@ impl Changes {
         group: bool,
         replay: Option<(u64, &[u64])>,
     ) -> Option<AccountComparison> {
+        if order::question(text) {
+            // "Which came first?" can concern anything in the scene. Only
+            // intercept it when this listener is discussing an amended leg.
+            if !h
+                .focus
+                .as_ref()
+                .filter(|key| key.0 == "handoff")
+                .and_then(|key| h.topics.get(key))
+                .is_some_and(|leg| self.corrected(leg))
+            {
+                return None;
+            }
+            if group || trail.pending() || self.pending.is_some() {
+                return unknown();
+            }
+        }
         if !adjacent {
             self.reset(trail);
         }
@@ -2301,6 +2358,23 @@ mod tests {
     }
 
     #[test]
+    fn only_absolute_handoff_numbers_resume_an_edit_after_a_private_gap() {
+        let mut s = Scene::group_story(0);
+        let edit = "Correction to the first handoff: Cleo gave it to Bo.";
+        assert!(s.changes.resumes_revision(&s.trail, &s.accounts, edit));
+        for ambiguous in [
+            "Correction to the first one: Cleo gave it to Bo.",
+            "Correction to the last handoff: Cleo gave it to Bo.",
+            "I meant Bo.",
+            "The first one.",
+        ] {
+            assert!(!s.changes.resumes_revision(&s.trail, &s.accounts, ambiguous));
+        }
+        s.accounts.focus = Some(("ownership".into(), "drawing".into()));
+        assert!(!s.changes.resumes_revision(&s.trail, &s.accounts, edit));
+    }
+
+    #[test]
     fn mismatched_original_links_cannot_retarget_a_correction_on_replay() {
         let mut s = Scene::repeated();
         s.say(
@@ -2643,6 +2717,289 @@ mod tests {
             .send_to(1, 3, "Pass Bo’s reinstatement on to Ada.")
             .sources
             .is_empty());
+    }
+
+    fn late_notice(withdrawal_late: bool) -> Scene {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        let mut eli = Scene::group_story(1);
+        bo.audience(10, false);
+        bo.say("Undo that correction.", Some((10, &[4])));
+        let (old, new, forwarded) = if withdrawal_late {
+            (TELL_CLEO, "Tell Eli my correction stands again.", TELL_ELI)
+        } else {
+            bo.audience(13, false);
+            bo.say(REINSTATE, Some((13, &[10])));
+            (TELL_CLEO_AGAIN, "Tell Eli I took it back.", TELL_ELI_AGAIN)
+        };
+        let older = bo.send_to(2, 0, old);
+        for view in [&mut bo, &mut cleo] {
+            view.message(2, 0, 16, old, &older.lines[0]).unwrap();
+        }
+        bo.audience(19, false);
+        if withdrawal_late {
+            bo.say(REINSTATE, Some((19, &[10])));
+        } else {
+            bo.say("Undo that correction.", Some((19, &[13])));
+        }
+        bo.changes.cast.insert(actor_id(1), CAST[1].into());
+        let latest = bo.send_to(2, 1, new);
+        eli.message(2, 1, 22, new, &latest.lines[0])
+            .unwrap_or_else(|| panic!("{latest:?}"));
+        assert_eq!(eli.trace(1, "Which came first?").sources, [22]);
+        let delayed = cleo.send_to(0, 1, forwarded);
+        eli.message(0, 1, 25, forwarded, &delayed.lines[1]).unwrap();
+        eli
+    }
+
+    #[test]
+    fn late_updates_are_dated_by_the_listener_only_after_a_linked_clarification() {
+        for (withdrawal_late, first, status, stale) in [
+            (
+                true,
+                "The withdrawal came first.",
+                "reinstated",
+                "Pass Cleo’s withdrawal on to Ada.",
+            ),
+            (
+                false,
+                "The reinstatement came first.",
+                "withdrawn",
+                "Pass Cleo’s reinstatement on to Ada.",
+            ),
+        ] {
+            let mut eli = late_notice(withdrawal_late);
+            let question = "Which version stands now?";
+            for ask in ["Which came first?", question] {
+                let reply = eli.trace(1, ask);
+                assert_eq!(reply.sources, [22, 25], "{reply:?}");
+                assert_eq!(reply.title, CONTRAST);
+                let heard = if withdrawal_late {
+                    "reinstatement"
+                } else {
+                    "withdrawal"
+                };
+                assert!(reply.lines.iter().all(|s| s
+                    .starts_with(&format!("I heard about the {heard} first from Bo Wren"))
+                    && s.ends_with("Which happened first?")));
+            }
+            assert_eq!(eli.trace(1, first).sources, [22, 25]);
+            assert_eq!(eli.trace(1, question).title, CONTRAST);
+            for (group, links) in [(true, [22, 25]), (false, [16, 25]), (false, [25, 22])] {
+                eli.changes
+                    .discuss(
+                        &mut eli.trail,
+                        &mut eli.accounts,
+                        first,
+                        true,
+                        CAST[1],
+                        CAST,
+                        group,
+                        Some((28, &links)),
+                    )
+                    .unwrap();
+                if group || links[0] == 16 {
+                    assert_eq!(eli.trace(1, question).title, CONTRAST);
+                }
+            }
+            eli.changes.reset(&mut eli.trail);
+            for ask in [question, FIRST] {
+                let reply = eli.trace(1, ask);
+                assert_eq!(reply.sources, [22, 25, 28], "{reply:?}");
+                assert!(reply.lines.iter().all(|s| s.contains(status)));
+            }
+            let held = eli.send_to(1, 3, stale);
+            assert!(held.sources.is_empty());
+            assert!(held.lines[0].contains("came first"), "{held:?}");
+            // Source questions retain both rival routes. The player can
+            // revise the dates without creating any new handoff or notice.
+            assert_eq!(eli.trace(1, SOURCE).sources, [22, 25]);
+            for query in [WITHDRAWN, REINSTATED] {
+                assert_eq!(eli.trace(1, query).sources, [22, 25, 28]);
+            }
+            let revised = if withdrawal_late {
+                "The reinstatement came first."
+            } else {
+                "The withdrawal came first."
+            };
+            eli.changes
+                .discuss(
+                    &mut eli.trail,
+                    &mut eli.accounts,
+                    revised,
+                    true,
+                    CAST[1],
+                    CAST,
+                    false,
+                    Some((31, &[22, 25])),
+                )
+                .unwrap();
+            let changed = eli.trace(1, question);
+            assert_eq!(changed.sources, [22, 25, 31]);
+            assert!(changed.lines.iter().all(|s| !s.contains(status)));
+            // A second conversation and a different route have no such report.
+            assert_eq!(
+                late_notice(withdrawal_late).trace(1, question).title,
+                CONTRAST
+            );
+            eli.changes.history.last_mut().unwrap().route[0] = CAST[3].into();
+            let unrelated = eli.trace(1, question);
+            assert!(unrelated.sources.is_empty());
+            assert!(unrelated.lines.iter().all(|s| s.contains("same source")));
+        }
+    }
+
+    #[test]
+    fn generic_timing_questions_do_not_claim_unrelated_dialogue() {
+        let mut s = Scene::group_story(1);
+        for topic in ["handoff", "ownership", "possession"] {
+            if topic != "handoff" {
+                // Keep a real correction in history while another topic owns focus.
+                s = late_notice(true);
+                for (id, teller) in [(28, CAST[0]), (31, CAST[2])] {
+                    let fact = if topic == "ownership" {
+                        Owner(teller.into())
+                    } else {
+                        Holder(teller.into())
+                    };
+                    s.accounts.add(
+                        ObjectClaim {
+                            teller: teller.into(),
+                            object: "map".into(),
+                            fact,
+                        },
+                        Some(id),
+                        false,
+                    );
+                }
+                assert!(s.accounts.pair().is_some());
+            }
+            for group in [false, true] {
+                for question in ["Which came first?", "Which happened first?"] {
+                    assert!(s
+                        .changes
+                        .discuss(
+                            &mut s.trail,
+                            &mut s.accounts,
+                            question,
+                            true,
+                            CAST[1],
+                            CAST,
+                            group,
+                            None
+                        )
+                        .is_none());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn one_messenger_updates_a_single_report_without_inviting_a_rewrite() {
+        let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
+        for (id, edit, request) in [
+            (10, "Undo that correction.", TELL_CLEO),
+            (16, REINSTATE, TELL_CLEO_AGAIN),
+        ] {
+            bo.audience(id, false);
+            bo.say(edit, Some((id, &[id - 6])));
+            let notice = bo.send_to(2, 0, request);
+            for view in [&mut bo, &mut cleo] {
+                view.message(2, 0, id + 3, request, &notice.lines[0])
+                    .unwrap();
+            }
+        }
+        for question in [
+            "Which came first?",
+            "The reinstatement came first.",
+            "Which version stands now?",
+        ] {
+            let reply = cleo
+                .changes
+                .discuss(
+                    &mut cleo.trail,
+                    &mut cleo.accounts,
+                    question,
+                    true,
+                    CAST[0],
+                    CAST,
+                    false,
+                    Some((22, &[13, 19])),
+                )
+                .unwrap();
+            assert_eq!(reply.title, REPORT);
+            assert_eq!(reply.sources, [13, 19]);
+            assert!(reply.lines.iter().all(|s| s.contains("latest report")
+                && s.contains("reinstated")
+                && !s.contains("Which happened first?")));
+        }
+        assert!(cleo.changes.orders.is_empty());
+        assert_eq!(cleo.trace(0, FIRST).sources, [19]);
+        assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
+        assert_eq!(cleo.send_to(0, 1, TELL_ELI_AGAIN).sources, [1]);
+    }
+
+    #[test]
+    fn a_late_relay_does_not_erase_a_private_reinstatement() {
+        let mut bo = Scene::group_story(2);
+        let mut cleo = Scene::group_story(0);
+        for (scene, who, start) in [(&mut bo, 2, 4), (&mut cleo, 0, 10)] {
+            for (id, text, source) in [
+                (start, EDIT, 1),
+                (start + 3, "Undo that correction.", start),
+            ] {
+                scene
+                    .changes
+                    .heard(id, &BTreeSet::from([actor_id(who), "player".into()]));
+                scene
+                    .changes
+                    .discuss(
+                        &mut scene.trail,
+                        &mut scene.accounts,
+                        text,
+                        true,
+                        CAST[who],
+                        CAST,
+                        false,
+                        Some((id, &[source])),
+                    )
+                    .unwrap();
+            }
+        }
+        // Bo gives Cleo his version later. Cleo heard the player
+        // directly in the meantime, without Bo being present.
+        cleo.changes
+            .heard(16, &BTreeSet::from(["cleo".into(), "player".into()]));
+        cleo.changes
+            .discuss(
+                &mut cleo.trail,
+                &mut cleo.accounts,
+                REINSTATE,
+                true,
+                CAST[0],
+                CAST,
+                false,
+                Some((16, &[13])),
+            )
+            .unwrap();
+        let notice = bo.send_to(2, 0, TELL_CLEO);
+        cleo.message(2, 0, 19, TELL_CLEO, &notice.lines[0]).unwrap();
+        let response = cleo.trace(0, "Which came first?");
+        assert_eq!(response.sources, [16, 19], "{response:?}");
+        assert_eq!(response.title, CONTRAST);
+    }
+
+    #[test]
+    fn firsthand_order_cannot_be_rewritten_by_a_timing_claim() {
+        let (mut bo, _) = bo_and_cleo_after_the_first_delivery();
+        bo.audience(10, false);
+        bo.say("Undo that correction.", Some((10, &[4])));
+        bo.audience(13, false);
+        bo.say(REINSTATE, Some((13, &[10])));
+        bo.say("The reinstatement came first.", Some((16, &[10, 13])));
+        let known = bo.trace(2, "Which came first?");
+        assert_eq!(known.sources, [10, 13]);
+        assert!(known.lines.iter().all(|s| s.contains("reinstated")));
+        assert!(bo.changes.orders.is_empty());
     }
 
     #[test]

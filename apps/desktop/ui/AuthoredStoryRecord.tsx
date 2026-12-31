@@ -259,16 +259,24 @@ function recordedAction(turn: CreatorExchange, event: number) {
     }
 }
 
-// A forwarded account cites the request event, but the useful part for
-// the recipient is the messenger's accepted reply. Keep this inside the
-// same audience-filtered exchange. Never follow its own earlier citation.
-function correctionReply(turn: CreatorExchange, event: number) {
+// Both direct notices and relays cite the player’s speech. The accepted
+// reply belongs to the next event and may have a narrower audience.
+function correctionLead(turn: CreatorExchange, event: number) {
     const lead = turn.creator?.gameplay?.[0];
-    if (!turn.reply || turn.listenerIds?.length !== 2 || !turn.listenerIds.includes(turn.actor.id) ||
+    if (!turn.reply || !turn.listenerIds?.includes(turn.actor.id) ||
         turn.eventIds[0] !== event || turn.eventIds[1] !== turn.creator?.source ||
         turn.creator?.gameplay?.length !== 1 || lead?.kind !== "lead" ||
         lead.title !== "Account reported" || lead.source !== turn.creator.source ||
         lead.agreement === undefined || lead.agreement >= event || lead.detail !== turn.response) return;
+    const witnesses = lead.event_witness_ids;
+    if (witnesses && !turn.listenerIds.every(id => witnesses.includes(id))) return;
+    return lead;
+}
+
+function correctionReply(turn: CreatorExchange, event: number) {
+    if (turn.listenerIds?.length !== 2) return;
+    const lead = correctionLead(turn, event);
+    if (!lead) return;
     // Start after the reminder of the old account so the two previews
     // show the part that actually changed.
     const start = lead.detail.search(/(?:The correction I heard was that |I heard (?:another correction|the correction was (?:withdrawn|reinstated))\.)/u);
@@ -340,6 +348,23 @@ function orderLabel(position: number) {
     return position + suffix;
 }
 
+function directChange(detail: string) {
+    if (/^(?:I’ll set that correction aside\. |All right, back to the previous version of )/u.test(detail)) {
+        return "withdrawal";
+    }
+    if (/^(?:I’ll remember that you reinstated your correction\. |You’ve reinstated your correction\. )/u.test(detail)) {
+        return "reinstatement";
+    }
+}
+
+function heardChange(turn: CreatorExchange, event: number) {
+    const relay = correctionReply(turn, event);
+    if (relay?.answer.startsWith("I heard the correction was withdrawn.")) return "withdrawal";
+    if (relay?.answer.startsWith("I heard the correction was reinstated.")) return "reinstatement";
+    const lead = correctionLead(turn, event);
+    if (lead) return directChange(lead.detail);
+}
+
 export function HandoffReplies({ revision, listeners, onChoose, draft }: {
     revision: number;
     listeners: string[];
@@ -363,18 +388,38 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
     // Let the player decide whether to pass it on.
     if (verified && comparison.title === "Account reported" && listeners.length === 0 &&
         comparison.agreement !== undefined && comparison.agreement < comparison.source) {
-        if (/^(?:I’ll set that correction aside\. |All right, back to the previous version of )/u.test(comparison.detail)) {
-            return question("Who heard that withdrawal?");
-        }
-        if (/^(?:I’ll remember that you reinstated your correction\. |You’ve reinstated your correction\. )/u.test(comparison.detail)) {
-            return question("Who heard that reinstatement?");
-        }
+        const change = directChange(comparison.detail);
+        if (change) return question("Who heard that " + change + "?");
     }
-    if (history && verified && comparison.title === "Accounts differ" &&
-        /(?:passed on the correction|said the correction was (?:withdrawn|reinstated)\.)/u.test(comparison.detail) &&
-        !/^who (?:said what|told you what)\??$/iu.test(playerWords(latest, "").trim())) {
+    if (history && verified && (comparison.title === "Accounts differ" || comparison.title === "Account reported")) {
         const accounts = accountExchanges(history, latest);
-        if (accounts.length > 1 && accounts.some(({ turn, event }) => correctionReply(turn, event))) {
+        const detail = comparison.detail;
+        // A later delivery can carry older news. Offer both orders only if
+        // the listener asks and the two notices are visible to this audience.
+        const changes = accounts.map(({ turn, event }) => heardChange(turn, event));
+        if (!listeners.length && changes.length === 2 &&
+            changes.includes("withdrawal") && changes.includes("reinstatement")) {
+            if (comparison.title === "Accounts differ") {
+                if (/^I heard about the (?:withdrawal|reinstatement) first\b.+ Which happened first\?$/u.test(detail)) {
+                    return (
+                        <div className="authored-handoff-replies" role="group" aria-label="Draft which change came first">
+                            <button type="button" onClick={() => onChoose("The withdrawal came first.")}>Withdrawal first</button>
+                            <button type="button" onClick={() => onChoose("The reinstatement came first.")}>Reinstatement first</button>
+                        </div>
+                    );
+                }
+                if (detail.includes("said the correction was reinstated.") &&
+                    detail.includes("said the correction was withdrawn.")) {
+                    return question("Which came first?");
+                }
+            } else if (/^(?:So|You’re saying) the (?:withdrawal|reinstatement) came first\./u.test(detail)) {
+                return question("Which version stands now?");
+            }
+        }
+        if (comparison.title === "Accounts differ" && accounts.length > 1 &&
+            accounts.some(({ turn, event }) => correctionReply(turn, event)) &&
+            /(?:passed on the correction|said the correction was (?:withdrawn|reinstated)\.)/u.test(detail) &&
+            !/^who (?:said what|told you what)\??$/iu.test(playerWords(latest, "").trim())) {
             return question("Who said what?");
         }
     }

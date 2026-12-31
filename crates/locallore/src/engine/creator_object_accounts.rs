@@ -998,18 +998,18 @@ pub(super) fn resolve(
                 .iter()
                 .filter_map(|g| g.agreement)
                 .collect::<Vec<_>>();
+            // An unheard aside cannot break an exchange for the other
+            // witnesses. discuss still checks the exact links and audience.
+            let continuing = adjacent
+                || (previous_topic
+                    && (respondent == speaker || !engine.legacy_account_projection)
+                    && changes.resumes_revision(&trail, &h, words));
             if changes
                 .discuss(
                     &mut trail,
                     &mut h,
                     words,
-                    adjacent
-                        // An unheard aside cannot break an exchange for
-                        // the other witnesses. discuss still checks the
-                        // exact links and audience of the saved amendment.
-                        || (previous_topic
-                            && (respondent == speaker || !engine.legacy_account_projection)
-                            && corrections::revision_followup(words)),
+                    continuing,
                     &actor.name,
                     names,
                     group,
@@ -1117,11 +1117,12 @@ pub(super) fn resolve(
             return answer(&h, listener, intent, Some(choice), false, false);
         }
     }
+    let continuing = adjacent || (recent_topic && changes.resumes_revision(&trail, &h, draft));
     if let Some(reply) = changes.discuss(
         &mut trail,
         &mut h,
         draft,
-        adjacent || (recent_topic && corrections::revision_followup(draft)),
+        continuing,
         listener,
         names,
         audience.len() > 1,
@@ -1401,6 +1402,32 @@ mod object_account_tests {
                     .account_comparison(&self.cleo, &BTreeSet::from([self.cleo.clone()]), words)
                     .unwrap()
             }
+        }
+
+        #[test]
+        fn numbered_edit_resumes_only_the_report_this_listener_heard() {
+            let mut scene = Conversation::new();
+            let edit = "Correction to the first handoff: Cleo gave it to Bo.";
+            let shared = scene.engine.receipts()[0].events()[0].sequence();
+            scene.privately(scene.bo.clone(), edit);
+            scene.privately(scene.bo.clone(), "I take back my correction.");
+            assert!(scene
+                .engine
+                .account_comparison(
+                    &scene.cleo,
+                    &BTreeSet::from([scene.cleo.clone()]),
+                    "Correction to the first one: Cleo gave it to Bo."
+                )
+                .is_none());
+            assert_eq!(scene.ask_cleo(edit).sources, [shared]);
+            let local = scene.privately(scene.cleo.clone(), edit);
+            let first = "Who got the drawing first?";
+            assert_eq!(scene.ask_cleo(first).sources, [local]);
+            scene.engine =
+                Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+            assert_eq!(scene.ask_cleo(first).sources, [local]);
+            let withdrawn = scene.privately(scene.cleo.clone(), "I take back my correction.");
+            assert_eq!(scene.ask_cleo(first).sources, [withdrawn]);
         }
 
         #[test]

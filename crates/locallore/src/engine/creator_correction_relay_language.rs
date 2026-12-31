@@ -8,6 +8,8 @@ pub(super) enum Query {
     Forward { from: String, to: String },
     Origin,
     Chain,
+    Versions,
+    Via(String),
     Confidence,
     Delivered(String),
     Old(String),
@@ -28,7 +30,7 @@ impl Engine {
 
     /// Includes questions about people who needn't join the conversation.
     pub fn asks_about_correction_relay(draft: &str) -> bool {
-        if parse(draft).is_some() {
+        if parse(draft).is_some() || topic_return(draft).is_some() {
             return true;
         }
         // Even a quoted, conditional or declined request must stay in the
@@ -459,25 +461,76 @@ fn provenance(q: &str) -> Option<Query> {
     None
 }
 
-pub(super) fn parse(text: &str) -> Option<Query> {
-    if text.len() > 512 || text.contains(['\n', '\r']) {
-        return None;
+// A speaker can repeat one account without vouching for it. The caller
+// resolves a name against the current cast and the sources this speaker heard.
+fn versions(q: &str) -> Option<Query> {
+    if matches!(
+        q,
+        "who said what"
+            | "who told you what"
+            | "who told you which version"
+            | "who told you which story"
+            | "who gave you which version"
+            | "which versions did you hear"
+            | "what versions did you hear"
+            | "what are the two versions"
+            | "what did each of them tell you"
+            | "what did each person say"
+            | "what did they each tell you"
+            | "what did they each say"
+            | "where do the accounts disagree"
+    ) {
+        return Some(Query::Versions);
     }
-    let line = text
-        .to_lowercase()
-        .replace('’', "'")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let q = line.trim_end_matches(['?', '.', '!']).trim_end();
-    if !line.contains('?') {
-        if let Some(query) = updated_report(q) {
-            return Some(query);
+    let pair = q
+        .strip_prefix("compare ")
+        .or_else(|| q.strip_prefix("can you compare "))
+        .or_else(|| q.strip_prefix("how do ")?.strip_suffix(" differ"));
+    if let Some(topic) = pair {
+        let noun = ["the two ", "the ", "these ", "those ", "both "]
+            .iter()
+            .find_map(|article| topic.strip_prefix(article))?;
+        return matches!(noun, "corrections" | "versions" | "accounts").then_some(Query::Versions);
+    }
+    let who = if let Some(rest) = q.strip_prefix("what did ") {
+        rest.strip_suffix(" tell you")
+            .or_else(|| rest.strip_suffix(" say"))
+            .or_else(|| rest.strip_prefix("you hear from "))
+            .or_else(|| {
+                let (who, about) = rest
+                    .split_once(" tell you about ")
+                    .or_else(|| rest.split_once(" say about "))?;
+                correction(about).then_some(who)
+            })?
+    } else if let Some(rest) = q
+        .strip_prefix("what was ")
+        .or_else(|| q.strip_prefix("what's "))
+    {
+        let (who, noun) = rest.rsplit_once("'s ")?;
+        if !matches!(noun, "version" | "account" | "correction") {
+            return None;
         }
-    }
-    if let Some(query) = old_report(q, line.contains('?')) {
-        return Some(query);
-    }
+        who
+    } else {
+        let rest = q.strip_prefix("which ")?;
+        let (what, who) = rest
+            .split_once(" came from ")
+            .or_else(|| rest.split_once(" did you hear from "))
+            .or_else(|| rest.strip_suffix(" tell you")?.split_once(" did "))?;
+        if !matches!(what, "version" | "account" | "correction" | "story" | "one") {
+            return None;
+        }
+        who
+    };
+    let name = if matches!(who, "i" | "me") {
+        "you"
+    } else {
+        recipient(who)?
+    };
+    Some(Query::Via(name.into()))
+}
+
+fn ask(q: &str) -> Option<Query> {
     if matches!(
         q,
         "who told you that"
@@ -512,14 +565,161 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     }) {
         return Some(Query::Source);
     }
-    provenance(q)
-        .or_else(|| past_delivery(q))
-        .or_else(|| relay(q))
+    provenance(q).or_else(|| versions(q))
+}
+
+fn normalize(text: &str) -> Option<String> {
+    if text.len() > 512 || text.contains(['\n', '\r']) {
+        return None;
+    }
+    Some(
+        text.to_lowercase()
+            .replace('’', "'")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn after_prefix<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
+    prefixes.iter().find_map(|prefix| {
+        text.get(..prefix.len())?
+            .eq_ignore_ascii_case(prefix)
+            .then(|| text[prefix.len()..].trim())
+    })
+}
+
+// Return the actual item and question for both the live speaker and replay.
+// A topic change can only introduce a question, never delivery or assent.
+pub(in super::super) fn topic_return(text: &str) -> Option<(&str, &str)> {
+    if text.len() > 512 || text.contains(['\n', '\r']) {
+        return None;
+    }
+    let (topic, question) = text
+        .split_once([',', ':', '—', '–'])
+        .or_else(|| text.split_once(" - "))?;
+    let item = after_prefix(
+        topic.trim(),
+        &["back to ", "going back to ", "about ", "as for ", "on "],
+    )?;
+    let item = after_prefix(item, &["the ", "a ", "an "]).unwrap_or(item);
+    label(&item.to_lowercase())?;
+    let question = question.trim();
+    let line = normalize(question)?;
+    ask(line.trim_end_matches(['?', '.', '!']).trim_end())?;
+    Some((item, question))
+}
+
+pub(super) fn parse(text: &str) -> Option<Query> {
+    let line = normalize(text)?;
+    let q = line.trim_end_matches(['?', '.', '!']).trim_end();
+    if !line.contains('?') {
+        if let Some(query) = updated_report(q) {
+            return Some(query);
+        }
+    }
+    if let Some(query) = old_report(q, line.contains('?')) {
+        return Some(query);
+    }
+    ask(q).or_else(|| past_delivery(q)).or_else(|| relay(q))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparing_routes_never_addresses_one_of_the_sources() {
+        for line in [
+            "Who told you what?",
+            "Who said what?",
+            "Who gave you which version?",
+            "How do the two versions differ?",
+            "Compare the corrections.",
+            "What did they each tell you?",
+        ] {
+            assert_eq!(parse(line), Some(Query::Versions), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for (line, from) in [
+            ("What did Bo tell you?", "bo"),
+            ("What did I tell you?", "you"),
+            (
+                "What did Val O’Neil say about the correction?",
+                "val o'neil",
+            ),
+            ("What did you hear from Bo?", "bo"),
+            ("What was Cleo’s version?", "cleo"),
+            ("Which version came from Cleo?", "cleo"),
+            ("Which correction did Bo tell you?", "bo"),
+            ("Which account did you hear from Bo Lane?", "bo lane"),
+        ] {
+            assert_eq!(parse(line), Some(Query::Via(from.into())), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "What did Bo tell you about my schedule?",
+            "What did Bo and Cleo tell you?",
+            "If I ask, what did Bo tell you?",
+            "What did Bo tell you? Then go find Cleo.",
+            "Which version came from Bo or Cleo?",
+            "Compare the drawings.",
+            "What was Bo's version of last night's music?",
+        ] {
+            assert_eq!(parse(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_topic_return_only_scopes_an_account_question() {
+        for (line, item, question) in [
+            (
+                "Back to the drawing, who told whom?",
+                "drawing",
+                "who told whom?",
+            ),
+            (
+                "About a map: who told you what?",
+                "map",
+                "who told you what?",
+            ),
+            (
+                "On the drawing – who told you that?",
+                "drawing",
+                "who told you that?",
+            ),
+            (
+                "As for the Blue Box — what was Bo’s version?",
+                "Blue Box",
+                "what was Bo’s version?",
+            ),
+            (
+                "Going back to the swatch - did you hear it firsthand?",
+                "swatch",
+                "did you hear it firsthand?",
+            ),
+        ] {
+            assert_eq!(topic_return(line), Some((item, question)), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "Back to the drawing, pass Bo’s correction to Cleo.",
+            "Back to the drawing, Bo now trusts the correction.",
+            "Back to the drawing, undo my last correction.",
+            "Back to the drawing, did you tell Cleo about the correction?",
+            "Back to the drawing, can you teach me to draw?",
+            "Back to the map and the box, who said what?",
+            "Back to the drawing, if Bo comes, who told you what?",
+            "Back to the drawing,\nwho told you what?",
+            "Bo, who told whom?",
+        ] {
+            assert_eq!(topic_return(line), None, "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None, "{line}");
+        }
+    }
 
     #[test]
     fn only_a_delivery_request_returns_the_single_recipient() {

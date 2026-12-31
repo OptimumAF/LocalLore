@@ -131,7 +131,7 @@ fn snapshot(root: &Path, stage: &Path, name: &str) -> io::Result<String> {
         // SQLite rebuilds the transient -shm from the copied WAL. A truncated
         // or unrecognized log must not silently turn into a main-file-only copy.
         if wal_bytes > 0 {
-            let size: u64 = db
+            let size: u32 = db
                 .query_row("PRAGMA page_size", [], |r| r.get(0))
                 .map_err(|_| invalid())?;
             let (busy, frames, done): (i64, i64, i64) = db
@@ -142,7 +142,7 @@ fn snapshot(root: &Path, stage: &Path, name: &str) -> io::Result<String> {
             if busy != 0
                 || frames < 0
                 || done != frames
-                || wal_bytes != 32 + (size + 24) * frames as u64
+                || wal_bytes != 32 + (u64::from(size) + 24) * frames as u64
             {
                 return Err(invalid());
             }

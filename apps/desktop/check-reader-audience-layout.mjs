@@ -30,13 +30,14 @@ const bundle = await build({
             const feed = createRef();
             const root = createRoot(document.querySelector("main"));
             const composer = createRef();
-            function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9 }) {
+            function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9,
+                source = 8, detail = prompt, actor = sol }) {
                 const [draft, setDraft] = useState("");
                 const latest = { actor: sol, after: 9, reply: true, listenerIds: ["sol"], response: prompt,
                     creator: {source: 8, gameplay: [{
-                        kind: "lead", title, detail: prompt, source: 8
+                        kind: "lead", title, detail, source
                     }]} };
-                const history = {actor: sol, exchanges: [latest]};
+                const history = {actor, exchanges: [latest]};
                 return <EarlierExchangeContext.Provider value={{ history }}>
                     <StoryReader className="authored-reader" historyRef={feed} composer={
                     <StoryComposer draft={draft} draftRef={composer} onDraftChange={setDraft}
@@ -514,6 +515,54 @@ try {
         assert.ok(await group.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
         await group.getByRole("button", {name: "Third"}).click();
         assert.equal(await field.inputValue(), "The third one.");
+        await field.fill("");
+        const many = "Which handoff of the swatch do you mean? I know of 4. The first was from Fern to Pip, the last from Fern to me. You can name someone or tell me the order.";
+        const order = group.getByRole("combobox", {name: "Choose a handoff by order"});
+        for (const options of [
+            {prompt: many, revision: 12}, {prompt: many, listeners: ["fern"]},
+            {prompt: many, actor: {id: "fern"}}, {prompt: many, title: "Related account"},
+            {prompt: many, detail: "I know of 4."}, {prompt: many, source: 7},
+            {prompt: many.replace("4.", "1.")}, {prompt: many.replace("tell me the order.", "do what you want.")},
+        ]) {
+            await showChoices(options);
+            assert.equal(await group.count(), 0);
+        }
+        await showChoices({prompt: many});
+        assert.deepEqual(await group.getByRole("button").allTextContents(), ["First", "Second", "Third", "Fourth"]);
+        assert.ok(await group.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await group.getByRole("button", {name: "Fourth"}).press("Space");
+        assert.equal(await field.inputValue(), "The fourth one.");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        await field.fill("The fourth one, except she lent it to me.");
+        await showChoices({prompt: many.replace("4.", "6.")});
+        assert.equal(await group.count(), 0);
+        assert.equal(await field.inputValue(), "The fourth one, except she lent it to me.");
+        await field.fill("");
+        assert.deepEqual(await group.getByRole("button").allTextContents(), ["First", "Last"]);
+        assert.deepEqual(await order.locator("option").allTextContents(), ["By order…", "Second", "Third", "Fourth", "Fifth"]);
+        await order.selectOption("4");
+        assert.equal(await field.inputValue(), "The fourth one.");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        await field.fill("");
+        await showChoices({prompt: many.replace("Which handoff of the swatch do you mean?", "I know of more than one handoff of the swatch. Which did you mean?").replace("4.", "5.")});
+        assert.equal(await order.locator("option").count(), 4);
+        await group.getByRole("button", {name: "Last"}).click();
+        assert.equal(await field.inputValue(), "The last one.");
+        await field.fill("");
+        await showChoices({prompt: "Which of the 23 handoffs of the swatch do you mean? You can tell me the order."});
+        assert.ok(await group.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        assert.equal(await order.locator("option").count(), 22);
+        assert.equal(await order.locator('[value="11"]').textContent(), "11th");
+        await order.selectOption("22");
+        assert.equal(await field.inputValue(), "The 22nd one.");
+        await field.fill("");
+        await showChoices({prompt: "I know of 4 handoffs of the swatch like that. Which one did you mean?"});
+        await group.getByRole("button", {name: "Second"}).click();
+        assert.equal(await field.inputValue(), "The second one.");
+        await field.fill("");
+        await showChoices({prompt: "I know of 42000 handoffs of the swatch like that. Which one did you mean?"});
+        assert.equal(await order.count(), 0);
+        assert.deepEqual(await group.getByRole("button").allTextContents(), ["First", "Last"]);
         assert.equal(await page.evaluate(() => window.sent), undefined);
         await page.close();
     }

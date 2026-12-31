@@ -78,11 +78,45 @@ fn person(s: &str, listener: &str, names: &[&str]) -> Option<String> {
 
 enum Selection<'a> {
     Other,
+    Absolute(Pick),
+    Position(Rank),
+    Matching(Filter<'a>, Option<Rank>),
+}
+
+enum Filter<'a> {
     With(&'a str),
     BeforeReturn,
-    Absolute(Pick),
-    Position(Pick),
+    AfterReturn,
     Parties(Option<&'a str>, Option<&'a str>),
+}
+
+#[derive(Clone, Copy)]
+enum Rank {
+    Index(usize),
+    Last,
+    Middle,
+}
+
+impl Rank {
+    fn parse(term: &str) -> Option<Self> {
+        match term {
+            "earlier" | "earliest" | "former" => Some(Self::Index(0)),
+            "later" | "latter" | "last" | "latest" | "most recent" | "most recently" => {
+                Some(Self::Last)
+            }
+            "middle" => Some(Self::Middle),
+            _ => object_language::ordinal(term).map(Self::Index),
+        }
+    }
+    fn choose(self, options: &[usize]) -> Vec<usize> {
+        let index = match self {
+            Self::Index(i) => options.get(i),
+            Self::Last => options.last(),
+            Self::Middle if options.len() % 2 == 1 => options.get(options.len() / 2),
+            Self::Middle => None,
+        };
+        index.copied().into_iter().collect()
+    }
 }
 
 fn selection(q: &str) -> Option<Selection<'_>> {
@@ -120,8 +154,7 @@ fn selection(q: &str) -> Option<Selection<'_>> {
     }
     if let Some(term) = q.strip_suffix(" handoff") {
         return Some(match term {
-            "earlier" | "earliest" => Selection::Position(Pick::Index(0)),
-            "later" => Selection::Position(Pick::Last),
+            "earlier" | "earliest" | "later" | "middle" => Selection::Position(Rank::parse(term)?),
             _ => Selection::Absolute(ordinal(term)?),
         });
     }
@@ -129,49 +162,78 @@ fn selection(q: &str) -> Option<Selection<'_>> {
         .iter()
         .find_map(|suffix| q.strip_suffix(suffix))
         .unwrap_or(q);
-    if let Some(pick) = match term {
-        "earlier" | "earliest" | "former" => Some(Pick::Index(0)),
-        "later" | "latter" => Some(Pick::Last),
-        _ => ordinal(term),
-    } {
+    if let Some(pick) = Rank::parse(term) {
         return Some(Selection::Position(pick));
     }
+    // "Second one to Jo" counts only the offered transfers to Jo.
+    // "Second handoff" above still counts the entire visible history.
+    let rank = q
+        .strip_prefix("most recent ")
+        .map(|rest| (Rank::Last, rest))
+        .or_else(|| {
+            q.split_once(' ')
+                .and_then(|(term, rest)| Some((Rank::parse(term)?, rest)))
+        });
+    let (rank, q) = rank.map_or((None, q), |(rank, rest)| (Some(rank), rest));
+    let relative_clause = q.starts_with("one ") || q.starts_with("time ");
     let q = q
         .strip_prefix("one ")
         .or_else(|| q.strip_prefix("handoff "))
+        .or_else(|| q.strip_prefix("time "))
         .unwrap_or(q);
+    let matching = |filter| Some(Selection::Matching(filter, rank));
     if matches!(
         q,
         "before it came back" | "before it was returned" | "before it went back"
     ) {
-        return Some(Selection::BeforeReturn);
+        return matching(Filter::BeforeReturn);
+    }
+    if matches!(
+        q,
+        "after it came back" | "after it was returned" | "after it went back"
+    ) {
+        return matching(Filter::AfterReturn);
     }
     if let Some(who) = q.strip_prefix("with ") {
-        return Some(Selection::With(fragment(who)?));
+        return matching(Filter::With(fragment(who)?));
     }
-    if let Some(clause) = q.strip_prefix("where ").or_else(|| q.strip_prefix("when ")) {
+    if let Some(who) = q.strip_prefix("to ") {
+        return matching(Filter::Parties(None, Some(fragment(who)?)));
+    }
+    if let Some(from) = q.strip_prefix("from ") {
+        let (from, to) = match from.split_once(" to ") {
+            Some((from, to)) => (from, Some(fragment(to)?)),
+            None => (from, None),
+        };
+        return matching(Filter::Parties(Some(fragment(from)?), to));
+    }
+    if let Some(clause) = q
+        .strip_prefix("where ")
+        .or_else(|| q.strip_prefix("when "))
+        .or_else(|| relative_clause.then_some(q))
+    {
+        if let Some(to) = clause.strip_prefix("it went to ") {
+            return matching(Filter::Parties(None, Some(fragment(to)?)));
+        }
         if let Some(to) = clause
             .strip_suffix(" got it")
             .or_else(|| clause.strip_suffix(" received it"))
         {
-            return Some(Selection::Parties(None, Some(fragment(to)?)));
+            return matching(Filter::Parties(None, Some(fragment(to)?)));
         }
-        let (from, to) = [" gave it to ", " passed it to ", " handed it to "]
-            .iter()
-            .find_map(|verb| clause.split_once(verb))?;
-        return Some(Selection::Parties(
-            Some(fragment(from)?),
-            Some(fragment(to)?),
-        ));
+        let (from, to) = [
+            " gave it to ",
+            " passed it to ",
+            " handed it to ",
+            " gave to ",
+            " passed to ",
+            " handed to ",
+        ]
+        .iter()
+        .find_map(|verb| clause.split_once(verb))?;
+        return matching(Filter::Parties(Some(fragment(from)?), Some(fragment(to)?)));
     }
-    if let Some(who) = q.strip_prefix("to ") {
-        return Some(Selection::Parties(None, Some(who)));
-    }
-    let from = q.strip_prefix("from ")?;
-    let (from, to) = from
-        .split_once(" to ")
-        .map_or((from, None), |(a, b)| (a, Some(b)));
-    Some(Selection::Parties(Some(from), to))
+    None
 }
 
 // Reject extra instructions before claiming a turn as a short selection.
@@ -504,13 +566,25 @@ impl Clarification {
         legs: &[Leg],
         listener: &str,
         names: &[&str],
-    ) -> Vec<usize> {
+    ) -> (Vec<usize>, Option<Rank>) {
         match pick {
-            Selection::Position(Pick::Index(i)) => {
-                self.indices.get(i).copied().into_iter().collect()
+            Selection::Position(rank) => (rank.choose(&self.indices), None),
+            Selection::Matching(filter, rank) => {
+                (self.matching(filter, legs, listener, names), rank)
             }
-            Selection::Position(Pick::Last) => self.indices.last().copied().into_iter().collect(),
-            Selection::With(who) => {
+            _ => (Vec::new(), None),
+        }
+    }
+
+    fn matching(
+        &self,
+        filter: Filter<'_>,
+        legs: &[Leg],
+        listener: &str,
+        names: &[&str],
+    ) -> Vec<usize> {
+        match filter {
+            Filter::With(who) => {
                 let Some(name) = person(who, listener, names) else {
                     return vec![];
                 };
@@ -525,22 +599,29 @@ impl Clarification {
                     })
                     .collect()
             }
-            Selection::BeforeReturn => self
+            Filter::BeforeReturn | Filter::AfterReturn => self
                 .indices
                 .iter()
                 .copied()
                 .filter(|&i| {
                     // Require a visible, undisputed round trip. A gap in what
                     // this listener knows cannot establish a return.
-                    best(&legs[i])
-                        .zip(legs.get(i + 1).and_then(best))
+                    let after = matches!(filter, Filter::AfterReturn);
+                    let Some(start) = i.checked_sub(if after { 2 } else { 0 }) else {
+                        return false;
+                    };
+                    best(&legs[start])
+                        .zip(legs.get(start + 1).and_then(best))
                         .is_some_and(|(out, back)| {
                             let (a, b) = transfer(out);
-                            a != b && transfer(back) == (b, a)
+                            a != b
+                                && transfer(back) == (b, a)
+                                && (!after
+                                    || best(&legs[i]).is_some_and(|next| transfer(next).0 == a))
                         })
                 })
                 .collect(),
-            Selection::Parties(from, to) => {
+            Filter::Parties(from, to) => {
                 let giver = from.and_then(|s| {
                     if matches!(s, "she" | "he" | "they") {
                         let mut givers = self
@@ -570,7 +651,6 @@ impl Clarification {
                     })
                     .collect()
             }
-            _ => Vec::new(),
         }
     }
 }
@@ -587,15 +667,18 @@ impl Trail {
     ) -> Option<Vec<usize>> {
         // "After Eli" would normally advance one step for the answer.
         // An edit names the offered exchange itself, even if it was last.
-        let pending = self.pending.as_mut()?;
+        let pending = self
+            .pending
+            .as_mut()
+            .or_else(|| self.recent.as_mut().map(|(options, _)| options))?;
         pending.after = None;
-        let matches = pending.narrow(
+        let (matches, rank) = pending.narrow(
             selection(label)?,
             self.items.get(&pending.item)?,
             listener,
             names,
         );
-        (matches.len() > 1).then_some(matches)
+        (rank.is_none() && matches.len() > 1).then_some(matches)
     }
 
     pub(super) fn pending(&self) -> bool {
@@ -740,6 +823,59 @@ impl Trail {
         )
     }
 
+    // A listener replaying a group question in private can know extra
+    // exchanges. Ask against the group's list, then convert the resulting
+    // selection and alternatives back to the listener's indices.
+    pub(super) fn scoped<T>(
+        &mut self,
+        visible: impl Fn(&Entry) -> Option<Entry>,
+        action: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let mut positions = BTreeMap::new();
+        let mut items = BTreeMap::new();
+        for (item, legs) in &self.items {
+            let mut map = Vec::new();
+            let mut filtered = Vec::new();
+            for (i, leg) in legs.iter().enumerate() {
+                let versions: Leg = leg.iter().filter_map(&visible).collect();
+                if !versions.is_empty() {
+                    map.push(i);
+                    filtered.push(versions);
+                }
+            }
+            if !map.is_empty() {
+                positions.insert(item.clone(), map);
+                items.insert(item.clone(), filtered);
+            }
+        }
+        let original = std::mem::replace(&mut self.items, items);
+        self.remap(|k, i| positions.get(k)?.binary_search(&i).ok());
+        let result = action(self);
+        self.items = original;
+        self.remap(|k, i| positions.get(k)?.get(i).copied());
+        result
+    }
+
+    fn remap(&mut self, index: impl Fn(&str, usize) -> Option<usize>) {
+        let choices = |mut options: Clarification| {
+            options.indices = options
+                .indices
+                .iter()
+                .map(|&i| index(&options.item, i))
+                .collect::<Option<_>>()?;
+            Some(options)
+        };
+        self.selected = self
+            .selected
+            .take()
+            .and_then(|(k, i)| Some((k.clone(), index(&k, i)?)));
+        self.pending = self.pending.take().and_then(&choices);
+        self.recent = self.recent.take().and_then(|(opts, i)| {
+            let mapped = index(&opts.item, i)?;
+            Some((choices(opts)?, mapped))
+        });
+    }
+
     // Replaying a question restores its focus, so "what happened next?"
     // means the same thing after a cold resume or a branch fork.
     pub(super) fn ask(
@@ -754,11 +890,19 @@ impl Trail {
         let mut chosen = None;
         let recent = self.recent.take();
         let mut selector = selection(&q);
-        if adjacent && self.pending.is_none() && matches!(selector, Some(Selection::Other)) {
-            let (options, previous) = recent?;
-            if options.indices.len() == 2 {
+        // A player can immediately refine or replace an answer without
+        // asking the character to repeat the whole list.
+        if let Some((options, previous)) = recent.filter(|_| {
+            adjacent
+                && self.pending.is_none()
+                && matches!(
+                    selector,
+                    Some(Selection::Other | Selection::Position(_) | Selection::Matching(..))
+                )
+        }) {
+            if matches!(selector, Some(Selection::Other)) && options.indices.len() == 2 {
                 let other = options.indices.iter().position(|&i| i != previous)?;
-                selector = Some(Selection::Position(Pick::Index(other)));
+                selector = Some(Selection::Position(Rank::Index(other)));
             }
             self.selected = None;
             self.pending = Some(options);
@@ -780,7 +924,18 @@ impl Trail {
                     }
                 }
                 Some(selector) => {
-                    let narrowed = options.narrow(selector, legs, listener, names);
+                    let (matches, rank) = options.narrow(selector, legs, listener, names);
+                    let narrowed = if let Some(rank) = rank {
+                        let chosen = rank.choose(&matches);
+                        // On a ranked reply, "the other one" refers to the
+                        // matching pair. Never accept an out-of-range rank.
+                        if matches.len() > 1 {
+                            options.indices = matches;
+                        }
+                        chosen
+                    } else {
+                        matches
+                    };
                     if let [i] = narrowed.as_slice() {
                         let pick = if options.after.as_deref().is_some_and(|who| {
                             best(&legs[*i]).is_some_and(|entry| transfer(entry).1 == who)
@@ -1117,11 +1272,13 @@ mod tests {
             ("I mean the one to Jo.", 1),
             ("The one from Mira Day to Kai.", 7),
             ("The one where Mira gave it to Jo.", 1),
+            ("The one she gave to Jo.", 1),
             ("The one with Jo, please.", 1),
             ("No, when she gave it to Kai!", 7),
             ("The one where Kai got it.", 7),
             ("Before it came back...", 1),
             ("Sorry, the one before it went back.", 1),
+            ("The one after it came back.", 7),
             ("The second handoff.", 4),
         ] {
             assert!(followup(selection));
@@ -1244,6 +1401,109 @@ mod tests {
             ask(&mut t, &mut h, "I mean the one from Kai.").sources,
             [10]
         );
+    }
+
+    #[test]
+    fn repeated_parties_are_counted_within_the_offered_options() {
+        let (mut t, mut h) = (Trail::default(), Accounts::default());
+        for (i, (from, to)) in [(0, 1), (1, 0), (0, 2), (2, 0), (0, 1), (1, 0), (0, 3)]
+            .into_iter()
+            .enumerate()
+        {
+            t.add(
+                &mut h,
+                claim(from, from, to),
+                Some(1 + i as u64 * 3),
+                false,
+                true,
+            );
+        }
+        let question = "Who did Mira give the map to?";
+        for choice in [
+            "The second one to Jo.",
+            "The second handoff from Mira to Jo.",
+            "The last one with Jo Vale.",
+            "The second time she gave it to Jo.",
+            "The second time it went to Jo.",
+            "No, the second one Mira handed to Jo.",
+        ] {
+            let prompt = ask(&mut t, &mut h, question);
+            assert!(prompt.lines.iter().all(|s| s.contains("I know of 4.")));
+            assert_eq!(prompt.sources, [1, 19]);
+            assert!(followup(choice), "{choice}");
+            assert_eq!(ask(&mut t, &mut h, choice).sources, [13], "{choice}");
+            assert_eq!(ask(&mut t, &mut h, "No, the other one.").sources, [1]);
+        }
+        ask(&mut t, &mut h, question);
+        assert_eq!(ask(&mut t, &mut h, "The middle one.").sources, [1, 19]);
+        assert!(t.pending() && t.selected.is_none());
+        assert_eq!(ask(&mut t, &mut h, "The second one.").sources, [7]);
+        assert_eq!(
+            ask(&mut t, &mut h, "No, the last one with Jo.").sources,
+            [13]
+        );
+        assert_eq!(ask(&mut t, &mut h, "The second handoff.").sources, [4]);
+        ask(&mut t, &mut h, question);
+        assert_eq!(ask(&mut t, &mut h, "The third one to Jo.").sources, [1, 13]);
+        assert!(t.pending() && t.selected.is_none());
+        assert_eq!(ask(&mut t, &mut h, "The last one.").sources, [13]);
+        assert!(t
+            .ask(&mut h, "the first one to Jo", false, CAST[3], CAST)
+            .is_none());
+        assert!(t
+            .ask(&mut h, "the first one to Jo", true, CAST[3], CAST)
+            .is_none());
+        for command in [
+            "the second one to Jo and move it",
+            "the last time she gave it to Jo, leave",
+            "the middle one then give it to Jo",
+        ] {
+            assert!(!followup(command));
+        }
+    }
+
+    #[test]
+    fn after_a_return_needs_an_undisputed_round_trip_and_matching_next_giver() {
+        let (mut t, mut h) = (Trail::default(), Accounts::default());
+        for (i, (from, to)) in [(0, 1), (1, 0), (0, 2), (2, 0), (0, 1)]
+            .into_iter()
+            .enumerate()
+        {
+            t.add(
+                &mut h,
+                claim(from, from, to),
+                Some(1 + i as u64 * 3),
+                false,
+                true,
+            );
+        }
+        let question = "Who did Mira give it to?";
+        ask(&mut t, &mut h, question);
+        assert_eq!(ask(&mut t, &mut h, "The middle one.").sources, [7]);
+        ask(&mut t, &mut h, question);
+        assert_eq!(
+            ask(&mut t, &mut h, "The one after it came back.").sources,
+            [7, 13]
+        );
+        assert!(t.pending());
+        assert_eq!(ask(&mut t, &mut h, "The earlier one.").sources, [7]);
+        // An alternative report disputes the first return.
+        let disputed = Entry {
+            report: claim(3, 1, 2),
+            source: Some(16),
+            direct: false,
+        };
+        t.items.get_mut("map").unwrap()[1].push(disputed);
+        ask(&mut t, &mut h, question);
+        assert_eq!(ask(&mut t, &mut h, "After it came back.").sources, [13]);
+        t.add(&mut h, claim(1, 1, 0), Some(19), false, true);
+        t.add(&mut h, claim(2, 2, 3), Some(22), false, true);
+        t.clarify("map", vec![2, 6], CAST[3]).unwrap();
+        assert_eq!(
+            ask(&mut t, &mut h, "After it was returned.").sources,
+            [7, 22]
+        );
+        assert!(t.pending() && t.selected.is_none());
     }
 
     #[test]

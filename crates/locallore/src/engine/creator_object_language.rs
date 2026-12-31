@@ -742,6 +742,7 @@ fn selector(words: &str) -> bool {
             | "later"
             | "latter"
             | "former"
+            | "middle"
             | "other"
             | "last"
             | "latest"

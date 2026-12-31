@@ -26,7 +26,11 @@ In *When the River Runs Backwards*, try giving Sol the accounts separately. Say 
 
 **Correct your account.** You can answer Bo in one message. Try “The first one — she gave it to Bo, not Eli.” If Bo asks whose account you’re changing, you can just say “Cleo’s.” To take back the latest change, say “Undo that correction” while you’re discussing it.
 
-**Come back to it later.** Ask “What did I correct about the drawing?” or “What did I say originally?” to compare versions. In *When the River Runs Backwards*, try the same conversation with Sol about Fern passing the swatch to Pip. Each character remembers what you told them. Corrections leave witnessed events, other people’s accounts and inventory intact.
+**Narrow a long list.** If the drawing keeps coming back, try “The second one to Eli” or “The last one with Eli.” With three or five choices, you can say “The middle one.” For longer lists, **By order…** lets you draft an answer. You can edit it before sending, or type a reply like “The second one to Eli — she gave it to Bo, not Eli.”
+
+**Check who heard it.** Tell Bo and Cleo the original story together, then correct it privately with Bo. Ask Bo “Who heard the original account?” and “Did Cleo hear that correction?” If you started the correction together but only told Bo which handoff you meant, he can explain what Cleo missed.
+
+**Come back to it later.** Ask “What did I correct about the drawing?” or “What did I say originally?” to compare versions. “Who heard my second correction?” counts changes, while “Who heard the correction to the second handoff?” picks an exchange. In *When the River Runs Backwards*, try the same conversation with Sol about Fern passing the swatch to Pip. Corrections leave witnessed events, other people’s accounts and inventory intact.
 
 **Separate holding from owning.** Tell Sol “Fern says she owns the swatch, but Pip says it belongs to him.” Ask “Who has it?” Then try “Pip says Sol has the swatch.” You can come back to “Who owns the swatch?” The two questions can have different answers.
 

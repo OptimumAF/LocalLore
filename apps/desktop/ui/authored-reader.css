@@ -38,9 +38,10 @@
     margin-inline-end: auto;
 }
 
-.reader-shell .authored-handoff-replies button {
+.reader-shell .authored-handoff-replies :is(button, select) {
     color: var(--reader-voice-accent);
     min-height: 2.5rem;
+    font-size: 0.85em;
     padding: 0.35rem 0.85rem;
     border-color: #564b3e;
     border-radius: 1.35rem;
@@ -527,6 +528,12 @@
 }
 
 @media (max-width: 520px) {
+    .shell:is(.text-150, .text-200) .authored-reader .authored-handoff-replies :is(button, select) {
+        min-height: 2.75rem;
+        padding-inline: 0.5rem;
+        font-size: 0.625em;
+    }
+
     .shell:is(.text-150, .text-200) .authored-reader .reader-compose-form textarea {
         /* Keep two full lines visible and let longer drafts scroll locally. */
         max-height: calc(2lh + 1.36rem + 2px);

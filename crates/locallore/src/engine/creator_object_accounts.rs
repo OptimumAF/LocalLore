@@ -639,7 +639,7 @@ pub(super) fn resolve(
     }
     let mut h = Accounts::default();
     let mut trail = handoffs::Trail::default();
-    let mut changes = corrections::Changes::default();
+    let mut changes = corrections::Changes::for_engine(engine);
     let mut prior_speaker = None;
     for turn in engine.receipts() {
         let previous = prior_speaker.take();

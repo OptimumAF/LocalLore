@@ -60,17 +60,25 @@ export function handoffAddress(draft: string, cast: CreatorActor[], present: Cre
     return { target };
 }
 
+export function needsAudienceCheck(draft: string, present: CreatorActor[], visiting = false) {
+    if (present.length < 2) return false;
+    const words: string[] = draft.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    // The requested recipient might be away. Let the engine route even a
+    // failed delivery privately before Send can fall back to an invited group.
+    const amendment = words.includes("correction") || words.includes("corrected") ||
+        /\bwhat\s+i\s+(?:just\s+)?changed\b/iu.test(draft);
+    return (amendment && /\b(?:tell|let|pass|share|relay|repeat|explain)\b/iu.test(draft)) ||
+        (visiting && /\bask\s+(him|her|them)\b/iu.test(draft)) ||
+        present.some(person => words.includes(person.name.split(/\s+/u)[0].toLowerCase()));
+}
+
 // The audience printed over the composer and the Send request share one
 // resolution for this revision and exact draft. A late answer for an older
 // draft cannot change the current audience, even when typing or traveling.
 export function useNamedAudience(session: CreatorSession | undefined | null,
     speaker: CreatorActor, present: CreatorActor[], listeners: string[], draft: string, ready: boolean,
     loading: boolean, visiting = false) {
-    const words: string[] = draft.toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-    const named = present.length > 1 && (
-        (visiting && /\bask\s+(him|her|them)\b/iu.test(draft)) ||
-        present.some(person => words.includes(person.name.split(/\s+/u)[0].toLocaleLowerCase()))
-    );
+    const named = needsAudienceCheck(draft, present, visiting);
     const args = session && named && ready ? JSON.stringify({
         session: session.session, scope: session.scope, revision: session.revision,
         speaker: speaker.id, listeners, people: present.map(({id,name}) => ({id,name})), draft,

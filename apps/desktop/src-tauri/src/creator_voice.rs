@@ -1085,6 +1085,11 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 return if current() { reply.unwrap_or_else(|| fallback(Fallback::Grounded)) }
                     else { fallback(Fallback::Stale) };
             }
+            // A correction request with no resolvable account must not turn
+            // "pass" into a physical transfer or a different assignment.
+            if locallore::engine::Engine::correction_relay_target(&draft).is_some() {
+                return fallback(Fallback::Grounded);
+            }
             // A report can be a statement. Use the scoped account before the
             // question parser or any attempt to turn the report into a job.
             if let Some(account) = scene.named_duty.as_ref().filter(|a| a.specific_action) {
@@ -3806,7 +3811,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
         }
         // Older interpretation paths build a single speaker's private context.
         // Group dialogue stays literal unless the group-safe Director resolved it.
-        if !listeners.is_empty() { return fallback(Fallback::Grounded); }
+        if !listeners.is_empty() || locallore::engine::Engine::correction_relay_target(&draft).is_some() {
+            return fallback(Fallback::Grounded);
+        }
         let mut context =
             match host.creator_interpret_context(&session, &scope, revision, &speaker, &draft) {
                 Ok(context) if lease.valid(epoch) => context,

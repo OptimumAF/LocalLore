@@ -381,6 +381,38 @@ fn generation(draft: &str, roster: &[Person]) -> Generation {
     }
 }
 
+// A request to pass on an amendment has one intended listener. Preview the
+// exact turn before inviting them. The engine checks the whole cast and the
+// speaker's evidence, including information unavailable to the recipient.
+fn correction_parties(
+    speaker: &str,
+    people: &[Person],
+    draft: &str,
+    target: &str,
+    can_relay: impl FnOnce(&[String]) -> bool,
+) -> Parties {
+    let mut matches = people.iter().filter(|person| {
+        let name = person.name.to_lowercase().replace('’', "'");
+        name == target || name.split_whitespace().next() == Some(target)
+    });
+    let mut listeners = Vec::new();
+    if let Some(to) = matches.next() {
+        if to.id != speaker && matches.next().is_none() {
+            let candidate = std::slice::from_ref(&to.id);
+            if can_relay(candidate) {
+                listeners.push(to.id.clone());
+            }
+        }
+    }
+    Parties {
+        speaker: speaker.to_owned(),
+        listeners,
+        accepted: draft.to_owned(),
+        label: "Pass along the correction".into(),
+        profile: None,
+    }
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn creator_named_parties(
@@ -435,10 +467,13 @@ pub(crate) async fn creator_named_parties_for_player(
     {
         return Ok(None);
     }
-    // Preserve the selected conversation and the exact question. Resolving
-    // these names as recipients or turning the draft into testimony recall
-    // would change which corrections are visible to the speaker.
-    if Engine::asks_about_correction_audience(&draft) {
+    // Preserve the selected conversation and the player's wording when
+    // discussing a name. Only a direct delivery request can invite someone.
+    let relay = Engine::correction_relay_target(&draft);
+    if relay.is_none()
+        && (Engine::asks_about_correction_audience(&draft)
+            || Engine::asks_about_correction_relay(&draft))
+    {
         return Ok(None);
     }
     let epoch = workspace.lease.capture(window_label)?;
@@ -448,6 +483,17 @@ pub(crate) async fn creator_named_parties_for_player(
     let model = model.clone();
     tauri::async_runtime::spawn_blocking(move || {
         with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
+            if let Some(target) = relay.as_deref() {
+                let selected = people.iter().find(|person| person.id == speaker)?;
+                let can_relay = |group: &[String]| {
+                    host.creator_wayfinding_scene(&session, &scope, revision, &speaker, &draft, group)
+                        .ok()
+                        .and_then(|scene| scene.account_comparison)
+                        // Requests for clarification or missing evidence have no sources.
+                        .is_some_and(|account| !account.sources.is_empty())
+                };
+                return Some(correction_parties(&selected.id, &people, &draft, target, can_relay));
+            }
             let words = tokens(&draft);
             // A past-tense question can name a person without inviting
             // them into this turn. Do not deliver new testimony to them.
@@ -966,4 +1012,64 @@ pub(crate) async fn creator_named_parties_for_player(
     })
     .await
     .map_err(|_| "Transport".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn person(id: &str, name: &str) -> Person {
+        Person {
+            id: id.into(),
+            name: name.into(),
+        }
+    }
+
+    #[test]
+    fn named_account_relay_only_invites_the_authorized_recipient_for_this_draft() {
+        let present = [
+            person("bo", "Bo Wren"),
+            person("cleo", "Cleo Moss"),
+            person("eli", "Eli Reed"),
+        ];
+        for draft in [
+            "Tell Cleo what I corrected.",
+            "Can you pass that correction on to Cleo Moss?",
+        ] {
+            let target = Engine::correction_relay_target(draft).unwrap();
+            let parties = correction_parties("bo", &present, draft, &target, |group| {
+                assert_eq!(group, ["cleo"]);
+                true
+            });
+            assert_eq!(parties.speaker, "bo");
+            assert_eq!(parties.listeners, ["cleo"]);
+            assert_eq!(parties.accepted, draft);
+            assert!(parties.profile.is_none());
+
+            let refused = correction_parties("bo", &present, draft, &target, |_| false);
+            assert!(refused.listeners.is_empty());
+            assert_eq!(refused.accepted, draft);
+        }
+    }
+
+    #[test]
+    fn named_account_relay_cannot_guess_an_absent_ambiguous_or_self_recipient() {
+        let present = [
+            person("bo", "Bo Wren"),
+            person("cleo", "Cleo Moss"),
+            person("other", "Cleo Lee"),
+        ];
+        for name in ["Cleo", "Bo", "Eli", "Cleo Dale"] {
+            let draft = format!("Tell {name} what I corrected.");
+            let target = Engine::correction_relay_target(&draft).unwrap();
+            let parties = correction_parties("bo", &present, &draft, &target, |_| {
+                panic!("unexpected invitation for {name}")
+            });
+            assert!(parties.listeners.is_empty());
+        }
+        let draft = "Tell Cleo Lee what I corrected.";
+        let target = Engine::correction_relay_target(draft).unwrap();
+        let parties = correction_parties("bo", &present, draft, &target, |_| true);
+        assert_eq!(parties.listeners, ["other"]);
+    }
 }

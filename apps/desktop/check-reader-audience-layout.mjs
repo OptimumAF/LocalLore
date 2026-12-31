@@ -28,7 +28,7 @@ const bundle = await build({
             import { needsAudienceCheck } from "./useNamedAudience";
             const fern = {id: "fern", name: "Fern Vale"};
             const sol = {id: "sol", name: "Sol Fen"};
-            window.checkAudience = draft => needsAudienceCheck(draft, [fern, sol]);
+            window.checkAudience = (draft, alone) => needsAudienceCheck(draft, alone ? [fern] : [fern, sol]);
             const feed = createRef();
             const root = createRoot(document.querySelector("main"));
             const composer = createRef();
@@ -269,7 +269,8 @@ try {
             "Does Sol still believe the old story?",
             "Who heard the correction?",
             "Pass the drawing to me.",
-        ].map(window.checkAudience)), [true, true, true, true, false, false]);
+        ].map(line => window.checkAudience(line))), [true, true, true, true, false, false]);
+        assert.equal(await page.evaluate(() => window.checkAudience("Bo, tell Eli what I corrected.", true)), true);
         const summary = page.locator(".creator-conversation-audience summary");
         await summary.waitFor();
         for (const scale of [100, 150, 200]) {

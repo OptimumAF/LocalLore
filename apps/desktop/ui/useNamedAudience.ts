@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CreatorActor, CreatorSession } from "./creator-play";
 
+export const correctionSpeakerProblem = "Name one speaker here before the comma";
 type Parties = {
     speaker: string;
     listeners: string[];
@@ -61,13 +62,14 @@ export function handoffAddress(draft: string, cast: CreatorActor[], present: Cre
 }
 
 export function needsAudienceCheck(draft: string, present: CreatorActor[], visiting = false) {
-    if (present.length < 2) return false;
     const words: string[] = draft.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
     // The requested recipient might be away. Let the engine route even a
     // failed delivery privately before Send can fall back to an invited group.
     const amendment = words.includes("correction") || words.includes("corrected") ||
         /\bwhat\s+i\s+(?:just\s+)?changed\b/iu.test(draft);
-    return (amendment && /\b(?:tell|let|pass|share|relay|repeat|explain)\b/iu.test(draft)) ||
+    const relay = amendment && /\b(?:tell|let|pass|share|relay|repeat|explain)\b/iu.test(draft);
+    if (present.length < 2) return relay && draft.includes(",");
+    return relay ||
         (visiting && /\bask\s+(him|her|them)\b/iu.test(draft)) ||
         present.some(person => words.includes(person.name.split(/\s+/u)[0].toLowerCase()));
 }
@@ -77,11 +79,14 @@ export function needsAudienceCheck(draft: string, present: CreatorActor[], visit
 // draft cannot change the current audience, even when typing or traveling.
 export function useNamedAudience(session: CreatorSession | undefined | null,
     speaker: CreatorActor, present: CreatorActor[], listeners: string[], draft: string, ready: boolean,
-    loading: boolean, visiting = false) {
+    loading: boolean, visiting = false, cast = present) {
     const named = needsAudienceCheck(draft, present, visiting);
     const args = session && named && ready ? JSON.stringify({
         session: session.session, scope: session.scope, revision: session.revision,
-        speaker: speaker.id, listeners, people: present.map(({id,name}) => ({id,name})), draft,
+        speaker: speaker.id, listeners, people: present.map(({id,name}) => ({
+            id, name, ambiguousFirst: cast.some(other => other.id !== id &&
+                other.name.split(/\s+/u)[0].toLowerCase() === name.split(/\s+/u)[0].toLowerCase()),
+        })), draft,
     }) : "";
     const active = useRef<{args:string; result:Promise<Parties | null>} | null>(null);
     const [shown, setShown] = useState<{args:string; parties:Parties | null; failed?:boolean}>();
@@ -118,6 +123,7 @@ export function useNamedAudience(session: CreatorSession | undefined | null,
     };
     const parties = args && shown?.args === args && shown.parties;
     if (!parties) return {resolve, label: undefined};
+    if (parties.label === correctionSpeakerProblem) return {resolve, label: correctionSpeakerProblem};
     const addressed = present.find(person => person.id === parties.speaker);
     const hearing = present.filter(person => parties.listeners.includes(person.id)).map(person => person.name);
     return {resolve, label: addressed && `To ${addressed.name}${hearing.length ? " · heard by " + hearing.join(", ") : " · private"}`};

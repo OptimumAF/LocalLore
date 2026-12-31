@@ -7,6 +7,8 @@ use locallore::engine::Engine;
 pub struct Person {
     id: String,
     name: String,
+    #[serde(default, rename = "ambiguousFirst")]
+    ambiguous_first: bool,
 }
 
 #[derive(Deserialize)]
@@ -381,6 +383,37 @@ fn generation(draft: &str, roster: &[Person]) -> Generation {
     }
 }
 
+fn correction_name<'a>(people: &'a [Person], target: &str) -> Option<&'a Person> {
+    let mut matches = people.iter().filter(|person| {
+        let name = person.name.to_lowercase().replace('’', "'");
+        (name == target && target.contains(' '))
+            || (!person.ambiguous_first && name.split_whitespace().next() == Some(target))
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+// Resolve the address separately from the message. Quoted questions and
+// negated requests have no delivery target and stay in the selected audience.
+fn correction_request<'a>(
+    speaker: &'a str,
+    people: &'a [Person],
+    draft: &'a str,
+) -> Result<Option<(&'a str, &'a str, String)>, ()> {
+    if let Some(target) = Engine::correction_relay_target(draft) {
+        return Ok(Some((speaker, draft, target)));
+    }
+    for (comma, _) in draft.match_indices(',').take(2) {
+        let request = draft[comma + 1..].trim();
+        if let Some(target) = Engine::correction_relay_target(request) {
+            let name = draft[..comma].trim().to_lowercase().replace('’', "'");
+            let actor = correction_name(people, &name).ok_or(())?;
+            return Ok(Some((&actor.id, request, target)));
+        }
+    }
+    Ok(None)
+}
+
 // A request to pass on an amendment has one intended listener. Preview the
 // exact turn before inviting them. The engine checks the whole cast and the
 // speaker's evidence, including information unavailable to the recipient.
@@ -391,17 +424,10 @@ fn correction_parties(
     target: &str,
     can_relay: impl FnOnce(&[String]) -> bool,
 ) -> Parties {
-    let mut matches = people.iter().filter(|person| {
-        let name = person.name.to_lowercase().replace('’', "'");
-        name == target || name.split_whitespace().next() == Some(target)
-    });
     let mut listeners = Vec::new();
-    if let Some(to) = matches.next() {
-        if to.id != speaker && matches.next().is_none() {
-            let candidate = std::slice::from_ref(&to.id);
-            if can_relay(candidate) {
-                listeners.push(to.id.clone());
-            }
+    if let Some(to) = correction_name(people, target).filter(|to| to.id != speaker) {
+        if can_relay(std::slice::from_ref(&to.id)) {
+            listeners.push(to.id.clone());
         }
     }
     Parties {
@@ -469,7 +495,18 @@ pub(crate) async fn creator_named_parties_for_player(
     }
     // Preserve the selected conversation and the player's wording when
     // discussing a name. Only a direct delivery request can invite someone.
-    let relay = Engine::correction_relay_target(&draft);
+    let relay = match correction_request(&speaker, &people, &draft) {
+        Ok(route) => route.map(|(id, request, target)| (id.to_owned(), request.to_owned(), target)),
+        Err(()) => {
+            return Ok(Some(Parties {
+                speaker,
+                listeners: Vec::new(),
+                accepted: draft,
+                label: "Name one speaker here before the comma".into(),
+                profile: None,
+            }));
+        }
+    };
     if relay.is_none()
         && (Engine::asks_about_correction_audience(&draft)
             || Engine::asks_about_correction_relay(&draft))
@@ -483,16 +520,16 @@ pub(crate) async fn creator_named_parties_for_player(
     let model = model.clone();
     tauri::async_runtime::spawn_blocking(move || {
         with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
-            if let Some(target) = relay.as_deref() {
-                let selected = people.iter().find(|person| person.id == speaker)?;
+            if let Some((from, request, target)) = &relay {
+                let selected = people.iter().find(|person| &person.id == from)?;
                 let can_relay = |group: &[String]| {
-                    host.creator_wayfinding_scene(&session, &scope, revision, &speaker, &draft, group)
+                    host.creator_wayfinding_scene(&session, &scope, revision, from, request, group)
                         .ok()
                         .and_then(|scene| scene.account_comparison)
                         // Requests for clarification or missing evidence have no sources.
                         .is_some_and(|account| !account.sources.is_empty())
                 };
-                return Some(correction_parties(&selected.id, &people, &draft, target, can_relay));
+                return Some(correction_parties(&selected.id, &people, request, target, can_relay));
             }
             let words = tokens(&draft);
             // A past-tense question can name a person without inviting
@@ -1022,6 +1059,7 @@ mod tests {
         Person {
             id: id.into(),
             name: name.into(),
+            ambiguous_first: false,
         }
     }
 
@@ -1071,5 +1109,36 @@ mod tests {
         let target = Engine::correction_relay_target(draft).unwrap();
         let parties = correction_parties("bo", &present, draft, &target, |_| true);
         assert_eq!(parties.listeners, ["other"]);
+    }
+
+    #[test]
+    fn named_account_relay_resolves_the_address_before_testing_the_request() {
+        let mut present = [
+            person("bo", "Bo Wren"),
+            person("cleo", "Cleo Moss"),
+            person("eli", "Eli Reed"),
+        ];
+        let line = "Bo, tell Cleo what I corrected.";
+        let (speaker, body, target) = correction_request("eli", &present, line).unwrap().unwrap();
+        assert_eq!(speaker, "bo");
+        assert_eq!(body, "tell Cleo what I corrected.");
+        let parties = correction_parties(speaker, &present, body, &target, |_| true);
+        assert_eq!(parties.listeners, ["cleo"]);
+        assert_eq!(parties.accepted, body);
+        for prefix in ["Absent", "Bo and Eli", "Bo, Eli"] {
+            let line = format!("{prefix}, tell Cleo what I corrected.");
+            assert!(correction_request("eli", &present, &line).is_err());
+        }
+        present[0].ambiguous_first = true;
+        assert!(correction_request("eli", &present, line).is_err());
+        let full = "Bo Wren, please tell Cleo what I corrected.";
+        let (from, _, _) = correction_request("eli", &present, full).unwrap().unwrap();
+        assert_eq!(from, "bo");
+        for line in [
+            "Bo, did you tell Cleo the correction?",
+            "Bo, don't tell Cleo what I corrected.",
+        ] {
+            assert_eq!(correction_request("eli", &present, line), Ok(None));
+        }
     }
 }

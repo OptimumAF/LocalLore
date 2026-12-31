@@ -728,7 +728,7 @@ pub(super) fn resolve(
         };
         let group = turn.events()[0].witnesses().len() > 2;
         changes.heard(id, turn.events()[0].witnesses());
-        if let Some(to) = Engine::correction_relay_target(words) {
+        if Engine::correction_relay_target(words).is_some() {
             changes.reset(&mut trail);
             let events = turn.events();
             let heard = events[0].witnesses();
@@ -747,7 +747,7 @@ pub(super) fn resolve(
                         &mut h,
                         &actor.name,
                         names,
-                        &to,
+                        words,
                         id,
                         source,
                         &last.detail,
@@ -807,10 +807,10 @@ pub(super) fn resolve(
             h.continuing = speaker == respondent;
         }
     }
-    if let Some(to) = relay {
+    if relay.is_some() {
         return changes
             .check_recent(&h, draft)
-            .or_else(|| changes.relay(&trail, &h, listener, names, &to, recipients));
+            .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
     }
     let adjacent = h.continuing;
     let timed = timed.or_else(|| {

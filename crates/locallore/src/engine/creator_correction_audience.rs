@@ -181,12 +181,16 @@ impl Changes {
                 let to = recipients.iter().find(|&&n| n != via)?;
                 let detail = if via == listener {
                     format!("I passed it on to {to}.")
+                } else if rev.route.len() > 1 {
+                    rev.path(listener)
                 } else {
                     format!("{via} passed the correction on to me.")
                 };
                 let limit = if !later.is_empty() {
                     format!("I passed it on to {} afterward.", later.join(", "))
-                } else if requested.is_some_and(|p| !recipients.contains(&p)) {
+                } else if requested
+                    .is_some_and(|p| !recipients.contains(&p) && !rev.route.iter().any(|n| n == p))
+                {
                     "I don’t know if they heard it elsewhere.".to_owned()
                 } else if rev.amended.report == rev.prior.report
                     && rev.prior.via.is_none()

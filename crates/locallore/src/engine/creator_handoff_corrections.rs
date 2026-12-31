@@ -2217,6 +2217,8 @@ mod tests {
                 .sources,
             [4]
         );
+        const AUDIENCE: &str = "Who heard that withdrawal?";
+        assert_eq!(bo.trace(2, AUDIENCE).sources, [13]);
         let notice = bo.send_to(2, 0, TELL_CLEO);
         assert_eq!(notice.sources, [1]);
         for view in [&mut bo, &mut cleo] {
@@ -2225,6 +2227,8 @@ mod tests {
         // Cleo can cite what she sent and what she learned later. Eli can
         // still only cite her first message, even when prompted about an undo.
         assert_eq!(cleo.trace(0, ELI_HEARD).sources, [10, 16]);
+        assert_eq!(bo.trace(2, AUDIENCE).sources, [13, 16]);
+        assert_eq!(cleo.trace(0, AUDIENCE).sources, [16]);
         assert_eq!(eli.trace(1, WITHDRAWN).sources, [10]);
         assert_eq!(eli.trace(1, FIRST).sources, [10]);
         assert!(cleo
@@ -2242,6 +2246,9 @@ mod tests {
             view.message(0, 1, 22, TELL_ELI, &update.lines[0]).unwrap();
         }
         assert_eq!(cleo.trace(0, ELI_HEARD).sources, [22]);
+        assert_eq!(bo.trace(2, AUDIENCE).sources, [13, 16]);
+        assert_eq!(cleo.trace(0, AUDIENCE).sources, [16, 22]);
+        assert_eq!(eli.trace(1, AUDIENCE).sources, [22]);
         assert!(cleo.send_to(0, 1, TELL_ELI).sources.is_empty());
         for question in [WITHDRAWN, "Who took it back?", "Who told whom?"] {
             let answer = eli.trace(1, question);

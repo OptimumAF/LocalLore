@@ -33,11 +33,11 @@ const bundle = await build({
             const root = createRoot(document.querySelector("main"));
             const composer = createRef();
             function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9,
-                source = 8, detail = prompt, actor = sol }) {
+                source = 8, detail = prompt, actor = sol, agreement }) {
                 const [draft, setDraft] = useState("");
                 const latest = { actor: sol, after: 9, reply: true, listenerIds: ["sol"], response: prompt,
                     creator: {source: 8, gameplay: [{
-                        kind: "lead", title, detail, source
+                        kind: "lead", title, detail, source, agreement
                     }]} };
                 const history = {actor, exchanges: [latest]};
                 return <EarlierExchangeContext.Provider value={{ history }}>
@@ -530,9 +530,25 @@ try {
             await page.evaluate(options => window.showChoices(options), props);
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         };
+        const field = page.locator("textarea");
+        const withdrawal = "I’ll set that correction aside. Before that, you said Fern handed the swatch to Pip.";
+        const ask = page.getByRole("button", {name: "Who heard that withdrawal?"});
+        for (const overrides of [{revision: 6}, {listeners: ["fern"]}, {agreement: 8}, {agreement: undefined},
+            {title: "Work account"}, {detail: "Another answer."}, {actor: {id: "fern"}}]) {
+            await showChoices({prompt: withdrawal, agreement: 4, ...overrides});
+            assert.equal(await ask.count(), 0);
+        }
+        await showChoices({prompt: withdrawal, agreement: 4});
+        assert.ok(await ask.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await ask.press("Enter");
+        assert.equal(await field.inputValue(), "Who heard that withdrawal?");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("I'd like to say something else.");
+        assert.equal(await ask.count(), 0);
+        await field.fill("");
         await showChoices({prompt});
         await group.waitFor();
-        const field = page.locator("textarea");
         await group.getByRole("button", {name: "Later one"}).press("Enter");
         assert.equal(await field.inputValue(), "The later one.");
         assert.ok(await field.evaluate(el => document.activeElement === el));

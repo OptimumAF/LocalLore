@@ -352,19 +352,26 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
         latest.listenerIds?.length !== listeners.length + 1 ||
         ![latest.actor.id, ...listeners].every(id => latest.listenerIds?.includes(id))) return null;
     const comparison = latest.creator?.gameplay?.at(-1);
-    if (history && latest.reply && comparison?.kind === "lead" && comparison.title === "Accounts differ" &&
-        comparison.detail === latest.response && comparison.source === latest.creator?.source &&
+    const verified = latest.reply && comparison?.kind === "lead" &&
+        comparison.detail === latest.response && comparison.source === latest.creator?.source;
+    const question = (label: string) => (
+        <div className="authored-handoff-replies">
+            <button type="button" onClick={() => onChoose(label)}>{label}</button>
+        </div>
+    );
+    // A private withdrawal does not recall messages from other listeners.
+    // Offer a question, never a command that reopens the conversation for them.
+    if (verified && comparison.title === "Account reported" && listeners.length === 0 &&
+        comparison.agreement !== undefined && comparison.agreement < comparison.source &&
+        /^(?:I’ll set that correction aside\. |All right, back to the previous version of )/u.test(comparison.detail)) {
+        return question("Who heard that withdrawal?");
+    }
+    if (history && verified && comparison.title === "Accounts differ" &&
         comparison.detail.includes("passed on the correction") &&
         !/^who (?:said what|told you what)\??$/iu.test(playerWords(latest, "").trim())) {
         const accounts = accountExchanges(history, latest);
         if (accounts.length > 1 && accounts.some(({ turn, event }) => correctionReply(turn, event))) {
-            return (
-                <div className="authored-handoff-replies">
-                    <button type="button" onClick={() => onChoose("Who said what?")}>
-                        Who said what?
-                    </button>
-                </div>
-            );
+            return question("Who said what?");
         }
     }
     const count = handoffCount(latest);

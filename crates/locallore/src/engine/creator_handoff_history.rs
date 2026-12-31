@@ -443,6 +443,9 @@ pub(super) fn wording(entry: &Entry, listener: &str, noun: &str) -> String {
         }
         return format!("I saw {actor} hand {noun} to {recipient}.");
     }
+    if entry.via.is_some() {
+        return entry.account(listener);
+    }
     if teller == "you" {
         return format!("You said {actor} handed {noun} to {recipient}.");
     }
@@ -472,7 +475,8 @@ fn reported_step(entry: &Entry, listener: &str, noun: &str) -> String {
 // Keep the attribution across a recap. A witnessed event starts a new perspective.
 fn following(prior: &Entry, entry: &Entry, listener: &str) -> String {
     let teller = &entry.report.teller;
-    if prior.direct || entry.direct || teller == "you" || teller == listener {
+    if prior.direct || entry.direct || entry.via.is_some() || teller == "you" || teller == listener
+    {
         return wording(entry, listener, "it");
     }
     if prior.report.teller == *teller {
@@ -1143,7 +1147,12 @@ impl Trail {
             || q.starts_with("were you")
             || q.starts_with("who told")
             || q.starts_with("who witnessed");
-        let lines = if source && !entry.direct {
+        let lines = if source && entry.via.is_some() {
+            [
+                format!("{line} I can’t confirm it firsthand."),
+                format!("I’m going on what I heard. {line}"),
+            ]
+        } else if source && !entry.direct {
             [
                 format!("I only know that handoff through you. {line}"),
                 format!("{line} I can’t confirm it firsthand."),
@@ -1492,6 +1501,7 @@ mod tests {
             report: claim(3, 1, 2),
             source: Some(16),
             direct: false,
+            via: None,
         };
         t.items.get_mut("map").unwrap()[1].push(disputed);
         ask(&mut t, &mut h, question);

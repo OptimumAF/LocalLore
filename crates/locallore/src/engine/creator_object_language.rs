@@ -881,6 +881,12 @@ pub(super) fn correction(text: &str) -> Option<Correction> {
     })
 }
 
+/// A bare name needs adjacency. Naming the recipient being replaced
+/// gives a listener an independent check against their own account.
+pub(super) fn contrasts_recipient(words: &str) -> bool {
+    intended(words).is_some_and(|body| contrast(body).1.is_some())
+}
+
 /// Only amend a report about this transfer. The caller owns witness
 /// protection and decides whether there is a unique report to amend.
 pub(super) fn replacement(

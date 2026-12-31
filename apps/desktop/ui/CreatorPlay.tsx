@@ -1,4 +1,4 @@
-import { handoffAddress, privateAddress, useNamedAudience } from "./useNamedAudience";
+import { correctionSpeakerProblem, handoffAddress, privateAddress, useNamedAudience } from "./useNamedAudience";
 import {
     ReaderInventory,
     ReaderRelationships,
@@ -1215,7 +1215,7 @@ function CreatorConversation({
         history?.creator?.direction?.partners[actor.id]?.role === "visiting";
     const namedAudience = useNamedAudience(session, actor, present, listeners, departure?.line ?? draft,
         !aside && !handoff && !aloneHere && !writtenDestination && !deferredHandoff && !waitingForModel && !invalid && !pending && !readerDraft.confirmed && (!clarification || !!beforeLeaving),
-        !pending && (!session || waitingForModel), visiting);
+        !pending && (!session || waitingForModel), visiting, cast);
     const pendingIntent = pending?.request.intent;
     const savedTurn = pending?.committed
         ? history?.exchanges.find(({ id }) => id === pending.request.turn)
@@ -1921,7 +1921,7 @@ function CreatorConversation({
             setError("The route has changed. Edit your draft before leaving.");
             return;
         }
-        const part = splitting?.text ?? draft;
+        let part = splitting?.text ?? draft;
         const sendingDraft: ReaderDraft = asWritten
             ? { text: draft, pending: null }
             : readerDraft;
@@ -1966,8 +1966,13 @@ function CreatorConversation({
                 let accepted = sendingDraft.confirmed;
                 let addressed = aside?.target ?? handoff?.target ?? actor;
                 let audience = recipient ? [recipient] : aside ? [] : handoff ? handoffListeners : listeners;
-                if (!recipient && !aside && !handoff && (!asWritten || beforeLeaving) && !accepted && present.length > 1) {
+                if (!recipient && !aside && !handoff && (!asWritten || beforeLeaving) && !accepted) {
                     const named = await namedAudience.resolve();
+                    if (named?.label === correctionSpeakerProblem) {
+                        setError(correctionSpeakerProblem);
+                        focusDraft.current = true;
+                        return;
+                    }
                     if (possibleRecipients.length && named?.label === "Select a listener for this question") {
                         setChoosingFor(visitKey);
                         choiceButton.current?.focus();
@@ -1977,7 +1982,11 @@ function CreatorConversation({
                     if (named && target && named.listeners.every(id => present.some(person => person.id === id && id !== target.id))) {
                         addressed = target;
                         audience = named.listeners;
-                        if (!asWritten && named.accepted !== part) {
+                        if (named.label === "Pass along the correction") {
+                            // The address selects a voice. The engine still needs
+                            // to interpret and check the request in that voice.
+                            part = named.accepted;
+                        } else if (!asWritten && named.accepted !== part) {
                             accepted = {original: part, accepted: named.accepted, label: named.label,
                                 model_profile: named.profile || undefined};
                         }

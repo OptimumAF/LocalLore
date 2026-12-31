@@ -20,7 +20,7 @@ fn same(a: &Entry, b: &Entry) -> bool {
 
 impl Changes {
     // Source alone is not unique. One sentence may report two transfers.
-    fn original<'a>(&'a self, mut entry: &'a Entry) -> &'a Entry {
+    pub(super) fn original<'a>(&'a self, mut entry: &'a Entry) -> &'a Entry {
         for edit in self.history.iter().rev() {
             if same(&edit.amended, entry) {
                 entry = &edit.prior;
@@ -29,7 +29,7 @@ impl Changes {
         entry
     }
 
-    fn listeners(&self, ids: &[u64]) -> Vec<&str> {
+    pub(super) fn listeners(&self, ids: &[u64]) -> Vec<&str> {
         self.cast
             .iter()
             .filter(|(id, _)| {
@@ -161,11 +161,70 @@ impl Changes {
                 },
             )
         };
+        let mut links = links;
+        let mut relay = None;
+        if !query.original {
+            let requested = query
+                .person
+                .as_deref()
+                .and_then(|p| account_language::person(p, listener, names));
+            let direct = links.len();
+            let mut later = Vec::new();
+            for (id, to) in &rev.deliveries {
+                if requested.is_none_or(|n| n == to) && !later.contains(&to.as_str()) {
+                    links.push(*id);
+                    later.push(to.as_str());
+                }
+            }
+            if let Some(via) = rev.amended.via.as_deref() {
+                let recipients = self.listeners(&links[..direct]);
+                let to = recipients.iter().find(|&&n| n != via)?;
+                let detail = if via == listener {
+                    format!("I passed it on to {to}.")
+                } else {
+                    format!("{via} passed the correction on to me.")
+                };
+                let limit = if !later.is_empty() {
+                    format!("I passed it on to {} afterward.", later.join(", "))
+                } else if requested.is_some_and(|p| !recipients.contains(&p)) {
+                    "I don’t know if they heard it elsewhere.".to_owned()
+                } else if rev.amended.report == rev.prior.report
+                    && rev.prior.via.is_none()
+                    && self.history.iter().any(|r| same(&r.amended, &rev.prior))
+                {
+                    links.insert(0, rev.prior.source?);
+                    "You’d already told me the same thing.".to_owned()
+                } else {
+                    "That was a separate conversation.".to_owned()
+                };
+                relay = Some([format!("{detail} {limit}"), format!("{limit} {detail}")]);
+            } else if !later.is_empty() {
+                let later = later.join(", ");
+                let first = self
+                    .listeners(&links[..direct])
+                    .into_iter()
+                    .filter(|&p| p != listener)
+                    .collect::<Vec<_>>();
+                let heard = if first.is_empty() {
+                    "Only I".to_owned()
+                } else {
+                    format!("{} and I", first.join(", "))
+                };
+                relay = Some([
+                    format!("{heard} heard {what}. I passed it on to {later} later."),
+                    format!("{heard} heard {what} at the time. I told {later} afterward."),
+                ]);
+            }
+        }
         if !linked(replay, &links) {
             self.hearing = None;
             return not_heard();
         }
-        let reply = self.describe(&query, listener, names, links, what, rev.chose_teller)?;
+        let reply = if let Some(lines) = relay {
+            response(REPORT, links, lines)?
+        } else {
+            self.describe(&query, listener, names, links, what, rev.chose_teller)?
+        };
         let original = self.original(&rev.prior);
         if let Some((i, leg)) = legs
             .iter()

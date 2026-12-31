@@ -7,6 +7,10 @@ use object_language::CorrectionTarget;
 
 #[path = "creator_correction_audience.rs"]
 mod audience;
+#[path = "creator_correction_relay.rs"]
+mod relay;
+#[path = "creator_correction_relay_language.rs"]
+mod relay_language;
 
 impl Engine {
     /// A named listener or teller in a question about an earlier correction
@@ -24,11 +28,18 @@ struct Revision {
     request: Option<u64>,
     retracted: bool,
     chose_teller: bool,
+    // A recipient learns the correction later, never retroactively.
+    deliveries: Vec<(u64, String)>,
 }
 
 #[derive(Default)]
 pub(super) struct Changes {
     history: Vec<Revision>,
+    // A recipient can have a private amendment and a different shared
+    // retelling of the same original. Keep both in their private view.
+    competing: BTreeMap<u64, u64>,
+    // A player's report of a belief is not the character's own testimony.
+    beliefs: Vec<relay::BeliefReport>,
     // Keep the numbering the player used in the original group, even
     // when the listener knows more handoffs in private.
     audiences: BTreeMap<u64, BTreeSet<String>>,
@@ -104,6 +115,7 @@ pub(super) fn named_teller<'a>(q: &str, listener: &'a str, names: &[&'a str]) ->
 pub(super) fn relevant(text: &str) -> bool {
     recall(text)
         || questions::parse(text).is_some()
+        || relay_language::parse(text).is_some()
         || named_recall(text).is_some()
         || retract(text)
         || handoffs::followup(text)
@@ -149,6 +161,16 @@ impl Changes {
         };
         if self.shared(entry, group) {
             return Some(entry);
+        }
+        // The other leg entry already supplies the shared version. Do not
+        // also reconstruct the common ancestor as a second group account.
+        if entry
+            .source
+            .and_then(|id| self.competing.get(&id))
+            .and_then(|id| self.audiences.get(id))
+            .is_some_and(|seen| group.is_subset(seen))
+        {
+            return None;
         }
         for earlier in self.history.iter().rev() {
             if earlier.amended.source == entry.source && earlier.amended.report == entry.report {
@@ -277,6 +299,17 @@ impl Changes {
         ids.push(rev.amended.source?);
         let old = prior.report.statement(listener);
         let new = rev.amended.report.statement(listener);
+        if rev.amended.via.is_some() {
+            let line = rev.amended.account(listener);
+            return response(
+                REPORT,
+                ids,
+                [
+                    format!("I’d heard that {old}. {line}"),
+                    format!("{line} Before that, the version I knew was that {old}."),
+                ],
+            );
+        }
         if rev.retracted && original {
             return response(REPORT,ids,[
                 format!("You first said {old}. After you took back that correction, I have it that {new}."),
@@ -334,6 +367,9 @@ impl Changes {
         }
         let q = normalized(text.trim());
         let in_focus = adjacent && h.focus.as_ref().is_some_and(|k| k.0 == "handoff");
+        if let Some(reply) = self.relay_question(h, text, listener, names, replay) {
+            return Some(reply);
+        }
         if let Some(query) = questions::parse(&q) {
             self.pending = None;
             trail.clear_pending();
@@ -482,8 +518,22 @@ impl Changes {
             });
         }
         let edit = correction?;
+        // After a speaker switch, a listener can still recognize an explicit
+        // “I meant me, not Eli” against a single handoff they heard. Never
+        // inherit another listener’s selection, an unfinished edit or a pronoun.
         if !in_focus {
-            return None;
+            if !matches!(edit.target, CorrectionTarget::Selected)
+                || !object_language::contrasts_recipient(&edit.words)
+                || !h.focus.as_ref().is_some_and(|key| key.0 == "handoff")
+            {
+                return None;
+            }
+            if trail.items.len() != 1
+                || trail.items.values().next()?.len() != 1
+                || h.pair().is_some()
+            {
+                return unknown();
+            }
         }
         let key = h.focus.clone()?;
         let item = &key.1;
@@ -549,6 +599,7 @@ impl Changes {
                         .find(|rev| shared(&rev.amended))
                         .filter(|rev| {
                             !rev.retracted
+                                && rev.amended.via.is_none()
                                 && rev.amended.source == entry.source
                                 && rev.amended.report == entry.report
                         })
@@ -643,7 +694,11 @@ impl Changes {
                 let earlier = target(transfer(&prior).1,listener);
                 let now = target(to,listener);
                 [
-                    format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}."),
+                    if !in_focus && now == "you" {
+                        format!("So you’re saying {new}. I had {earlier} down as the recipient.")
+                    } else {
+                        format!("So you meant {now} instead of {earlier}. I’ll remember that change to {name}.")
+                    },
                     format!("Got it. You first said {old}. Now you say {new}.")
                 ]
             }
@@ -657,6 +712,7 @@ impl Changes {
             report,
             source: replay.map(|(id, _)| id),
             direct: false,
+            via: None,
         };
         let leg = &mut trail.items.get_mut(item)?[index];
         leg.remove(position);
@@ -668,6 +724,7 @@ impl Changes {
             request,
             retracted: undo,
             chose_teller,
+            deliveries: vec![],
         });
         self.reset(trail);
         self.pointed = true;
@@ -740,6 +797,488 @@ mod tests {
             }
             self.changes.heard(id, &witnesses);
         }
+    }
+
+    const SEND: &str = "Can you pass that correction on to Cleo?";
+    const SOURCE: &str = "Who told you about the correction?";
+    const OLD: &str = "Does Cleo still believe the old story?";
+
+    impl Scene {
+        fn shared() -> Self {
+            let mut s = Self::default();
+            s.give(1, 0, 1, false);
+            s.audience(1, true);
+            s
+        }
+
+        fn relay(&self) -> AccountComparison {
+            let who = Engine::correction_relay_target(SEND).unwrap();
+            self.changes
+                .relay(
+                    &self.trail,
+                    &self.accounts,
+                    NAMES[2],
+                    NAMES,
+                    &who,
+                    &BTreeSet::from(["cleo".to_owned(), "bo".to_owned()]),
+                )
+                .unwrap()
+        }
+
+        fn deliver(&mut self, id: u64, source: u64, detail: &str) -> Option<()> {
+            self.audience(id, true);
+            self.changes.receive(
+                &mut self.trail,
+                &mut self.accounts,
+                NAMES[2],
+                NAMES,
+                "cleo",
+                id,
+                source,
+                detail,
+            )
+        }
+
+        fn ask_cleo(&mut self, text: &str) -> AccountComparison {
+            self.changes
+                .discuss(
+                    &mut self.trail,
+                    &mut self.accounts,
+                    text,
+                    true,
+                    NAMES[0],
+                    NAMES,
+                    false,
+                    None,
+                )
+                .unwrap()
+        }
+    }
+
+    #[test]
+    fn pass_only_the_shared_handoff_and_keep_the_two_audiences_distinct() {
+        for variant in 0..2 {
+            let mut bo = Scene::shared();
+            let mut cleo = Scene::shared();
+            bo.audience(4, false);
+            bo.say(EDIT, Some((4, &[1])));
+            let stale = bo.say(OLD, None);
+            assert_eq!(stale.sources, [1, 4]);
+            assert!(stale.lines.iter().all(|line| line.contains("Eli Fen")));
+            let old = cleo.ask_cleo("Do you still believe the original version?");
+            assert_eq!(old.sources, [1]);
+            assert!(old
+                .lines
+                .iter()
+                .all(|s| !s.contains("Bo") && !s.contains("correct")));
+            assert!(cleo.ask_cleo(SOURCE).sources.is_empty());
+            let relay = bo.relay();
+            assert_eq!(relay.sources, [1]);
+            let line = &relay.lines[variant];
+            assert!(line.contains("you handed the drawing to me"));
+            bo.deliver(7, 1, line).unwrap();
+            cleo.deliver(7, 1, line).unwrap();
+            let after = bo.say(OLD, None);
+            assert_eq!(after.sources, [4, 7]);
+            assert_eq!(bo.say("Who heard the correction?", None).sources, [4, 7]);
+            assert_eq!(cleo.ask_cleo("Who heard the correction?").sources, [7]);
+            assert_eq!(
+                cleo.ask_cleo("Who heard the original account?").sources,
+                [1]
+            );
+            assert_eq!(cleo.ask_cleo(FIRST).sources, [7]);
+            let source = cleo.ask_cleo(SOURCE);
+            assert_eq!(source.sources, [7]);
+            assert!(source.lines.iter().all(|l| l.contains("Bo Wren")));
+            assert!(bo.relay().sources.is_empty());
+            bo.audience(10, false);
+            bo.say("I meant Eli instead of Bo.", Some((10, &[4])));
+            assert_eq!(bo.say(OLD, None).sources, [7, 10]);
+            assert_eq!(cleo.ask_cleo(FIRST).sources, [7]);
+            let next = bo.relay();
+            assert_eq!(next.sources, [1]);
+            cleo.deliver(13, 1, &next.lines[variant]).unwrap();
+            assert_eq!(cleo.ask_cleo(SOURCE).sources, [13]);
+            assert!(cleo
+                .ask_cleo(FIRST)
+                .lines
+                .iter()
+                .all(|l| l.contains("Eli Fen")));
+        }
+    }
+
+    #[test]
+    fn holdout_is_a_player_report_and_does_not_revoke_an_amendment() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        s.say("Cleo still believes the old story.", Some((7, &[1])));
+        let relay = s.relay();
+        s.deliver(10, 1, &relay.lines[0]).unwrap();
+        let belief = s.say(OLD, None);
+        assert_eq!(belief.sources, [1, 7, 10]);
+        assert!(belief
+            .lines
+            .iter()
+            .all(|l| l.contains("You said") && l.contains("Cleo") && l.contains("correction")));
+        s.say("I still believe the original version.", Some((13, &[1])));
+        assert_eq!(
+            s.say("Do I still believe the old story?", None).sources,
+            [1, 13]
+        );
+        assert_eq!(s.say(FIRST, None).sources, [4]);
+        assert_eq!(s.say(OLD, None).sources, [1, 7, 10]);
+        assert!(s
+            .say("Don’t tell Cleo about the correction.", None)
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn a_request_for_the_just_changed_handoff_cannot_quote_an_older_focus() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let request = "Tell Cleo what I just changed.";
+        assert!(s.changes.check_recent(&s.accounts, request).is_none());
+        let older = s.accounts.focus.clone();
+        let mut other = s.changes.history[0].amended.report.clone();
+        other.object = "key".into();
+        s.trail.add(&mut s.accounts, other, Some(7), false, true);
+        s.audience(7, true);
+        s.audience(10, false);
+        s.say("I meant Eli instead of Bo.", Some((10, &[7])));
+        assert_eq!(s.changes.history.len(), 2);
+        s.accounts.focus = older;
+        let question = s.changes.check_recent(&s.accounts, request).unwrap();
+        assert!(question.sources.is_empty());
+        assert!(s.changes.check_recent(&s.accounts, SEND).is_none());
+    }
+
+    #[test]
+    fn asking_about_a_relay_neither_delivers_nor_cites_the_private_edit() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let query = "Did you give Cleo the corrected account?";
+        assert!(s.say(query, None).sources.is_empty());
+        let relay = s.relay();
+        s.deliver(7, 1, &relay.lines[0]).unwrap();
+        let answer = s.say(query, None);
+        assert_eq!(answer.sources, [7]);
+        assert!(answer.lines.iter().all(|line| line.contains("Cleo Moss")));
+    }
+
+    #[test]
+    fn explicit_recipient_contrast_survives_a_switch_to_an_original_listener() {
+        let mut s = Scene::shared();
+        let ask = |s: &mut Scene, text: &str| {
+            s.changes.discuss(
+                &mut s.trail,
+                &mut s.accounts,
+                text,
+                false,
+                NAMES[0],
+                NAMES,
+                false,
+                None,
+            )
+        };
+        assert!(ask(&mut s, "No, I meant me.").is_none());
+        assert!(ask(&mut s, "No, I meant me, not Bo.")
+            .unwrap()
+            .sources
+            .is_empty());
+        let corrected = ask(&mut s, "No, I meant me, not Eli.").unwrap();
+        assert_eq!(corrected.sources, [1]);
+        assert!(corrected
+            .lines
+            .iter()
+            .all(|line| line.contains("you") && line.contains("Eli")));
+        let mut several = Scene::shared();
+        several.give(7, 1, 2, false);
+        assert!(ask(&mut several, "I meant me instead of Eli.")
+            .unwrap()
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn changing_a_mind_is_scoped_to_one_report_and_one_version() {
+        let mut s = Scene::shared();
+        let update = "Cleo believes the correction now.";
+        assert!(s.say(update, None).sources.is_empty());
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        s.say("Cleo still believes the old story.", Some((7, &[1])));
+        s.say("I still believe the old story.", Some((10, &[1])));
+        s.say(update, Some((13, &[1]))); // A stale link cannot change anyone’s mind.
+        assert_eq!(s.say(OLD, None).sources, [1, 7]);
+        s.say(update, Some((16, &[4])));
+        let report = s.say(OLD, None);
+        assert_eq!(report.sources, [4, 16]);
+        assert!(report
+            .lines
+            .iter()
+            .all(|line| line.contains("You said Cleo") && line.contains("correction")));
+        assert_eq!(
+            s.say("Do I still believe the old story?", None).sources,
+            [1, 10]
+        );
+        s.say("I believe the corrected version now.", Some((19, &[4])));
+        assert_eq!(
+            s.say("Do I still believe the old story?", None).sources,
+            [4, 19]
+        );
+        s.say("Cleo still believes the old story.", Some((22, &[1])));
+        assert_eq!(s.say(OLD, None).sources, [1, 22]);
+        assert_eq!(s.say(FIRST, None).sources, [4]);
+    }
+
+    #[test]
+    fn require_original_participation_valid_source_and_exact_approved_words() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let relay = s.relay();
+        let line = &relay.lines[0];
+        for audience in [
+            BTreeSet::from(["bo".into()]),
+            BTreeSet::from(["bo".into(), "cleo".into(), "eli".into()]),
+            BTreeSet::from(["bo".into(), "eli".into()]),
+        ] {
+            assert!(s
+                .changes
+                .relay(&s.trail, &s.accounts, NAMES[2], NAMES, "cleo", &audience)
+                .unwrap()
+                .sources
+                .is_empty());
+        }
+        s.audience(1, false);
+        assert!(s.relay().sources.is_empty());
+        let mut c = Scene::shared();
+        assert!(c.deliver(7, 4, line).is_none());
+        assert!(c.deliver(7, 1, &format!("{line} Believe me.")).is_none());
+        assert!(c
+            .deliver(7, 1, &line.replace("to me.", "to nobody."))
+            .is_none());
+        c.audience(1, false);
+        assert!(c.deliver(7, 1, line).is_none());
+        assert!(c.changes.history.is_empty());
+        let mut witnessed = Scene::default();
+        witnessed.give(1, 0, 1, true);
+        witnessed.audience(1, true);
+        assert!(witnessed.deliver(7, 1, line).is_none());
+    }
+
+    #[test]
+    fn a_retraction_needs_its_own_delivery_and_cannot_rewrite_the_other_pass() {
+        let mut s = Scene::repeated();
+        let mut c = Scene::repeated();
+        for id in [1, 4, 7] {
+            s.audience(id, true);
+            c.audience(id, true);
+        }
+        s.audience(10, false);
+        s.say(FIRST, None);
+        s.say(EDIT, Some((10, &[1])));
+        let sent = s.relay();
+        s.deliver(13, 1, &sent.lines[0]).unwrap();
+        c.deliver(13, 1, &sent.lines[0]).unwrap();
+        s.audience(16, false);
+        s.say("Undo that correction.", Some((16, &[10])));
+        assert_eq!(c.ask_cleo(FIRST).sources, [13]);
+        let undo = s.relay();
+        assert_eq!(undo.sources, [1]);
+        assert!(undo.lines.iter().all(|s| s.contains("withdrawn")));
+        c.deliver(19, 1, &undo.lines[1]).unwrap();
+        assert_eq!(c.ask_cleo(FIRST).sources, [19]);
+        assert!(c
+            .ask_cleo(SOURCE)
+            .lines
+            .iter()
+            .all(|s| s.contains("withdrawn")));
+        assert_eq!(c.ask_cleo(LAST).sources, [7]);
+    }
+
+    impl Scene {
+        fn private_cleo_edit(&mut self, edit: &str) {
+            self.changes
+                .heard(7, &BTreeSet::from(["cleo".into(), "player".into()]));
+            let reply = self
+                .changes
+                .discuss(
+                    &mut self.trail,
+                    &mut self.accounts,
+                    edit,
+                    true,
+                    NAMES[0],
+                    NAMES,
+                    false,
+                    Some((7, &[1])),
+                )
+                .unwrap();
+            assert_eq!(reply.sources, [1]);
+        }
+    }
+
+    #[test]
+    fn independent_corrections_coexist_until_the_player_decides() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let mut c = Scene::shared();
+        c.private_cleo_edit("No, I meant me, not Eli.");
+        let relay = s.relay();
+        s.deliver(10, 1, &relay.lines[0]).unwrap();
+        c.deliver(10, 1, &relay.lines[0]).unwrap();
+        for q in [FIRST, SOURCE, "Do you still believe the original story?"] {
+            let competing = c.ask_cleo(q);
+            assert_eq!(competing.title, CONTRAST);
+            assert_eq!(competing.sources, [7, 10]);
+            assert!(competing
+                .lines
+                .iter()
+                .all(|l| l.contains("Bo Wren") && l.contains("to you")));
+        }
+        let stance = parse("I believe Bo.", NAMES[0], NAMES);
+        let choice = c
+            .accounts
+            .stance(stance.as_ref(), "I believe Bo.", NAMES[0], NAMES)
+            .unwrap();
+        let reply = answer(
+            &c.accounts,
+            NAMES[0],
+            stance.as_ref(),
+            Some(choice),
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(reply.sources, [7, 10]);
+        assert!(reply.lines.iter().all(|s| s.contains("Bo Wren")));
+        // Replaying a joint question includes only the relay, not the
+        // private correction nor the stale common original.
+        c.audience(13, true);
+        let shared = c.say(FIRST, Some((13, &[10])));
+        assert_eq!(shared.sources, [10]);
+        assert_eq!(c.ask_cleo(FIRST).sources, [7, 10]);
+        s.audience(16, false);
+        s.say("I meant Eli instead of Bo.", Some((16, &[4])));
+        let again = s.relay();
+        c.deliver(19, 1, &again.lines[1]).unwrap();
+        assert_eq!(c.ask_cleo(FIRST).sources, [7, 19]);
+    }
+
+    #[test]
+    fn matching_private_revisions_are_not_a_delivery_to_oneself() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let mut c = Scene::shared();
+        c.private_cleo_edit(EDIT);
+        c.deliver(10, 1, &s.relay().lines[1]).unwrap();
+        for q in [SOURCE, "Who heard the correction?"] {
+            let heard = c.ask_cleo(q);
+            assert_eq!(heard.sources, [7, 10]);
+            assert!(heard
+                .lines
+                .iter()
+                .all(|l| l.contains("Bo Wren") && !l.contains("to Cleo Moss")));
+        }
+        assert_eq!(c.ask_cleo(FIRST).sources, [10]);
+    }
+
+    #[test]
+    fn an_update_to_a_shared_revision_advances_both_views() {
+        let mut s = Scene::shared();
+        let mut c = Scene::shared();
+        for view in [&mut s, &mut c] {
+            view.audience(4, true);
+            view.say(EDIT, Some((4, &[1])));
+        }
+        s.audience(7, false);
+        s.say("I meant Eli instead of Bo.", Some((7, &[4])));
+        let relay = s.relay();
+        c.deliver(10, 1, &relay.lines[0]).unwrap();
+        assert_eq!(c.ask_cleo(FIRST).sources, [10]);
+        assert_eq!(c.ask_cleo(SOURCE).sources, [10]);
+        assert_eq!(c.ask_cleo("Who heard my first correction?").sources, [4]);
+    }
+
+    #[test]
+    fn a_recipient_can_pass_the_correction_on_without_exposing_the_first_relay() {
+        let mut s = Scene::shared();
+        s.audience(4, false);
+        s.say(EDIT, Some((4, &[1])));
+        let mut c = Scene::shared();
+        c.deliver(7, 1, &s.relay().lines[1]).unwrap();
+        c.changes.cast.insert("eli".into(), NAMES[1].into());
+        c.changes
+            .audiences
+            .get_mut(&1)
+            .unwrap()
+            .insert("eli".into());
+        let group = BTreeSet::from(["cleo".to_owned(), "eli".to_owned()]);
+        let second = c
+            .changes
+            .relay(&c.trail, &c.accounts, NAMES[0], NAMES, "eli", &group)
+            .unwrap();
+        assert_eq!(second.sources, [1]);
+        let mut witnessed = group;
+        witnessed.insert("player".into());
+        c.changes.heard(10, &witnessed);
+        c.changes
+            .receive(
+                &mut c.trail,
+                &mut c.accounts,
+                NAMES[0],
+                NAMES,
+                "eli",
+                10,
+                1,
+                &second.lines[0],
+            )
+            .unwrap();
+        for q in ["Who heard that correction?", "Did Eli hear my correction?"] {
+            let reply = c.ask_cleo(q);
+            assert_eq!(reply.sources, [7, 10]);
+            assert!(reply
+                .lines
+                .iter()
+                .all(|line| line.contains("Bo Wren") && line.contains("Eli Fen")));
+        }
+        let mut eli = Scene::shared();
+        eli.changes.cast = c.changes.cast.clone();
+        eli.changes.heard(1, &witnessed);
+        eli.changes.heard(10, &witnessed);
+        eli.changes
+            .receive(
+                &mut eli.trail,
+                &mut eli.accounts,
+                NAMES[0],
+                NAMES,
+                "eli",
+                10,
+                1,
+                &second.lines[0],
+            )
+            .unwrap();
+        let report = eli
+            .changes
+            .discuss(
+                &mut eli.trail,
+                &mut eli.accounts,
+                SOURCE,
+                true,
+                NAMES[1],
+                NAMES,
+                false,
+                None,
+            )
+            .unwrap();
+        assert_eq!(report.sources, [10]);
+        assert!(report.lines.iter().all(|line| line.contains("Cleo Moss")));
     }
 
     #[test]

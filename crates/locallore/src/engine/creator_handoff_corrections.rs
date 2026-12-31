@@ -129,7 +129,7 @@ pub(super) fn withdraws_correction(text: &str) -> bool {
     relay_language::withdraws_correction(text)
 }
 
-pub(super) fn revision_followup(text: &str) -> bool {
+fn revision_followup(text: &str) -> bool {
     withdraws_correction(text)
         || relay_language::denies_withdrawal(text)
         || relay_language::reinstates_correction(text)
@@ -236,6 +236,34 @@ fn linked(replay: Option<(u64, &[u64])>, ids: &[u64]) -> bool {
 }
 
 impl Changes {
+    // A private aside the listener missed breaks speaker adjacency, but
+    // an explicit numbered handoff still identifies a step of the recent
+    // shared report. Never resume a pending choice or a bare "first one".
+    pub(super) fn resumes_revision(&self, trail: &Trail, h: &Accounts, text: &str) -> bool {
+        if revision_followup(text) {
+            return true;
+        }
+        if !h.focus.as_ref().is_some_and(|k| k.0 == "handoff")
+            || trail.items.len() != 1
+            || trail.pending()
+            || self.pending.is_some()
+            || h.pair().is_some()
+        {
+            return false;
+        }
+        let Some(edit) = object_language::correction(text) else {
+            return false;
+        };
+        matches!(edit.target, CorrectionTarget::Index(_))
+            && normalized(text)
+                .split_once([':', '.', ','])
+                .is_some_and(|(label, _)| {
+                    label
+                        .split_whitespace()
+                        .any(|w| matches!(w, "handoff" | "hand-off" | "transfer"))
+                })
+    }
+
     pub(super) fn corrected(&self, leg: &[Entry]) -> bool {
         leg.iter().any(|entry| self.revision(entry).is_some())
     }
@@ -2327,6 +2355,23 @@ mod tests {
         let source = s.say("Did you see that yourself?", None);
         assert_eq!(source.sources, [13]);
         assert!(source.lines.iter().all(|l| !l.contains("I was there")));
+    }
+
+    #[test]
+    fn only_absolute_handoff_numbers_resume_an_edit_after_a_private_gap() {
+        let mut s = Scene::group_story(0);
+        let edit = "Correction to the first handoff: Cleo gave it to Bo.";
+        assert!(s.changes.resumes_revision(&s.trail, &s.accounts, edit));
+        for ambiguous in [
+            "Correction to the first one: Cleo gave it to Bo.",
+            "Correction to the last handoff: Cleo gave it to Bo.",
+            "I meant Bo.",
+            "The first one.",
+        ] {
+            assert!(!s.changes.resumes_revision(&s.trail, &s.accounts, ambiguous));
+        }
+        s.accounts.focus = Some(("ownership".into(), "drawing".into()));
+        assert!(!s.changes.resumes_revision(&s.trail, &s.accounts, edit));
     }
 
     #[test]

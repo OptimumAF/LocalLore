@@ -6,6 +6,10 @@ use super::{questions::label, Engine};
 pub(super) enum Query {
     Relay(String),
     Forward { from: String, to: String },
+    PassWithdrawal { from: Option<String>, to: String },
+    Withdrawn,
+    WithdrawalAudience,
+    HeardWithdrawal(String),
     Origin,
     Chain,
     Versions,
@@ -23,7 +27,9 @@ impl Engine {
     /// Keep the player's wording and resolve this name against the cast.
     pub fn correction_relay_target(draft: &str) -> Option<String> {
         match parse(draft)? {
-            Query::Relay(name) | Query::Forward { to: name, .. } => Some(name),
+            Query::Relay(name)
+            | Query::Forward { to: name, .. }
+            | Query::PassWithdrawal { to: name, .. } => Some(name),
             _ => None,
         }
     }
@@ -41,7 +47,15 @@ impl Engine {
             .split(|c: char| !c.is_alphabetic())
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>();
-        let mentions_edit = words.contains(&"correction")
+        let mentions_edit = words.iter().any(|w| {
+            matches!(
+                *w,
+                "withdrawal" | "withdrawn" | "withdrew" | "retraction" | "retracted"
+            )
+        }) || words
+            .windows(3)
+            .any(|w| matches!(w, ["took" | "take", "it" | "that", "back"]))
+            || words.contains(&"correction")
             || words.contains(&"corrections")
             || words
                 .windows(2)
@@ -98,6 +112,78 @@ fn correction(topic: &str) -> bool {
         topic,
         "what i corrected" | "what i changed" | "what i just corrected" | "what i just changed"
     )
+}
+
+// The caller checks the focused exchange before applying a first-person edit.
+// A description of a past withdrawal can be carried to someone else, but
+// doesn't itself undo a second correction.
+pub(super) fn implicit_withdrawal(text: &str) -> bool {
+    matches!(
+        text.trim_end_matches(['.', '!']),
+        "i take it back" | "i take that back"
+    )
+}
+
+pub(super) fn withdraws_correction(text: &str) -> bool {
+    let Some(line) = normalize(text) else {
+        return false;
+    };
+    let q = line.trim_end_matches(['.', '!']).trim_end();
+    implicit_withdrawal(q)
+        || matches!(
+            q,
+            "scratch that correction" | "undo my last correction" | "undo that correction"
+        )
+        || ["i take back ", "i withdraw ", "i retract ", "take back "]
+            .iter()
+            .any(|prefix| q.strip_prefix(prefix).is_some_and(correction))
+        || q.strip_prefix("i ")
+            .unwrap_or(q)
+            .strip_prefix("take ")
+            .and_then(|tail| tail.strip_suffix(" back"))
+            .is_some_and(correction)
+}
+
+fn withdrawal(topic: &str) -> bool {
+    let topic = ["the ", "that ", "this "]
+        .iter()
+        .find_map(|a| topic.strip_prefix(a))
+        .unwrap_or(topic);
+    matches!(topic, "withdrawal" | "retraction")
+}
+
+// The outer option rejects an unknown topic. Within a withdrawal request,
+// distinguish a named source from an unqualified reference to the last one.
+fn withdrawal_source(topic: &str) -> Option<Option<&str>> {
+    let topic = topic.strip_prefix("that ").unwrap_or(topic);
+    if withdrawal(topic) || topic == "the correction was withdrawn" {
+        return Some(None);
+    }
+    if matches!(
+        topic,
+        "my withdrawal"
+            | "my retraction"
+            | "i took it back"
+            | "i took that back"
+            | "i withdrew it"
+            | "i retracted it"
+    ) || ["i withdrew ", "i retracted ", "i took back "]
+        .iter()
+        .any(|prefix| topic.strip_prefix(prefix).is_some_and(correction))
+        || topic
+            .strip_prefix("i took ")
+            .and_then(|t| t.strip_suffix(" back"))
+            .is_some_and(correction)
+    {
+        return Some(Some("you"));
+    }
+    let source = if let Some((who, noun)) = topic.split_once("'s ") {
+        withdrawal(noun).then_some(who)?
+    } else {
+        let (noun, who) = topic.split_once(" from ")?;
+        withdrawal(noun).then_some(who)?
+    };
+    recipient(source).map(Some)
 }
 
 fn recipient(name: &str) -> Option<&str> {
@@ -176,6 +262,16 @@ fn relay(q: &str) -> Option<Query> {
         .find_map(|prefix| request.strip_prefix(prefix));
     let delivery = |name: &str, topic: &str| {
         let to = recipient(name)?;
+        if let Some(from) = withdrawal_source(topic) {
+            return Some(if held.is_some() {
+                Query::Hold
+            } else {
+                Query::PassWithdrawal {
+                    from: from.map(str::to_owned),
+                    to: to.into(),
+                }
+            });
+        }
         let source = if correction(topic) {
             None
         } else {
@@ -351,6 +447,9 @@ fn past_delivery(q: &str) -> Option<Query> {
     };
     match relay(&request)? {
         Query::Relay(who) => Some(Query::Delivered(who)),
+        Query::PassWithdrawal { from, to } if from.as_deref().is_none_or(|name| name == "you") => {
+            Some(Query::HeardWithdrawal(to))
+        }
         _ => None,
     }
 }
@@ -530,7 +629,51 @@ fn versions(q: &str) -> Option<Query> {
     Some(Query::Via(name.into()))
 }
 
+fn withdrawal_question(q: &str) -> Option<Query> {
+    if matches!(
+        q,
+        "who took it back" | "who took that back" | "was it withdrawn" | "was that withdrawn"
+    ) || ["who withdrew ", "who retracted ", "who took back "]
+        .iter()
+        .any(|prefix| q.strip_prefix(prefix).is_some_and(correction))
+        || q.strip_prefix("was ")
+            .and_then(|s| {
+                s.strip_suffix(" withdrawn")
+                    .or_else(|| s.strip_suffix(" retracted"))
+            })
+            .is_some_and(correction)
+    {
+        return Some(Query::Withdrawn);
+    }
+    let (who, topic) = if let Some(topic) = q
+        .strip_prefix("who heard ")
+        .or_else(|| q.strip_prefix("who knows "))
+        .or_else(|| q.strip_prefix("who else heard "))
+        .or_else(|| q.strip_prefix("who else knows "))
+    {
+        ("who", topic)
+    } else if let Some(rest) = q.strip_prefix("has ").or_else(|| q.strip_prefix("have ")) {
+        rest.split_once(" heard ")?
+    } else {
+        let rest = q.strip_prefix("did ")?;
+        rest.split_once(" hear ")
+            .or_else(|| rest.split_once(" find out "))?
+    };
+    let topic = topic.strip_prefix("about ").unwrap_or(topic);
+    if !matches!(withdrawal_source(topic)?, None | Some("you")) {
+        return None;
+    }
+    match who {
+        "who" => Some(Query::WithdrawalAudience),
+        "you" => Some(Query::Withdrawn),
+        _ => Some(Query::HeardWithdrawal(recipient(who)?.into())),
+    }
+}
+
 fn ask(q: &str) -> Option<Query> {
+    if let Some(query) = withdrawal_question(q) {
+        return Some(query);
+    }
     if matches!(
         q,
         "who told you that"
@@ -621,12 +764,148 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     if let Some(query) = old_report(q, line.contains('?')) {
         return Some(query);
     }
-    ask(q).or_else(|| past_delivery(q)).or_else(|| relay(q))
+    let query = ask(q).or_else(|| past_delivery(q)).or_else(|| relay(q))?;
+    if line.contains('?') && matches!(query, Query::PassWithdrawal { .. }) {
+        return None;
+    }
+    Some(query)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direct_withdrawal_is_local_and_requires_a_clear_statement() {
+        for draft in [
+            "I take back my correction.",
+            "I take that correction back.",
+            "Take that correction back.",
+            "Undo that correction.",
+            "Undo my last correction!",
+            "Scratch that correction.",
+            "I withdraw my correction.",
+            "I retract that correction.",
+            "I take it back.",
+            "I take that back!",
+        ] {
+            assert!(withdraws_correction(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None);
+        }
+        for draft in [
+            "I take it back?",
+            "I take back my correction?",
+            "I don't take it back.",
+            "I take back my correction if she agrees.",
+            "I took it back.",
+            "She said I take it back.",
+            "I take back my scarf.",
+            "Tell Eli I took it back.",
+        ] {
+            assert!(!withdraws_correction(draft), "{draft}");
+        }
+    }
+
+    #[test]
+    fn only_a_direct_request_can_deliver_a_withdrawal() {
+        for (draft, source) in [
+            ("Tell Eli I took it back.", Some("you")),
+            ("Let Eli know that I withdrew my correction.", Some("you")),
+            ("Please tell Eli I took my correction back.", Some("you")),
+            ("Share my retraction with Eli.", Some("you")),
+            ("Pass Bo’s withdrawal on to Eli.", Some("bo")),
+            (
+                "Forward the retraction from Bo Wren to Eli.",
+                Some("bo wren"),
+            ),
+            ("Tell Eli about Cleo’s withdrawal.", Some("cleo")),
+            ("Pass along the withdrawal to Eli.", None),
+        ] {
+            assert_eq!(
+                parse(draft),
+                Some(Query::PassWithdrawal {
+                    from: source.map(str::to_owned),
+                    to: "eli".into(),
+                }),
+                "{draft}"
+            );
+            assert_eq!(
+                Engine::correction_relay_target(draft).as_deref(),
+                Some("eli")
+            );
+        }
+        assert_eq!(parse("Don't tell Eli I took it back."), Some(Query::Hold));
+        for draft in [
+            "Tell Eli I took it back?",
+            "Could you tell Eli I took it back?",
+            "Did you tell Eli I took it back?",
+            "If I ask, tell Eli I withdrew my correction.",
+            "I heard ‘Tell Eli I took it back.’",
+            "Tell Eli I took it back unless Cleo objects.",
+            "Tell Eli and Bo I took it back.",
+            "Tell Eli I never took it back.",
+            "Pass Bo's withdrawal on to Eli or Cleo.",
+            "Pass Bo's withdrawal on to Eli if he asks.",
+            "Pass the withdrawal from Bo and Cleo to Eli.",
+        ] {
+            assert!(Engine::asks_about_correction_relay(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
+        }
+    }
+
+    #[test]
+    fn withdrawal_questions_keep_the_speaker_and_audience_separate() {
+        for question in [
+            "Was that correction withdrawn?",
+            "Who took it back?",
+            "Who retracted the correction?",
+            "Did you hear I took it back?",
+            "Did you hear about the withdrawal?",
+        ] {
+            assert_eq!(parse(question), Some(Query::Withdrawn), "{question}");
+            assert_eq!(Engine::correction_relay_target(question), None);
+        }
+        for question in [
+            "Who heard I took it back?",
+            "Who heard that withdrawal?",
+            "Who knows I withdrew it?",
+            "Who heard about the withdrawal?",
+            "Who else knows I took my correction back?",
+        ] {
+            assert_eq!(
+                parse(question),
+                Some(Query::WithdrawalAudience),
+                "{question}"
+            );
+            assert_eq!(Engine::correction_relay_target(question), None);
+        }
+        for question in [
+            "Did Eli hear I took it back?",
+            "Did Eli hear about the withdrawal?",
+            "Has Eli heard I withdrew my correction?",
+            "Did Eli find out that I took it back?",
+            "Did you tell Eli I took it back?",
+            "Have you passed the withdrawal on to Eli?",
+        ] {
+            assert_eq!(
+                parse(question),
+                Some(Query::HeardWithdrawal("eli".into())),
+                "{question}"
+            );
+            assert_eq!(Engine::correction_relay_target(question), None);
+        }
+        assert_eq!(
+            topic_return("Back to the drawing, who took it back?"),
+            Some(("drawing", "who took it back?"))
+        );
+        assert_eq!(
+            topic_return("Back to the drawing, tell Eli I took it back."),
+            None
+        );
+        assert_eq!(parse("Did Eli hear about the bank withdrawal?"), None);
+        assert_eq!(parse("Did Eli hear I took the scarf back?"), None);
+        assert_eq!(parse("Did you pass Bo’s withdrawal on to Eli?"), None);
+    }
 
     #[test]
     fn comparing_routes_never_addresses_one_of_the_sources() {

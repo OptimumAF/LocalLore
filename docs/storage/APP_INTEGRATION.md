@@ -11,7 +11,8 @@ no model dependency or second persistence owner. Author preparation/application
 is currently a native shared-Core/Store interface, not an exposed app action.
 
 Native startup chooses a private directory outside the source tree. Desktop uses
-Tauri's application-local data directory with `stories-v1.sqlite`; Android uses
+[Library-v2](../desktop/APP_DURABILITY.md) under the application-local or
+portable profile with `stories-v1.sqlite`. Android uses
 `Context.noBackupFilesDir/workspace-v1/stories.sqlite3`. Directory creation and
 all Host/database calls run on background workers. The UI shows the actual
 location, schema/rules versions and selected story/branch/head. These directories

@@ -73,6 +73,13 @@ Player Data somewhere outside the installation. Extract the new ZIP to a fresh
 writable folder and copy your backed-up Player Data into it before first launch.
 Keep the backup until you have resumed your episode.
 
+This update keeps a separate library in Library-v2. The previous version
+continues from your earlier saves. Return to this version to continue newer
+stories. Changes stay in the version where you made them. Back up the entire
+profile folder, including Library-v2, after closing the game. If the earlier
+version crashed and the update cannot open your library, open the earlier
+version and quit it normally before retrying the update.
+
 Steam uses %LOCALAPPDATA%\org.locallore.desktop.spike for your player data.
 Quit LocalLore before backing up that directory. To transfer a played campaign,
 use Settings → Save archives. Sharing an exported title starts its recipient at

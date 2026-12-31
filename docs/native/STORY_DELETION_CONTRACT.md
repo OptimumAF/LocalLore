@@ -96,6 +96,8 @@ network permission or cloud fallback. Desktop deletion UI is not included.
 
 ## Desktop preference cleanup prerequisite
 
+Desktop deletion applies only to the active Library. Any previous-version copy remains in its own Library, like a separate backup.
+
 Desktop stores accepted history in `stories-v1.sqlite` and player preferences in a separate `player-preferences-v1.sqlite`. The Store transaction above does not clear the second database. Drafts, bookmarks, response variants and provenance, reader persona, timeline names, story notes and imported episode metadata can belong to a single saved story. Recent sessions and resume previews mix entries from different stories. The selected-story pointer is a separate row in the same preference database.
 
 The first Desktop caller proposed for whole-adventure removal is a verified native Lantern Quay template save. Its playable root is distinct from the built-in title assets. An authored Studio root can own both the published title and its playable timelines. That case needs a separate title and edition consent contract. Reusable creator definitions and cast or scene art, title notes, global notes and settings are outside template adventure cleanup. This includes keys whose textual suffix happens to equal the selected story ID. Per-adventure embedded author media from a portable transfer also needs an explicit ownership check before removing it. Bundled assets, Workshop content, original import files, private exports, OS backups, older WebView bytes and forensic remnants stay outside this transaction.

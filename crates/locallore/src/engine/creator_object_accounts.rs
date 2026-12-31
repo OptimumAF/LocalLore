@@ -630,6 +630,17 @@ fn transfers(
     object_language::transfers(text, listener, names, prior)
 }
 
+// A private conversation elsewhere cannot interrupt this speaker's train
+// of thought. Only a visible change of subject ends a short follow-up.
+// This does not extend adjacency for selecting or changing a handoff.
+fn keep_topic<'a>(
+    active: bool,
+    speaker: &str,
+    mut audiences: impl Iterator<Item = &'a BTreeSet<String>>,
+) -> bool {
+    active && !audiences.any(|seen| seen.contains(speaker))
+}
+
 pub(super) fn resolve(
     engine: &Engine,
     speaker: &str,
@@ -687,7 +698,16 @@ pub(super) fn resolve(
     let mut trail = handoffs::Trail::default();
     let mut changes = corrections::Changes::for_engine(engine);
     let mut prior_speaker = None;
+    let mut recent_topic = false;
+    let follow_up = corrections::needs_recent_message(&text);
     for turn in engine.receipts() {
+        if follow_up {
+            recent_topic = keep_topic(
+                recent_topic,
+                speaker,
+                turn.events().iter().map(|e| e.witnesses()),
+            );
+        }
         let previous = prior_speaker.take();
         h.continuing = false;
         for (id, direct) in object_evidence::witnessed(engine, turn, speaker, audience) {
@@ -695,6 +715,7 @@ pub(super) fn resolve(
                 changes.reset(&mut trail);
                 changes.heard(id, turn.events()[0].witnesses());
                 trail.add(&mut h, direct, Some(id), true, true);
+                recent_topic = true;
                 prior_speaker = Some(speaker);
                 h.continuing = true;
             } else {
@@ -803,6 +824,7 @@ pub(super) fn resolve(
             }
         }
         if scoped && h.latest().is_some() {
+            recent_topic = true;
             prior_speaker = Some(respondent);
             h.continuing = speaker == respondent;
         }
@@ -812,7 +834,7 @@ pub(super) fn resolve(
             .check_recent(&h, draft)
             .or_else(|| changes.relay(&trail, &h, listener, names, draft, recipients));
     }
-    if prior_speaker.is_none() && corrections::needs_recent_message(&text) {
+    if follow_up && !recent_topic {
         return None;
     }
     let adjacent = h.continuing;
@@ -1020,6 +1042,16 @@ mod object_account_tests {
             object: "map".into(),
             fact,
         }
+    }
+
+    #[test]
+    fn an_unheard_aside_does_not_interrupt_who_told_whom() {
+        assert!(corrections::needs_recent_message("who told whom"));
+        let aside = BTreeSet::from(["sol".to_owned(), "player".to_owned()]);
+        let heard = BTreeSet::from(["pip".to_owned(), "player".to_owned()]);
+        assert!(keep_topic(true, "pip", [&aside].into_iter()));
+        assert!(!keep_topic(false, "pip", [&aside].into_iter()));
+        assert!(!keep_topic(true, "pip", [&aside, &heard].into_iter()));
     }
 
     #[test]

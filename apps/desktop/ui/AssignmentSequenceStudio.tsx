@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
     appendCreatorAssignment,
     syncCreatorAssignment,
@@ -9,6 +9,21 @@ import {
     type CreatorRole,
     type LaterAssignmentRule,
 } from "./creator-rules";
+
+export function AssignmentError({ message }: { message: string }) {
+    const alert = useRef<HTMLParagraphElement>(null);
+    useEffect(() => {
+        if (document.activeElement === document.body) {
+            alert.current?.focus({ preventScroll: true });
+        }
+        alert.current?.scrollIntoView({ block: "nearest" });
+    }, [message]);
+    return (
+        <p ref={alert} role="alert" tabIndex={-1}>
+            {message}
+        </p>
+    );
+}
 
 const facts = [
     ["problem", "Problem", "What needs a decision here?"],
@@ -114,7 +129,7 @@ export function AssignmentSequenceStudio({
                 cause instanceof Error ? cause.message : String(cause);
             setError(
                 message === "BackupRequired"
-                    ? "The private backup could not be verified. Check space and write access in Player Data, then retry. Your current campaign is unchanged."
+                    ? "The private backup could not be verified. Check free space and write access in your save folder, then retry. Your current campaign is unchanged."
                     : message === "DuplicateStory"
                     ? "The sequence changed in another editor. Reopen the title to see the published assignments."
                     : message === "Integrity"
@@ -141,7 +156,7 @@ export function AssignmentSequenceStudio({
             >
                 Back to title details
             </button>
-            <p>Publishing adds this assignment to existing timelines. A private, importable copy of this adventure is saved in Player Data → Assignment backups.</p>
+            <p>Publishing adds this assignment to existing timelines. LocalLore first saves a private copy under <strong>Assignment backups</strong> in your save folder. You can import it into another library.</p>
             <h1>Assignments</h1>
             <p>{current.title}</p>
             <div className="creator-panel creator-fields">
@@ -180,7 +195,6 @@ export function AssignmentSequenceStudio({
                     episodes.
                 </p>
             )}
-            {error && <p role="alert">{error}</p>}
             {!draft && series.length < 8 && (
                 <button
                     className="creator-primary"
@@ -360,6 +374,7 @@ export function AssignmentSequenceStudio({
                     </button>
                 </form>
             )}
+            {error && <AssignmentError message={error} />}
         </section>
     );
 }

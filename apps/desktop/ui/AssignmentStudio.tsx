@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AssignmentSequenceStudio } from "./AssignmentSequenceStudio";
+import { AssignmentError, AssignmentSequenceStudio } from "./AssignmentSequenceStudio";
 import {
     publishCreatorAssignment,
     syncCreatorAssignment,
@@ -97,7 +97,7 @@ export function AssignmentStudio({
                 cause instanceof Error ? cause.message : String(cause);
             setError(
                 message === "BackupRequired"
-                    ? "The private backup could not be verified. Check space and write access in Player Data, then retry. Your current campaign is unchanged."
+                    ? "The private backup could not be verified. Check free space and write access in your save folder, then retry. Your current campaign is unchanged."
                     : message === "DuplicateStory"
                     ? "Another assignment has already been published for this title."
                     : message === "Integrity"
@@ -126,7 +126,7 @@ export function AssignmentStudio({
             >
                 Back to title details
             </button>
-            <p>Publishing adds this assignment to existing timelines. A private, importable copy of this adventure is saved in Player Data → Assignment backups.</p>
+            <p>Publishing adds this assignment to existing timelines. LocalLore first saves a private copy under <strong>Assignment backups</strong> in your save folder. You can import it into another library.</p>
             <h1>Later assignment</h1>
             <p>{title.title}</p>
             <p>
@@ -231,7 +231,7 @@ export function AssignmentStudio({
                     signed-off episodes.
                 </p>
             )}
-            {error && <p role="alert">{error}</p>}
+            {error && <AssignmentError message={error} />}
         </section>
     );
 }

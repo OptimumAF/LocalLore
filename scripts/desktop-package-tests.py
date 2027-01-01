@@ -536,8 +536,31 @@ class ReleasePackageTests(unittest.TestCase):
             for phrase in ("copies your original library once", "Versions that use Library-v2 share the same saves", ".Library-v2-created", "last saved the original library"):
                 self.assertIn(phrase, wording)
             self.assertNotIn("Changes stay in the version where you made them", wording)
-        steps = ["Export saved adventure", "I understand; reveal spoilers", "Review saved adventure", "Settings → Save archives"]
-        self.assertEqual([text.index(step) for step in steps], sorted(text.index(step) for step in steps))
+            for phrase in (
+                "permission to share the text and artwork, including the cover",
+                "private character knowledge",
+                "without your playthrough",
+                "private snapshot of all timelines",
+                "accepted dialogue and hidden facts",
+                "Unsent drafts stay in the original profile",
+                "custom timeline names and your character’s name, appearance and portrait",
+                "Pending replies do not transfer",
+                "Later changes do not sync",
+            ):
+                self.assertIn(phrase, wording, guide[:40])
+            self.assertNotIn("Unsent drafts remain in Player Data", wording)
+            self.assertNotIn("Unsent drafts stay in Player Data", wording)
+            steps = [
+                "Export title file",
+                "Export saved adventure",
+                "I understand; reveal spoilers",
+                "Review saved adventure",
+                "Choose folder and save adventure",
+                "Settings → Save archives",
+                "Choose archive file…",
+            ]
+            positions = [wording.index(step) for step in steps]
+            self.assertEqual(positions, sorted(positions))
 
 
 def load_tests(loader, tests, _pattern):

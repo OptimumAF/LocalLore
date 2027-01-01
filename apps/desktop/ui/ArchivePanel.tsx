@@ -389,7 +389,7 @@ export function ArchivePanel({
                         {restoreDigest
                             ? "Restore returns this previously removed adventure to its original saved identity in this library, using this exact private backup. Other saved adventures remain as they are."
                             : exportStory
-                              ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. Personal notes and drafts stay in Player Data."
+                              ? "Import into a library without this campaign. Other campaigns of the same title can coexist. The file can include story artwork. It can also include custom timeline names and your character’s name, appearance and portrait. Personal notes and drafts stay in the original profile."
                               : player
                                 ? "This private snapshot does not sync later changes. Existing saves stay as they are."
                                 : "Import is first validated and replayed in a new private staging Store, then applied atomically to this workspace. Existing story identity always conflicts; there is no overwrite, merge or remap."}

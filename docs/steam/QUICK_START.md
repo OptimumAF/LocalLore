@@ -38,7 +38,21 @@ A child has drawn Saturn with a bite missing. Ten minutes before the next show, 
 
 If the first copy fails after a crash, keep your backup. If you know which version last saved the original library, open that same version and quit normally before retrying. Otherwise, ask for help before switching. Don’t move individual databases. Steam’s file verification repairs game files and cannot restore your saves.
 
-**Keep your story.** On standalone Windows the folder **Player Data** next to the executable contains your campaigns. Extract to a writable location. Quit before replacing program files and keep a backup of Player Data. Steam uses per-user application data outside its installation. To share the authored beginning, open its title details and choose **Export title file**. To transfer a played adventure, open the same title details, choose the episode to open on import if you have several, and select **Export saved adventure**. The Story Lab prompt acknowledges that this path can expose spoilers. Select **I understand; reveal spoilers**, then **Review saved adventure**. Keep the checkbox clear until you are ready to export the full private story. Choose the save folder after confirming. This file includes the story’s other timelines, accepted dialogue, and hidden facts. Unsent drafts remain in Player Data. The recipient uses **Settings → Save archives → Choose archive file…** and reviews it before importing.
+**Keep your story.** On standalone Windows the folder **Player Data** next to the executable contains your campaigns. Extract to a writable location. Quit before replacing program files and keep a backup of Player Data. Steam uses per-user application data outside its installation.
+
+## Move or share a story
+
+Before sending either file, check that you have permission to share the text and artwork, including the cover. Bundled stories have their own notices.
+
+- **Start fresh.** Open title details and choose **Export title file**. The recipient starts at the opening without your playthrough. The file can reveal private character knowledge and include artwork. Check the story for anything you want to keep private before sharing.
+- **Keep your progress.** A saved adventure is a private snapshot of all timelines, including accepted dialogue and hidden facts. It can also include artwork, custom timeline names and your character’s name, appearance and portrait. Unsent drafts stay in the original profile. Pending replies do not transfer. Later changes do not sync.
+
+To move your progress between devices or profiles, follow these steps.
+
+1. Open title details. If you have several episodes, choose which one opens on import. Select **Export saved adventure**.
+2. If Story Lab shows a warning, select **I understand; reveal spoilers**. Choose **Review saved adventure**.
+3. Check the preview. Tick the box only when you want to export the whole story. Select **Choose folder and save adventure** and pick a private folder.
+4. On the receiving device or profile, open **Settings → Save archives → Choose archive file…** and review the file before importing.
 
 ## Startup help
 

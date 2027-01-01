@@ -84,17 +84,35 @@ def windows_readme(*, vulkan_worker: bool, optional_models: bool, release: bool 
     edition = "" if release else " (unsigned review build)"
     review = "" if release else " This review build still needs\na clean install test on a PC at the listed minimum."
     if release:
-        transfer = """To move a campaign, open its title details and choose Export saved adventure.
-Read the spoiler warning and choose “I understand; reveal spoilers” to proceed.
-Select Review saved adventure, check the contents and save the file. In the
-destination Library, open Settings → Save archives to import it."""
+        transfer = """Before sending either file, check that you have permission to share the text
+and artwork, including the cover. Bundled stories have their own notices.
+
+To start fresh, choose Export title file in title details. It can reveal
+private character knowledge and include artwork. Review the story first.
+The recipient starts at the opening without your playthrough.
+
+A saved adventure is a private snapshot of all timelines,
+including accepted dialogue and hidden facts. It can also include artwork,
+custom timeline names and your character’s name, appearance and portrait.
+Unsent drafts stay in the original profile. Pending replies do not transfer.
+Later changes do not sync.
+
+To move your progress, open title details. If you have several episodes,
+choose which one opens on import.
+Choose Export saved adventure. If Story Lab shows a warning, select
+“I understand; reveal spoilers”. Choose Review saved adventure. Check the
+preview. Tick the box only when you want to export the whole story.
+Select “Choose folder and save adventure” and pick a private folder.
+
+In the destination profile, open Settings → Save archives. Select
+“Choose archive file…” and review the file before importing."""
         privacy = """Local dialogue can make mistakes. Check the story record for what changed.
 Stories, drafts and exported adventures can contain private information in
 plain text. Keep them private, including backups on synced drives. Do not
 post saves, personal details or diagnostics on public issue trackers."""
     else:
         transfer = """To transfer a played campaign,
-use Settings → Save archives."""
+use Settings → Save archives.\nSharing an exported title starts its recipient at the authored opening."""
         privacy = """The model is experimental; supported English single actions and literal dialogue
 have bounded guards. Narrative quality and offline qualification remain pending.
 Stories, submitted drafts and selected exports are plaintext private data. OS
@@ -133,7 +151,6 @@ If the first copy fails after a crash, keep your backup. Reopen the version
 that last saved the original library and quit normally before retrying.
 If you are unsure which version to use, ask for help before switching.
 {transfer}
-Sharing an exported title starts its recipient at the authored opening.
 
 Local dialogue
 The free Windows ZIP and Steam depot include Qwen3-0.6B Q8_0 in runtime/models/.

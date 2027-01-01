@@ -29,6 +29,19 @@ Invoke-PackageStep scripts/stage-steam.py $zip --verify-standalone --require-rel
 
 Record the source commit, tree, ZIP hash and the build manifest. The packager checks release source bytes against Git before and after compilation. This includes embedded story seeds, listings, export artwork, authoring prompts, evaluation data and model notices. Assembly and Steam staging compare the copied Qwen documents and quick start with the base manifest. Inspect older evidence with its original tools. Rebuild any package missing these source hashes before qualifying it. Retain the private MSVC linker map from the target directory’s `link-maps` folder beside the internal evidence. Do not include it in the depot. The release profile uses optimized Cargo artifacts with debug assertions disabled. Verification checks the application and WebView libraries for developer features and binds the recorded evidence to the executable digest. This check assumes a trusted build. It cannot authenticate the producer or confer distribution rights. The package is unsigned. Keep development packages separate for regression testing.
 
+## Check the offline player documents
+
+After standalone verification, check the frozen ZIP from the reviewed checkout. A fresh standalone extraction also works.
+
+```powershell
+& $python -I -B scripts/desktop-package-links.py --standalone $zip
+if ($LASTEXITCODE) { throw 'Hold standalone delivery' }
+```
+
+Use frozen, already verified packages. Keep player profiles out of this rehearsal. The checker reads the edition inventory and verifies first-party Markdown sizes and hashes. It compares ZIP membership or checks each listed file in a fresh directory. Only listed files can satisfy a link. The standalone root needs exactly one portable marker with the canonical name. Steam content must have none, including case variants. It never extracts, follows link targets on disk or contacts a website. Run the small synthetic fixtures with `python -I -B scripts/desktop-package-links-tests.py`.
+
+Exit 1 identifies broken references or unsupported markup. Exit 2 means a package or input check failed. Hold either result and correct approved sources before rebuilding. Exit 0 covers exact-case relative file destinations in inline links and images. Use percent escapes for spaces or wrap a path in angle brackets. Fragment anchors, third-party notices and upstream source trees, online availability, private contact and license approval require separate review. A local pass leaves installed Steam qualification pending.
+
 ## Stage the frozen ZIP
 
 Use the reviewed commit and SHA-256 from the build record. Verify those values independently before staging. Supply the confirmed app and depot IDs for a real SteamPipe mapping. Omit both IDs for an unassigned template.
@@ -38,7 +51,11 @@ Invoke-PackageStep scripts/stage-steam.py $zip --verify-standalone --require-rel
     --sha256 $sha --source-commit $commit
 Invoke-PackageStep scripts/stage-steam.py $zip $depot --require-release `
     --sha256 $sha --app-id $appId --depot-id $depotId
+& $python -I -B scripts/desktop-package-links.py --steam (Join-Path $depot 'content')
+if ($LASTEXITCODE) { throw 'Hold Steam delivery' }
 ```
+
+Use the Steam link check only after staging succeeds to a fresh output. Check that exact content folder or a ZIP rooted at its files.
 
 Both checks reject developer packages when requested. Confirm that the verification receipt and the staged depot manifest each contain `release_profile_verified: true`. A missing field means the check is unconfirmed. For a historical development build, omit `--require-release` and keep its evidence separate. Preserve the entire frozen stage, including the depot manifest. Record its SHA-256 and compare the installed files with it after any authorized upload.
 

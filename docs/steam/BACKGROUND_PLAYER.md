@@ -150,3 +150,14 @@ ordinary phrase and check that the listener responds to the new words.
 In a fresh conversation, whisper the same code to one person, then a second
 person, then the first again. Keep each exchange private. Check for a fresh
 clarification each time and verify who heard each exchange in the saved turn.
+
+In each bundled story, start a private exchange on a fresh profile. Ask
+`If I sketch a lantern, could you compare it?` and then `What did I show you?`
+The character can remember the question. They have no drawing to describe.
+Verify that both turns commit and reopen with the same audience, with no
+performed sketch in the saved events. Check the reply source separately.
+
+On a second profile, sketch a triangle in the air with your index finger
+for one person. Ask another character what they saw before returning to
+the witness. The witness can name the shape. A reply such as “I don’t know
+what you drew” expresses uncertainty even though it contains “you drew”.

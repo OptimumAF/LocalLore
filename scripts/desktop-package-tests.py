@@ -531,6 +531,11 @@ class ReleasePackageTests(unittest.TestCase):
         self.assertNotIn("review build", text)
         for required in ("Library-v2", "plain text", "WebView2", "Visual C++", "LICENSE"):
             self.assertIn(required, text)
+        for guide in (text, (Path(__file__).resolve().parents[1] / "docs/steam/QUICK_START.md").read_text(encoding="utf-8")):
+            wording = " ".join(guide.replace("**", "").split())
+            for phrase in ("copies your original library once", "Versions that use Library-v2 share the same saves", ".Library-v2-created", "last saved the original library"):
+                self.assertIn(phrase, wording)
+            self.assertNotIn("Changes stay in the version where you made them", wording)
         steps = ["Export saved adventure", "I understand; reveal spoilers", "Review saved adventure", "Settings → Save archives"]
         self.assertEqual([text.index(step) for step in steps], sorted(text.index(step) for step in steps))
 

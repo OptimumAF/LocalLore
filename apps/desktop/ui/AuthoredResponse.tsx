@@ -1,5 +1,6 @@
 import {
     useId,
+    useLayoutEffect,
     useRef,
     useState,
     useSyncExternalStore,
@@ -272,8 +273,25 @@ export function AuthoredTurnControls({
     const changesId = useId();
     const optionsId = useId();
     const changesButton = useRef<HTMLButtonElement>(null);
+    const changesPanel = useRef<HTMLDivElement>(null);
     const optionsButton = useRef<HTMLButtonElement>(null);
     const [panel, setPanel] = useState<"changes" | "options">();
+    useLayoutEffect(() => {
+        if (panel !== "changes") return;
+        const receipt = changesPanel.current;
+        const button = changesButton.current;
+        const history = receipt?.closest(".reader-history");
+        if (!receipt || !button || !history) return;
+        // Only reveal on opening. Keep the toggle visible even for a long
+        // record, leaving focus and subsequent scrolling with the reader.
+        const top = history.getBoundingClientRect().top + history.clientTop;
+        const overflow =
+            receipt.getBoundingClientRect().bottom - top - history.clientHeight;
+        // Leave space for the focus outline and its offset.
+        const room = button.getBoundingClientRect().top - top - 5;
+        if (overflow > 0 && room > 0)
+            history.scrollTop += Math.min(overflow, room);
+    }, [panel]);
     return (
         <div
             className="authored-turn-controls"
@@ -291,12 +309,20 @@ export function AuthoredTurnControls({
                 event.preventDefault();
                 event.stopPropagation();
                 setPanel(undefined);
-                (panel === "changes"
+                const button = (panel === "changes"
                     ? changesButton
                     : optionsButton
-                ).current?.focus({
-                    preventScroll: true,
-                });
+                ).current;
+                button?.focus({ preventScroll: true });
+                // A later turn can keep the transcript scrolled past the
+                // collapsed receipt or report. Bring back its keyboard trigger.
+                if (button) {
+                    const history = button.closest(".reader-history");
+                    if (!history) return;
+                    const top = history.getBoundingClientRect().top + history.clientTop;
+                    const hidden = top + 5 - button.getBoundingClientRect().top;
+                    if (hidden > 0) history.scrollTop -= hidden;
+                }
             }}
         >
             <div className="authored-turn-actions">
@@ -329,6 +355,7 @@ export function AuthoredTurnControls({
             </div>
             <div
                 id={changesId}
+                ref={changesPanel}
                 className="authored-turn-panel"
                 hidden={panel !== "changes"}
             >

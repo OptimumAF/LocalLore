@@ -9,18 +9,20 @@ engine and SQLite owner remain the shared canonical implementation.
 
 ### Switching desktop versions
 
-The profile lock covers both versions. On first launch the player stages a
-copy of the root story and preference databases, including committed WAL
-data. It checks both snapshots before publishing `Library-v2` by rename.
-The previous player still uses the originals. The current player never
-imports them again after publication. Neither version merges subsequent
-turns, preferences or deletions from the other.
+The profile lock protects the profile during startup and play. On first use
+of Library-v2, the player stages copies of the original story and preference
+databases, including committed WAL data. It checks both snapshots before
+publishing Library-v2 by rename. Later changes to the originals do not merge
+into Library-v2. Releases using Library-v2 share those files in this profile.
+Even two releases that use the original files can require different schemas.
+For rollback, use the exact build that last saved that library.
 
-Back up the entire closed profile, including `.Library-v2-created` and
-`Library-v2/origin.json`. A missing active database or an orphaned marker
-stops startup rather than silently restoring old progress. Keep the folder
-intact for recovery. If the previous player quit during a transaction,
-open and close that version cleanly before retrying the first upgrade.
+Back up the entire closed profile, including .Library-v2-created and
+Library-v2/origin.json. A missing active database or an orphaned marker
+stops startup. Losing both the marker and Library-v2 can look like a first
+upgrade. Keep the whole profile intact. If the first copy fails after a crash,
+open and close the exact build that last saved the original library before
+retrying. If that build is unavailable, seek help before changing files.
 The Library notice compares the original story database and WAL bytes.
 A checkpoint alone can change that fingerprint.
 

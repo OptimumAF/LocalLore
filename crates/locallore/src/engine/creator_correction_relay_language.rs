@@ -17,6 +17,9 @@ pub(super) enum Query {
     Order,
     PassTimeline(String),
     TimelineSource,
+    ReopenTimelines,
+    TimelineFrom(String),
+    TrustTimeline(String),
     CurrentVersion,
     WithdrawalFirst,
     ReinstatementFirst,
@@ -59,14 +62,56 @@ impl Engine {
             .split(|c: char| !c.is_alphabetic())
             .filter(|word| !word.is_empty())
             .collect::<Vec<_>>();
-        let mentions_timing = words.contains(&"timeline")
-            || words.windows(2).any(|pair| {
-                matches!(
-                    pair,
-                    ["the" | "correct" | "right" | "real", "order"]
-                        | ["came" | "happened", "first" | "last"]
-                )
-            });
+        // A name in an account or a declined choice is a subject of
+        // conversation, even when the draft cannot select one messenger.
+        let mentions_timeline = words
+            .iter()
+            .any(|word| matches!(*word, "timeline" | "timelines"))
+            || words
+                .windows(2)
+                .any(|pair| matches!(pair, ["what" | "which", "order"]))
+            || words
+                .windows(3)
+                .any(|phrase| matches!(phrase, ["order" | "sequence", "of", "events"]));
+        let mentions_timing = words.windows(2).any(|pair| {
+            matches!(
+                pair,
+                ["the" | "correct" | "right" | "real", "order"]
+                    | ["came" | "happened", "first" | "last"]
+            )
+        });
+        const DISCUSSION: &[&str] = &[
+            "trust",
+            "trusts",
+            "believe",
+            "believes",
+            "choose",
+            "chose",
+            "rather",
+            "compare",
+            "agree",
+            "disagree",
+            "according",
+            "say",
+            "said",
+            "difference",
+            "ready",
+            "weighing",
+            "which",
+            "what",
+            "who",
+            "either",
+            "neither",
+            "or",
+            "versus",
+            "going",
+            "decide",
+        ];
+        if (mentions_timeline || mentions_timing)
+            && words.iter().any(|word| DISCUSSION.contains(word))
+        {
+            return true;
+        }
         let mentions_edit = words.iter().any(|w| {
             matches!(
                 *w,
@@ -123,7 +168,8 @@ impl Engine {
             "recount",
             "recounted",
         ];
-        (mentions_edit || mentions_timing) && words.iter().any(|word| DELIVERY_WORDS.contains(word))
+        (mentions_edit || mentions_timeline || mentions_timing)
+            && words.iter().any(|word| DELIVERY_WORDS.contains(word))
     }
 }
 
@@ -453,7 +499,174 @@ fn timeline(topic: &str) -> bool {
     )
 }
 
+// The caller checks for one matching messenger in the listener's own
+// accounts. Keep pronouns, uncertainty and qualifications out of the name.
+fn timeline_messenger(name: &str) -> Option<&str> {
+    const PRONOUNS: &[&str] = &[
+        "i", "my", "his", "their", "our", "your", "both", "either", "neither", "no", "no-one",
+        "one", "none", "all", "nobody", "anybody", "somebody", "whoever",
+    ];
+    const QUALIFIERS: &[&str] = &[
+        "perhaps",
+        "might",
+        "should",
+        "still",
+        "just",
+        "almost",
+        "probably",
+        "supposedly",
+        "says",
+        "said",
+        "except",
+        "even",
+        "over",
+        "possibly",
+        "yet",
+        "else",
+        "nor",
+        "vs",
+        "versus",
+        "rather",
+        "than",
+        "plus",
+        "along",
+        "alongside",
+    ];
+    if name.split_whitespace().any(|word| {
+        word.ends_with("n't")
+            || word.ends_with("'s")
+            || PRONOUNS.contains(&word)
+            || QUALIFIERS.contains(&word)
+    }) {
+        return None;
+    }
+    recipient(name)
+}
+
+fn timeline_owner(topic: &str) -> Option<&str> {
+    let (owner, account) = topic.rsplit_once("'s ").or_else(|| {
+        let (owner, account) = topic.rsplit_once("' ")?;
+        owner.ends_with('s').then_some((owner, account))
+    })?;
+    matches!(
+        account,
+        "timeline" | "order of events" | "version of the timeline" | "sequence of events"
+    )
+    .then_some(owner)
+}
+
+fn timeline_from(q: &str) -> Option<&str> {
+    let who = if let Some(clause) = after_prefix(
+        q,
+        &["what order did ", "which order did ", "what timeline did "],
+    ) {
+        clause
+            .strip_suffix(" give you")
+            .or_else(|| clause.strip_suffix(" tell you"))
+            .or_else(|| clause.strip_suffix(" pass on to you"))
+            .or_else(|| clause.strip_suffix(" put them in"))
+            .or_else(|| clause.strip_suffix(" put things in"))
+            .or_else(|| clause.strip_suffix(" report"))
+            .or_else(|| clause.strip_suffix(" say things happened in"))
+            .or_else(|| clause.strip_suffix(" say they happened in"))
+    } else if let Some(topic) = after_prefix(
+        q,
+        &[
+            "what was ",
+            "what is ",
+            "what's ",
+            "can i hear ",
+            "remind me of ",
+        ],
+    ) {
+        timeline_owner(topic)
+    } else if let Some((topic, name)) = q.split_once(" according to ") {
+        timeline(topic).then_some(name)
+    } else if let Some(clause) = q.strip_prefix("according to ") {
+        let (name, topic) = clause.split_once(", ")?;
+        timeline(topic).then_some(name)
+    } else if let Some(clause) = q.strip_prefix("what did ") {
+        clause
+            .strip_suffix(" say came first")
+            .or_else(|| clause.strip_suffix(" say happened first"))
+            .or_else(|| clause.strip_suffix(" tell you about the timeline"))
+            .or_else(|| clause.strip_suffix(" tell you about the order of events"))
+    } else if let Some(clause) = q.strip_prefix("which did ") {
+        clause
+            .strip_suffix(" say came first")
+            .or_else(|| clause.strip_suffix(" say happened first"))
+    } else {
+        None
+    }?;
+    timeline_messenger(who)
+}
+
+// A complete first-person choice is distinct from asking for someone's
+// account. Doubting one messenger never endorses the other by implication.
+fn trust_timeline(q: &str) -> Option<Query> {
+    let topic = after_prefix(
+        q,
+        &[
+            "i trust ",
+            "i believe ",
+            "i choose ",
+            "i'll go with ",
+            "i will go with ",
+            "i'm going with ",
+            "i am going with ",
+            "let's go with ",
+            "i'll stick with ",
+            "i'll trust ",
+            "i'll take ",
+        ],
+    )?;
+    let who = timeline_owner(topic)
+        .or_else(|| topic.strip_prefix("the timeline from "))
+        .or_else(|| topic.strip_prefix("the order of events from "))?;
+    Some(Query::TrustTimeline(timeline_messenger(who)?.into()))
+}
+
 fn timeline_source(q: &str) -> bool {
+    if matches!(
+        q,
+        "compare their timelines"
+            | "compare the timelines"
+            | "compare both timelines"
+            | "compare the two timelines"
+            | "compare those timelines"
+            | "compare their timelines again"
+            | "compare their timelines for me"
+            | "can we compare their timelines"
+            | "can you compare their timelines"
+            | "how do their timelines differ"
+            | "how do the timelines differ"
+            | "where do their timelines disagree"
+            | "why do their timelines disagree"
+            | "where do their timelines differ"
+            | "do their timelines agree"
+            | "do their timelines match"
+            | "who gave you which timeline"
+            | "who told you which timeline"
+            | "what are the two timelines"
+            | "which timelines did you hear"
+            | "which timeline should i trust"
+            | "whose timeline should i trust"
+            | "which timeline do you trust"
+            | "whose timeline do you trust"
+            | "what order did each of them give you"
+            | "what order did they each give you"
+            | "how do those timelines differ"
+            | "which of their timelines do you trust"
+            | "do the timelines agree"
+            | "do the timelines match"
+            | "why don't their timelines match"
+            | "why do the timelines disagree"
+            | "what's the difference between their timelines"
+            | "why do they disagree about which came first"
+            | "do they agree on which came first"
+    ) {
+        return true;
+    }
     let topic = after_prefix(
         q,
         &[
@@ -486,6 +699,10 @@ fn timeline_source(q: &str) -> bool {
             .or_else(|| rest.strip_suffix(" with you"))
             .unwrap_or(rest);
         timeline(message)
+            || matches!(
+                message,
+                "each timeline" | "the two timelines" | "both timelines" | "those timelines"
+            )
     }) || q == "who put those in order for you"
 }
 
@@ -1096,6 +1313,9 @@ fn change_question(q: &str) -> Option<Query> {
 }
 
 fn ask(q: &str) -> Option<Query> {
+    if let Some(name) = timeline_from(q) {
+        return Some(Query::TimelineFrom(name.into()));
+    }
     if timeline_source(q) {
         return Some(Query::TimelineSource);
     }
@@ -1185,6 +1405,54 @@ pub(super) fn parse(text: &str) -> Option<Query> {
     let line = normalize(text)?;
     let q = line.trim_end_matches(['?', '.', '!']).trim_end();
     if !line.contains('?') {
+        // Declining both accounts withdraws an earlier choice. Asking
+        // for time to think only displays what the listener remembers.
+        if matches!(
+            q,
+            "i trust neither timeline"
+                | "i don't believe either timeline"
+                | "i don't trust either timeline"
+                | "i don't trust either of their timelines"
+                | "i do not trust either timeline"
+                | "i no longer trust either timeline"
+                | "i don't trust either timeline anymore"
+                | "i don't believe either of their timelines"
+                | "i take back my timeline choice"
+                | "forget my timeline choice"
+                | "i withdraw my timeline choice"
+        ) {
+            return Some(Query::ReopenTimelines);
+        }
+        if let Some(query) = trust_timeline(q) {
+            return Some(query);
+        }
+        if matches!(
+            q,
+            "i'm not ready to choose a timeline"
+                | "i'm not ready to choose a timeline yet"
+                | "i'm not ready to pick a timeline yet"
+                | "i haven't picked a timeline yet"
+                | "i'm not ready to choose between their timelines"
+                | "i'm not ready to choose between their timelines yet"
+                | "i'm undecided about the timeline"
+                | "i haven't chosen a timeline yet"
+                | "i haven't settled on a timeline"
+                | "i'm not sure which timeline to trust"
+                | "i don't know which timeline to trust"
+                | "i don't know whose timeline to trust"
+                | "i need more time to choose a timeline"
+                | "i don't want to pick a timeline yet"
+                | "i can't decide which timeline to trust"
+                | "i can't tell which timeline to trust"
+                | "i'm still weighing both timelines"
+                | "keep both timelines open"
+                | "let's keep both timelines open"
+                | "their timelines don't match"
+                | "their timelines disagree"
+                | "those timelines don't match"
+        ) {
+            return Some(Query::TimelineSource);
+        }
         if let Some(query) = clarification(q) {
             return Some(query);
         }
@@ -1221,6 +1489,171 @@ pub(super) fn parse(text: &str) -> Option<Query> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reopening_a_timeline_choice_requires_an_explicit_private_statement() {
+        for line in [
+            "I trust neither timeline.",
+            "I don’t trust either timeline.",
+            "I don’t trust either of their timelines.",
+            "I take back my timeline choice.",
+            "I no longer trust either timeline.",
+        ] {
+            assert_eq!(parse(line), Some(Query::ReopenTimelines), "{line}");
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        for line in [
+            "I don’t trust either timeline?",
+            "Cleo says I don’t trust either timeline.",
+            "“I don’t trust either timeline.”",
+            "If I don’t trust either timeline, what happens?",
+            "I’m not ready to choose a timeline yet.",
+        ] {
+            assert_ne!(parse(line), Some(Query::ReopenTimelines), "{line}");
+        }
+    }
+
+    #[test]
+    fn hearing_a_messengers_order_keeps_their_name_out_of_the_audience() {
+        for (draft, label) in [
+            ("What order did Cleo give you?", "cleo"),
+            ("What order did Cleo Moss give you?", "cleo moss"),
+            ("What order did Cleo put them in?", "cleo"),
+            ("What did Cleo tell you about the timeline?", "cleo"),
+            ("Which came first according to Bo?", "bo"),
+            ("According to Bo, what happened first?", "bo"),
+            ("What was Val O’Neil’s timeline?", "val o'neil"),
+            ("What’s Cleo Moss’ timeline?", "cleo moss"),
+            ("Which did Bo say came first?", "bo"),
+            ("What did Bo say happened first?", "bo"),
+            ("What order did Bo say they happened in?", "bo"),
+        ] {
+            assert_eq!(
+                parse(draft),
+                Some(Query::TimelineFrom(label.into())),
+                "{draft}"
+            );
+            assert!(Engine::asks_about_correction_relay(draft));
+            assert_eq!(Engine::correction_relay_target(draft), None);
+            let full = format!("Back to the swatch, {draft}");
+            assert_eq!(topic_return(&full), Some(("swatch", draft)));
+            assert!(Engine::asks_about_correction_relay(&full));
+            assert_eq!(Engine::correction_relay_target(&full), None);
+        }
+        assert_eq!(
+            parse("What did Cleo tell you?"),
+            Some(Query::Via("cleo".into()))
+        );
+        assert_eq!(parse("What’s Bo’s version?"), Some(Query::Via("bo".into())));
+    }
+
+    #[test]
+    fn a_timeline_choice_needs_one_named_messenger_and_a_complete_statement() {
+        for (draft, name) in [
+            ("I trust Cleo’s timeline.", "cleo"),
+            ("I trust Cleo Moss's timeline!", "cleo moss"),
+            ("I’ll go with Bo’s order of events.", "bo"),
+            ("I trust the timeline from Bo.", "bo"),
+            ("I'm going with Val O’Neil's timeline.", "val o'neil"),
+            ("I believe Cleo’s version of the timeline.", "cleo"),
+            ("I choose Cleo Moss’ timeline.", "cleo moss"),
+        ] {
+            assert_eq!(
+                parse(draft),
+                Some(Query::TrustTimeline(name.into())),
+                "{draft}"
+            );
+            assert!(Engine::asks_about_correction_relay(draft));
+            assert_eq!(Engine::correction_relay_target(draft), None);
+            assert_eq!(topic_return(&format!("Back to the drawing, {draft}")), None);
+        }
+        for draft in [
+            "I trust Cleo’s timeline?",
+            "Should I trust Cleo’s timeline?",
+            "I don’t trust Cleo’s timeline.",
+            "I won't trust Bo's timeline.",
+            "I trust neither Bo's nor Cleo's timeline.",
+            "I trust her timeline.",
+            "I trust Cleo or Bo’s timeline.",
+            "I trust the timeline from Cleo rather than Bo.",
+            "I trust Cleo versus Bo’s timeline.",
+            "I trust the timeline from Bo rather than Cleo.",
+            "I trust Cleo versus Bo’s timeline.",
+            "I trust either Cleo’s or Bo’s timeline.",
+            "I trust Cleo’s timeline and Bo’s timeline.",
+            "I trust Cleo's timeline over Bo's.",
+            "I trust the timeline from Sol or Cleo.",
+            "I trust Cleo’s timeline if you can verify it.",
+            "If I trust Cleo’s timeline, won’t she get the swatch?",
+            "I might trust Cleo’s timeline.",
+            "I trust maybe Cleo’s timeline.",
+            "I trust Bo’s timeline. Tell Cleo the right order.",
+            "I trust Bo’s timeline, but don't tell Cleo.",
+            "Back to the drawing, I trust Bo’s timeline.",
+            "She said “I trust Bo’s timeline.”",
+            "“I trust Cleo’s timeline.”",
+            "I trust Cleo's timeline
+unless she changes her story.",
+            "Cleo said she trusts Bo's timeline.",
+            "What order did Bo and Cleo give you?",
+            "What order did she give you?",
+        ] {
+            assert_eq!(parse(draft), None, "{draft}");
+            assert_eq!(topic_return(draft), None, "{draft}");
+            assert!(Engine::asks_about_correction_relay(draft), "{draft}");
+            assert_eq!(Engine::correction_relay_target(draft), None, "{draft}");
+        }
+        assert_eq!(parse("I trust Cleo."), None);
+        assert_eq!(parse("I trust Bo’s account."), None);
+        assert_eq!(parse("I trust Cleo’s correction."), None);
+        assert_eq!(
+            parse("What order did you hear them in?"),
+            Some(Query::Order)
+        );
+        assert_eq!(
+            parse("Tell Bo which came first."),
+            Some(Query::PassTimeline("bo".into()))
+        );
+        assert!(!Engine::asks_about_correction_relay(
+            "Cleo orders the guests a drink."
+        ));
+    }
+
+    #[test]
+    fn comparing_and_deferring_never_picks_a_winner() {
+        for line in [
+            "Compare their timelines.",
+            "Who told you which came first?",
+            "Where do their timelines disagree?",
+            "What order did they each give you?",
+            "How do their timelines differ?",
+            "Who gave you which timeline?",
+            "Who did you hear both timelines from?",
+            "Whose timeline should I trust?",
+            "I'm not ready to choose a timeline yet.",
+            "I can’t decide which timeline to trust.",
+            "Let’s keep both timelines open.",
+            "Their timelines don’t match.",
+        ] {
+            assert_eq!(parse(line), Some(Query::TimelineSource), "{line}");
+            assert!(Engine::asks_about_correction_relay(line));
+            assert_eq!(Engine::correction_relay_target(line), None);
+        }
+        assert_eq!(
+            topic_return("Back to the drawing, compare their timelines."),
+            Some(("drawing", "compare their timelines."))
+        );
+        assert_eq!(
+            topic_return("Back to the drawing, I don’t trust either timeline."),
+            None
+        );
+        assert_eq!(parse("Compare their accounts."), None);
+        assert_eq!(parse("Compare the two accounts."), Some(Query::Versions));
+        assert_eq!(parse("Compare their train schedules."), None);
+        assert!(!Engine::asks_about_correction_relay(
+            "Cleo, visit the timeline exhibit."
+        ));
+    }
 
     #[test]
     fn give_the_timeline_to_a_single_named_recipient_only_on_request() {

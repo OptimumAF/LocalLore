@@ -15,6 +15,8 @@ mod relay;
 mod relay_language;
 #[path = "creator_correction_timeline.rs"]
 mod timeline;
+#[path = "creator_timeline_rivals.rs"]
+mod timeline_rivals;
 pub(super) use relay_language::topic_return;
 
 impl Engine {
@@ -81,6 +83,7 @@ pub(super) struct Changes {
     previous_listener: bool,
     history: Vec<Revision>,
     timelines: Vec<timeline::Delivery>,
+    timeline_choices: Vec<timeline_rivals::Choice>,
     // Local delivery IDs, not the sender's private sequence of events.
     orders: BTreeMap<[u64; 2], (u64, Amendment)>,
     // A recipient can have a private amendment and a different shared
@@ -3059,6 +3062,424 @@ mod tests {
         assert_eq!(eli.trace(1, CURRENT).sources, [22, 25, 34]);
         assert_eq!(eli.trace(1, DATE_SOURCE).sources, [34]);
         assert_eq!(eli.send_to(1, 0, SEND_ORDER).sources, [1]);
+    }
+
+    const TRUST_BO: &str = "I trust Bo’s timeline.";
+    const TRUST_CLEO: &str = "I trust Cleo’s timeline.";
+    const TELL_ELI_ORDER: &str = "Tell Eli which came first.";
+
+    fn direct_change(bo: &mut Scene, id: u64, words: &str, prior: u64) {
+        bo.changes
+            .heard(id, &BTreeSet::from(["player".into(), actor_id(2)]));
+        assert_eq!(bo.say(words, Some((id, &[prior]))).sources, [prior]);
+    }
+
+    fn announce(
+        sender: &mut Scene,
+        to: &mut Scene,
+        from: usize,
+        target: usize,
+        id: u64,
+        text: &str,
+    ) {
+        let message = sender.send_to(from, target, text);
+        assert_eq!(message.sources, [1], "{message:?}");
+        for participant in [sender, to] {
+            participant
+                .message(from, target, id, text, &message.lines[id as usize % 2])
+                .unwrap();
+        }
+    }
+
+    fn opposing_orders() -> (Scene, Scene, Scene) {
+        let mut bo = Scene::group_story(2);
+        let mut cleo = Scene::group_story(0);
+        let mut eli = Scene::group_story(1);
+        direct_change(&mut bo, 4, EDIT, 1);
+        direct_change(&mut bo, 7, "Undo that correction.", 4);
+        direct_change(&mut bo, 10, REINSTATE, 7);
+        announce(&mut bo, &mut cleo, 2, 0, 13, SEND_ORDER);
+        announce(&mut cleo, &mut eli, 0, 1, 16, TELL_ELI_ORDER);
+        direct_change(&mut bo, 19, "Undo that correction.", 10);
+        announce(&mut bo, &mut eli, 2, 1, 22, TELL_ELI_ORDER);
+        (bo, cleo, eli)
+    }
+
+    #[test]
+    fn opposing_timelines_require_an_explicit_linked_preference_for_the_messenger() {
+        let (_, _, mut eli) = opposing_orders();
+        for q in [
+            DATE_SOURCE,
+            FIRST,
+            CURRENT,
+            "Compare their timelines.",
+            "I’m not ready to choose a timeline yet.",
+        ] {
+            let answer = eli.trace(1, q);
+            assert_eq!(answer.title, CONTRAST, "{answer:?}");
+            assert_eq!(answer.sources, [16, 22]);
+            assert!(answer.lines.iter().all(|s| s.contains(
+                "Cleo Moss told me the withdrawal came first. They heard it from Bo Wren."
+            ) && s
+                .contains("Bo Wren told me the reinstatement came first.")
+                && s.ends_with("Whose timeline do you trust?")));
+        }
+        assert_eq!(eli.trace(1, "What order did Bo give you?").sources, [22]);
+        assert_eq!(eli.trace(1, "What order did Cleo give you?").sources, [16]);
+        assert!(eli
+            .trace(1, "What order did Ada give you?")
+            .sources
+            .is_empty());
+        assert!(eli.trace(1, "I trust Ada’s timeline.").sources.is_empty());
+        assert_eq!(eli.trace(1, TRUST_BO).sources, [16, 22]);
+        for (group, links) in [(true, [16, 22]), (false, [13, 22])] {
+            eli.changes
+                .discuss(
+                    &mut eli.trail,
+                    &mut eli.accounts,
+                    TRUST_BO,
+                    true,
+                    CAST[1],
+                    CAST,
+                    group,
+                    Some((25, &links)),
+                )
+                .unwrap();
+            assert_eq!(eli.trace(1, CURRENT).title, CONTRAST);
+        }
+        for text in [SEND_ORDER, "Pass that correction on to Cleo."] {
+            let held = eli.send_to(1, 0, text);
+            assert!(held.sources.is_empty());
+            assert!(held.lines.iter().all(|s| !s.contains("Bo Wren")));
+        }
+        for (turn, choice, who) in [(25, TRUST_BO, "Bo Wren"), (28, TRUST_CLEO, "Cleo Moss")] {
+            eli.changes
+                .discuss(
+                    &mut eli.trail,
+                    &mut eli.accounts,
+                    choice,
+                    true,
+                    CAST[1],
+                    CAST,
+                    false,
+                    Some((turn, &[22, 16])),
+                )
+                .unwrap();
+            let answer = eli.trace(1, CURRENT);
+            assert_eq!(answer.sources, [16, 22, turn]);
+            assert!(answer
+                .lines
+                .iter()
+                .all(|s| s.starts_with(&format!("You trust {who}’s timeline."))));
+            let route = eli.send_to(1, 3, "Tell Ada which came first.");
+            assert_eq!(route.sources, [1], "{route:?}");
+            assert!(route
+                .lines
+                .iter()
+                .all(|s| s.contains("I heard this from Bo Wren")
+                    && s.contains("via Cleo Moss") == (who == "Cleo Moss")
+                    && !s.contains("trust")));
+            assert!(eli
+                .send_to(1, 2, "Tell Bo which came first.")
+                .sources
+                .is_empty());
+        }
+        assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
+    }
+
+    #[test]
+    fn separate_chains_keep_their_own_dates_and_one_name_cannot_choose_two_routes() {
+        let (mut bo, mut cleo, _) = opposing_orders();
+        let mut ada = Scene::group_story(3);
+        let mut eli = Scene::group_story(1);
+        announce(&mut bo, &mut ada, 2, 3, 25, "Tell Ada which came first.");
+        // Reconstruct the other listener's earlier delivery, plus a new
+        // order passed through a different messenger from the same source.
+        let mut earlier = Scene::group_story(0);
+        let mut original = Scene::group_story(2);
+        direct_change(&mut original, 4, EDIT, 1);
+        direct_change(&mut original, 7, "Undo that correction.", 4);
+        direct_change(&mut original, 10, REINSTATE, 7);
+        announce(&mut original, &mut earlier, 2, 0, 13, SEND_ORDER);
+        announce(&mut earlier, &mut eli, 0, 1, 16, TELL_ELI_ORDER);
+        announce(&mut ada, &mut eli, 3, 1, 28, TELL_ELI_ORDER);
+        let both = eli.trace(1, DATE_SOURCE);
+        assert_eq!(both.sources, [16, 28]);
+        assert_eq!(both.title, CONTRAST);
+        assert!(both.lines.iter().all(|s| s.contains("Cleo Moss")
+            && s.contains("Ada West")
+            && s.matches("Bo Wren").count() == 2));
+        assert!(eli.trace(1, TRUST_BO).sources.is_empty());
+        announce(&mut ada, &mut cleo, 3, 0, 31, SEND_ORDER);
+        let pick = "I trust Ada’s timeline.";
+        cleo.changes
+            .discuss(
+                &mut cleo.trail,
+                &mut cleo.accounts,
+                pick,
+                true,
+                CAST[0],
+                CAST,
+                false,
+                Some((34, &[13, 31])),
+            )
+            .unwrap();
+        announce(&mut cleo, &mut eli, 0, 1, 37, TELL_ELI_ORDER);
+        let ambiguous = eli.trace(1, TRUST_CLEO);
+        assert!(ambiguous.sources.is_empty());
+        assert!(ambiguous.lines[0].contains("more than one timeline"));
+        assert_eq!(eli.trace(1, DATE_SOURCE).sources, [16, 28, 37]);
+    }
+
+    #[test]
+    fn a_choice_is_private_and_does_not_rewrite_a_firsthand_account() {
+        let (mut bo, mut cleo, _) = opposing_orders();
+        let mut ada = Scene::group_story(3);
+        for (id, words, prior) in [
+            (25, EDIT, 1),
+            (28, "Undo that correction.", 25),
+            (31, REINSTATE, 28),
+        ] {
+            ada.changes
+                .heard(id, &BTreeSet::from([actor_id(3), "player".into()]));
+            let change = ada
+                .changes
+                .discuss(
+                    &mut ada.trail,
+                    &mut ada.accounts,
+                    words,
+                    true,
+                    CAST[3],
+                    CAST,
+                    false,
+                    Some((id, &[prior])),
+                )
+                .unwrap();
+            assert_eq!(change.sources, [prior]);
+        }
+        let tell = "Tell Ada which came first.";
+        announce(&mut cleo, &mut ada, 0, 3, 34, tell);
+        announce(&mut bo, &mut ada, 2, 3, 37, tell);
+        assert_eq!(ada.trace(3, CURRENT).sources, [34, 37, 31]);
+        assert!(ada
+            .trace(3, CURRENT)
+            .lines
+            .iter()
+            .all(|s| s.contains("you told me directly")));
+        ada.changes
+            .discuss(
+                &mut ada.trail,
+                &mut ada.accounts,
+                TRUST_BO,
+                true,
+                CAST[3],
+                CAST,
+                false,
+                Some((40, &[34, 37])),
+            )
+            .unwrap();
+        assert_eq!(ada.trace(3, CURRENT).sources, [34, 37, 40]);
+        assert_eq!(ada.changes.direct_dates(&ada.accounts), Some([28, 31]));
+        assert!(ada.changes.current(&ada.accounts).unwrap().kind == Amendment::Reinstatement);
+        let selected = ada.send_to(3, 1, TELL_ELI_ORDER);
+        assert_eq!(selected.sources, [1]);
+        assert!(selected.lines.iter().all(|line| line.contains("withdrawn")
+            && line.ends_with("I heard this from Bo Wren.")
+            && !line.contains("trust")));
+    }
+
+    #[test]
+    fn rejecting_both_orders_clears_only_a_linked_private_choice() {
+        let (_, _, mut eli) = opposing_orders();
+        let reject = "I don’t trust either timeline.";
+        eli.changes
+            .discuss(
+                &mut eli.trail,
+                &mut eli.accounts,
+                TRUST_BO,
+                true,
+                CAST[1],
+                CAST,
+                false,
+                Some((25, &[16, 22])),
+            )
+            .unwrap();
+        assert_eq!(
+            eli.trace(1, "I’m not ready to choose a timeline yet.")
+                .sources,
+            [16, 22, 25]
+        );
+        let preview = eli.trace(1, reject);
+        assert_eq!(preview.title, CONTRAST);
+        assert_eq!(preview.sources, [16, 22]);
+        for (group, links) in [(true, [16, 22]), (false, [16, 13]), (false, [16, 22])] {
+            assert_eq!(eli.trace(1, CURRENT).sources, [16, 22, 25]);
+            eli.changes
+                .discuss(
+                    &mut eli.trail,
+                    &mut eli.accounts,
+                    reject,
+                    true,
+                    CAST[1],
+                    CAST,
+                    group,
+                    Some((28, &links)),
+                )
+                .unwrap();
+        }
+        assert_eq!(eli.trace(1, CURRENT).title, CONTRAST);
+        assert!(eli
+            .send_to(1, 3, "Tell Ada which came first.")
+            .sources
+            .is_empty());
+    }
+
+    #[test]
+    fn later_amendments_leave_both_historical_routes_available_for_comparison() {
+        for choose in [false, true] {
+            let (_, _, mut eli) = opposing_orders();
+            if choose {
+                eli.changes
+                    .discuss(
+                        &mut eli.trail,
+                        &mut eli.accounts,
+                        TRUST_CLEO,
+                        true,
+                        CAST[1],
+                        CAST,
+                        false,
+                        Some((25, &[16, 22])),
+                    )
+                    .unwrap();
+            }
+            eli.changes
+                .heard(28, &BTreeSet::from(["player".into(), actor_id(1)]));
+            eli.changes
+                .discuss(
+                    &mut eli.trail,
+                    &mut eli.accounts,
+                    "I meant Eli instead of Bo.",
+                    true,
+                    CAST[1],
+                    CAST,
+                    false,
+                    Some((28, &[16])),
+                )
+                .unwrap();
+            assert_eq!(eli.trace(1, FIRST).sources, [28]);
+            let history = eli.trace(1, "Compare their timelines.");
+            assert_eq!(
+                history.sources,
+                if choose {
+                    vec![16, 22, 25]
+                } else {
+                    vec![16, 22]
+                }
+            );
+            assert!(history.lines.iter().all(|s| s.contains("Cleo Moss")
+                && s.contains("Bo Wren")
+                && !s.contains("Whose timeline do you trust?")));
+            assert!(eli
+                .send_to(1, 3, "Tell Ada which came first.")
+                .sources
+                .is_empty());
+        }
+    }
+
+    #[test]
+    fn an_intervening_ordinary_relay_does_not_hide_live_firsthand_evidence() {
+        let (mut bo, mut cleo, mut eli) = late_notice_cast(true);
+        let mut ada = Scene::group_story(3);
+        ada.changes
+            .heard(4, &BTreeSet::from(["player".into(), actor_id(3)]));
+        ada.changes
+            .discuss(
+                &mut ada.trail,
+                &mut ada.accounts,
+                EDIT,
+                true,
+                CAST[3],
+                CAST,
+                false,
+                Some((4, &[1])),
+            )
+            .unwrap();
+        date_pair(&mut eli, 28, "The reinstatement came first.");
+        announce(
+            &mut cleo,
+            &mut ada,
+            0,
+            3,
+            31,
+            "Pass Bo’s withdrawal on to Ada.",
+        );
+        let tell = "Tell Ada which came first.";
+        bo.changes.cast.insert(actor_id(3), CAST[3].into());
+        announce(&mut bo, &mut ada, 2, 3, 34, tell);
+        announce(&mut eli, &mut ada, 1, 3, 37, tell);
+        let dispute = ada.trace(3, DATE_SOURCE);
+        assert_eq!(dispute.title, CONTRAST, "{dispute:?}");
+        assert_eq!(dispute.sources, [34, 37, 4], "{dispute:?}");
+        assert!(dispute
+            .lines
+            .iter()
+            .all(|s| s.contains("you told me directly")));
+    }
+
+    #[test]
+    fn short_answers_are_only_for_the_messengers_and_deliveries_just_offered() {
+        let (_, _, eli) = opposing_orders();
+        let short = |text, links| {
+            eli.changes
+                .short_timeline_choice(&eli.accounts, links, text, CAST)
+        };
+        for words in ["Cleo.", "I trust Cleo.", "Cleo Moss"] {
+            assert_eq!(
+                short(words, Some(&[22, 16])).as_deref(),
+                Some("I trust Cleo Moss’s timeline.")
+            );
+            assert!(short(words, None).is_none());
+            assert!(short(words, Some(&[13, 22])).is_none());
+        }
+        for text in [
+            "Cleo?",
+            "I trust Ada.",
+            "I don’t trust Cleo.",
+            "She said ‘Cleo.’",
+            "If I trust Bo.",
+            "I trust Cleo about the map.",
+        ] {
+            assert!(short(text, Some(&[16, 22])).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn replacing_a_route_reopens_the_dispute_even_when_the_old_story_returns() {
+        let (mut bo, _, mut eli) = opposing_orders();
+        eli.changes
+            .discuss(
+                &mut eli.trail,
+                &mut eli.accounts,
+                TRUST_BO,
+                true,
+                CAST[1],
+                CAST,
+                false,
+                Some((25, &[16, 22])),
+            )
+            .unwrap();
+        direct_change(&mut bo, 28, REINSTATE, 19);
+        announce(&mut bo, &mut eli, 2, 1, 31, TELL_ELI_ORDER);
+        let agreement = eli.trace(1, CURRENT);
+        assert_eq!(agreement.title, REPORT);
+        assert_eq!(agreement.sources, [16, 31]);
+        direct_change(&mut bo, 34, "Undo that correction.", 28);
+        announce(&mut bo, &mut eli, 2, 1, 37, TELL_ELI_ORDER);
+        assert_eq!(eli.trace(1, "What order did Bo give you?").sources, [37]);
+        let current = eli.trace(1, FIRST);
+        assert_eq!(current.sources, [16, 37]);
+        assert_eq!(current.title, CONTRAST);
+        assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
     }
 
     #[test]

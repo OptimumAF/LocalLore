@@ -35,7 +35,7 @@ pub(super) fn decode(detail: &str, timeline: bool) -> Option<(&str, Option<Amend
 }
 
 impl Delivery {
-    fn matches(&self, original: &Entry) -> bool {
+    pub(super) fn matches(&self, original: &Entry) -> bool {
         self.original.source == original.source && self.original.report == original.report
     }
     fn agrees(&self, rev: &Revision) -> bool {
@@ -43,7 +43,7 @@ impl Delivery {
             && (self.kind == rev.kind
                 || (rev.kind == Amendment::Correction && self.kind == Amendment::Reinstatement))
     }
-    fn attribution(&self) -> Option<String> {
+    pub(super) fn attribution(&self) -> Option<String> {
         let (sender, via) = self.route.split_last()?;
         let first = earlier(self.kind)?;
         let mut line = format!("{sender} told me the {first} came first.");
@@ -55,7 +55,13 @@ impl Delivery {
 }
 
 impl Changes {
-    pub(super) fn already_told(&self, rev: &Revision, sender: &str, to: &str) -> bool {
+    pub(super) fn already_told(
+        &self,
+        rev: &Revision,
+        sender: &str,
+        to: &str,
+        path: &[String],
+    ) -> bool {
         let original = self.original(&rev.prior);
         self.timelines
             .iter()
@@ -63,7 +69,9 @@ impl Changes {
             .find(|d| {
                 d.matches(original)
                     && d.recipient == to
-                    && d.route.last().is_some_and(|s| s == sender)
+                    && d.route
+                        .split_last()
+                        .is_some_and(|(s, via)| s == sender && via == path)
             })
             .is_some_and(|d| d.kind == rev.kind && d.report == rev.amended.report)
     }
@@ -76,6 +84,10 @@ impl Changes {
     }
 
     pub(super) fn timeline_to_share(&self, h: &Accounts) -> Option<(&Revision, &[String])> {
+        if let Some(rivals) = self.rival_timelines(h) {
+            let selected = rivals.trusted()?;
+            return Some((selected, &selected.route));
+        }
         if let Some((_, turn, current)) = self.clarification(h) {
             if self
                 .received_timeline(self.original(&current.prior))
@@ -132,12 +144,17 @@ impl Changes {
             let replace = sending
                 || self.revision(prior).is_none_or(|rev| {
                     !rev.route.is_empty()
-                        && (rev.kind != delivery.kind || rev.amended.report == delivery.report)
                         && self
                             .timelines
                             .iter()
                             .find(|d| Some(d.id) == prior.source)
-                            .is_none_or(|d| d.route == delivery.route)
+                            .map_or_else(
+                                || {
+                                    rev.kind != delivery.kind
+                                        || rev.amended.report == delivery.report
+                                },
+                                |d| d.route == delivery.route,
+                            )
                 });
             if replace {
                 let amended = Entry {
@@ -158,6 +175,7 @@ impl Changes {
                 });
             }
         }
+        self.reconsider_timeline(&delivery);
         self.timelines.push(delivery);
     }
 
@@ -189,6 +207,11 @@ impl Changes {
                 ]);
             }
         }
+        if source_only && listener == self.observer {
+            if let Some(history) = self.timeline_comparison(h) {
+                return history.reply(listener, true);
+            }
+        }
         let d = self.received_timeline(original)?;
         // Never project this observer's private explanation as the words
         // of another speaker during audience-scoped replay.
@@ -202,6 +225,14 @@ impl Changes {
         let id = current.amended.source?;
         if sources.is_some_and(|ids| !ids.contains(&id)) {
             return None;
+        }
+        if let Some(rivals) = self.rival_timelines(h) {
+            return rivals.reply(listener, source_only);
+        }
+        if source_only {
+            if let Some(answer) = self.matching_sources(h) {
+                return Some(answer);
+            }
         }
         let attribution = d.attribution()?;
         let status = d.kind.status()?;

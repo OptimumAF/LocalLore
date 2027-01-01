@@ -1098,6 +1098,21 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 return if current() { reply.unwrap_or_else(|| fallback(Fallback::Grounded)) }
                     else { fallback(Fallback::Stale) };
             }
+            // Answer the request for advice before interpreting "offer" as
+            // a delivery. Preserve the entire draft in the checked response.
+            if let Some(text) = opening_question::rehearse_offer(&scene, &draft, |r| attempt.generate(r)) {
+                let label = "Rehearse a question";
+                let reading = locallore::contracts::DialogueInterpretation {
+                    original: draft.clone(), label: label.into(), model_profile: Some(profile.clone()),
+                };
+                if current() && host.creator_checked_dialogue_effect(
+                    &session, &scope, revision, &speaker, &listeners, &text, Some(reading)
+                ).as_deref() == Some("Scene conversation") {
+                    return CreatorInterpretation::LocalModel {
+                        candidate: CreatorActionCandidate { text, label: label.into() }, model_profile: profile,
+                    };
+                }
+            }
             if scene.last_imitation.is_some() && original.as_ref().is_some_and(|p|
                 !p.practical && !p.runs_trial && !p.earns_ending && p.last_effect.is_none())
             {

@@ -8,6 +8,9 @@ pub(super) fn question(text: &str) -> bool {
         relay_language::parse(text),
         Some(
             Query::TimelineSource
+                | Query::ReopenTimelines
+                | Query::TimelineFrom(_)
+                | Query::TrustTimeline(_)
                 | Query::Order
                 | Query::CurrentVersion
                 | Query::WithdrawalFirst

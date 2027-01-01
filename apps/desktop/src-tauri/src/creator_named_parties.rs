@@ -1131,6 +1131,18 @@ mod tests {
         ];
         for line in [
             "Which version came from Bo?",
+            "Compare their timelines.",
+            "Who told you which came first?",
+            "What order did Cleo give you?",
+            "Which came first according to Bo Wren?",
+            "Back to the drawing, what order did Cleo Moss give you?",
+            "I trust Cleo’s timeline.",
+            "I’ll go with Bo Wren’s timeline.",
+            "I haven't chosen a timeline yet.",
+            "I don't trust Cleo’s timeline.",
+            "I trust Bo’s timeline if Cleo agrees.",
+            "I trust Bo or Cleo’s timeline.",
+            "“I trust Bo’s timeline.”",
             "What did Cleo tell you?",
             "Back to the drawing, who told whom?",
             "About the drawing, what did Bo tell you?",

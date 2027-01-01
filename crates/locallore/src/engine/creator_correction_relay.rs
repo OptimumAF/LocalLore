@@ -12,7 +12,7 @@ pub(super) struct BeliefReport {
     corrected: Option<Entry>,
 }
 
-fn name<'a>(label: &str, speaker: &'a str, names: &[&'a str]) -> Option<&'a str> {
+pub(super) fn name<'a>(label: &str, speaker: &'a str, names: &[&'a str]) -> Option<&'a str> {
     if label == "you" {
         return Some(speaker);
     }
@@ -487,6 +487,30 @@ impl Changes {
         };
         let timeline = matches!(relay_language::parse(draft), Some(Query::PassTimeline(_)));
         let disputed = self.rivals(h).is_some();
+        let timelines = self.rival_timelines(h);
+        if let Some(rivals) = &timelines {
+            if rivals.trusted().is_none() {
+                return response(
+                    REPORT,
+                    vec![],
+                    [
+                        "I haven’t passed anything on. Whose timeline do you trust?".into(),
+                        "Those timelines disagree. Which messenger should I go by?".into(),
+                    ],
+                );
+            }
+            if !timeline {
+                return response(
+                    REPORT,
+                    vec![],
+                    [
+                        "The order matters here. Should I tell them which came first?".into(),
+                        "I don’t want to leave out the source. Should I pass the timeline on?"
+                            .into(),
+                    ],
+                );
+            }
+        }
         let mut path = &[][..];
         if timeline {
             let Some((chosen, route)) = self.timeline_to_share(h) else {
@@ -587,7 +611,9 @@ impl Changes {
                 "That’s the older version according to the order I heard. Should I share the newer one?".into(),
             ]);
         }
-        if self.superseded(h, rev) {
+        // A private choice names a specific delivered message. It need
+        // not be the revision selected by the last notice question.
+        if timelines.is_none() && self.superseded(h, rev) {
             return response(
                 REPORT,
                 vec![],
@@ -601,9 +627,10 @@ impl Changes {
         }
         if rev.kind == Amendment::Reinstatement
             && (trail.selected.is_none()
-                || self
-                    .hearing
-                    .is_some_and(|i| !std::ptr::eq(rev, &self.history[i])))
+                || timelines.is_none()
+                    && self
+                        .hearing
+                        .is_some_and(|i| !std::ptr::eq(rev, &self.history[i])))
         {
             return unknown();
         }
@@ -616,7 +643,7 @@ impl Changes {
             return unavailable();
         }
         if timeline {
-            if self.already_told(rev, sender, to) || path.iter().any(|n| n == to) {
+            if self.already_told(rev, sender, to, path) || path.iter().any(|n| n == to) {
                 return response(
                     REPORT,
                     vec![],
@@ -1343,6 +1370,15 @@ impl Changes {
         let rev = self.current(h);
         if matches!(
             &query,
+            Query::Source | Query::Chain | Query::Versions | Query::Origin
+        ) && listener == self.observer
+        {
+            if let Some(rivals) = self.rival_timelines(h) {
+                return rivals.reply(listener, true);
+            }
+        }
+        if matches!(
+            &query,
             Query::TimelineSource
                 | Query::Order
                 | Query::CurrentVersion
@@ -1365,6 +1401,15 @@ impl Changes {
             }
         }
         match query {
+            Query::ReopenTimelines => self.reopen_timelines(h, listener, replay),
+            Query::TrustTimeline(ref label) | Query::TimelineFrom(ref label) => self
+                .named_timeline(
+                    h,
+                    listener,
+                    name(label, listener, names),
+                    matches!(query, Query::TrustTimeline(_)),
+                    replay,
+                ),
             Query::TimelineSource => {
                 if let Some((_, turn, _)) = self.clarification(h) {
                     return response(

@@ -1169,11 +1169,11 @@ function SaveHistoryNote() {
                 : "Your earlier saves are preserved"}</summary>
             <p>
                 {status === "unavailable"
-                    ? "You can keep playing here. Leave the earlier files in place and check their permissions."
+                    ? "You can keep playing here. Leave the original files in place and check their permissions."
                     : status === "separate"
-                    ? "Open the earlier version to check its saves. Return here for your latest progress in this version."
-                    : "We copied your library when you updated. The earlier version still opens your original saves."}
-                {" "}Progress in the two versions stays separate. Back up the entire save folder to keep both.
+                    ? "The original files changed. This library won’t import those changes."
+                    : "We copied your original library into Library-v2."}
+                {" "}Versions that use Library-v2 share the same saves in this profile. Older versions may be unable to read them. Back up the entire save folder after quitting the game.
             </p>
         </details>
     );

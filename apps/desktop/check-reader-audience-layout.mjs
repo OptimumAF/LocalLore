@@ -24,7 +24,7 @@ const bundle = await build({
             import { StoryReader, StoryComposer } from "./StoryReader";
             import { EarlierExchangeContext, HandoffReplies, LatestExchangeLink } from "./AuthoredStoryRecord";
             import { createRef, useState } from "react";
-            import { AuthoredResponse } from "./AuthoredResponse";
+            import { AuthoredResponse, AuthoredTurnControls } from "./AuthoredResponse";
             import { needsAudienceCheck } from "./useNamedAudience";
             const fern = {id: "fern", name: "Fern Vale"};
             const sol = {id: "sol", name: "Sol Fen"};
@@ -143,6 +143,21 @@ const bundle = await build({
                 </StoryReader>
                 </EarlierExchangeContext.Provider>);
             };
+            window.showReceipt = (long, earlier = false) => root.render(
+                <StoryReader className="authored-reader" historyRef={feed} header={<h2>River</h2>}
+                    composer={<StoryComposer draft="My draft" onDraftChange={() => {}} onSend={() => {}} />}>
+                    <div style={{ height: "120vh" }}>Earlier turns</div>
+                    <AuthoredTurnControls receipt={<div className="authored-turn-receipt">
+                        <p className="authored-turn-source">Accepted events 4, 5, 6</p>
+                        {long && <p style={{ height: "120vh" }}>Earlier dialogue</p>}
+                        {earlier && <button>Inspect event</button>}
+                    </div>}>
+                        {earlier && <div style={{ height: "120vh" }}>Report details</div>}
+                        <button>Compare</button>
+                    </AuthoredTurnControls>
+                    {earlier && <div style={{ height: "120vh" }}>Later turns</div>}
+                </StoryReader>
+            );
             window.showAccount(null);
         `,
     },
@@ -988,6 +1003,84 @@ try {
         assert.equal(await order.count(), 0);
         assert.deepEqual(await group.getByRole("button").allTextContents(), ["First", "Last"]);
         assert.equal(await page.evaluate(() => window.sent), undefined);
+        // The newest Changes control starts just above the fixed composer.
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => window.showReceipt(false));
+        const changes = page.getByRole("button", { name: "Changes", exact: true });
+        await changes.waitFor();
+        const pane = page.locator(".reader-history");
+        const position = () => pane.evaluate(el => el.scrollTop);
+        for (const long of [false, true]) {
+            await page.evaluate(long => window.showReceipt(long), long);
+            await page.locator(".authored-turn-receipt > p").nth(1)
+                .waitFor({ state: long ? "attached" : "detached" });
+            await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+            const before = await position();
+            await changes.evaluate(button => button.focus({ preventScroll: true }));
+            await page.keyboard.press("Enter");
+            await page.locator(".authored-turn-source").waitFor();
+            assert.ok(await changes.evaluate((button, long) => {
+                const area = button.closest(".reader-history");
+                const top = area.getBoundingClientRect().top + area.clientTop;
+                const bottom = top + area.clientHeight;
+                const panel = document.getElementById(button.getAttribute("aria-controls"));
+                const source = panel.querySelector(".authored-turn-source").getBoundingClientRect();
+                return button === document.activeElement &&
+                    button.getBoundingClientRect().top >= top + 4 &&
+                    source.top >= top - 1 && source.bottom <= bottom + 1 &&
+                    (long || panel.getBoundingClientRect().bottom <= bottom + 1);
+            }, long), "reveal the receipt beside its focused control");
+            assert.ok(await position() > before, "an obscured record should become readable");
+            if (long) {
+                await pane.evaluate(el => { el.scrollTop += 24; });
+                const manual = await position();
+                await page.evaluate(() => window.showReceipt(true));
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+                assert.equal(await position(), manual, "no tracking after manual scrolling");
+            }
+            await page.keyboard.press("Escape");
+            assert.equal(await changes.getAttribute("aria-expanded"), "false");
+            assert.ok(await changes.evaluate(el => el === document.activeElement));
+        }
+        // Enough newer turns follow this record that closing it cannot
+        // bring its trigger back into view by clamping the scroll range.
+        await page.evaluate(() => window.showReceipt(true, true));
+        await page.getByText("Later turns", { exact: true }).waitFor();
+        await changes.focus();
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Tab"); // Response options
+        await page.keyboard.press("Tab"); // End of the earlier record
+        const eventLink = page.getByRole("button", { name: "Inspect event" });
+        assert.ok(await eventLink.evaluate(el => el === document.activeElement));
+        assert.ok(await changes.evaluate(button =>
+            button.getBoundingClientRect().bottom <
+                button.closest(".reader-history").getBoundingClientRect().top,
+        ), "read beyond the toggle before closing the earlier receipt");
+        await page.keyboard.press("Escape");
+        await eventLink.waitFor({ state: "hidden" });
+        assert.equal(await changes.getAttribute("aria-expanded"), "false");
+        const hasVisibleFocus = trigger => trigger.evaluate(button => {
+            const pane = button.closest(".reader-history");
+            const top = pane.getBoundingClientRect().top + pane.clientTop;
+            const box = button.getBoundingClientRect();
+            return document.activeElement === button &&
+                box.top >= top + 4 && box.bottom <= top + pane.clientHeight - 4;
+        });
+        assert.ok(await hasVisibleFocus(changes), "Escape restores visible focus on Changes");
+        const optionsToggle = page.getByRole("button", { name: "Response options", exact: true });
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        await page.keyboard.press("Tab");
+        const compareButton = page.getByRole("button", { name: "Compare", exact: true });
+        assert.ok(await compareButton.evaluate(el => el === document.activeElement));
+        assert.ok(await optionsToggle.evaluate(button =>
+            button.getBoundingClientRect().bottom <
+                button.closest(".reader-history").getBoundingClientRect().top,
+        ), "read beyond the options toggle before closing");
+        await page.keyboard.press("Escape");
+        await compareButton.waitFor({ state: "hidden" });
+        assert.equal(await optionsToggle.getAttribute("aria-expanded"), "false");
+        assert.ok(await hasVisibleFocus(optionsToggle), "Escape restores visible focus on Response options");
         await page.close();
     }
 } finally {

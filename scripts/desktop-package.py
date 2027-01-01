@@ -122,15 +122,16 @@ Player Data somewhere outside the installation. Extract the new ZIP to a fresh
 writable folder and copy your backed-up Player Data into it before first launch.
 Keep the backup until you have resumed your episode.
 
-This update keeps a separate library in Library-v2. The previous version
-continues from your earlier saves. Return to this version to continue newer
-stories. Changes stay in the version where you made them. Back up the entire
-profile folder, including Library-v2, after closing the game. If the earlier
-version crashed and the update cannot open your library, open the earlier
-version and quit it normally before retrying the update.
+Before switching versions, quit LocalLore. Back up the entire save folder
+outside the installation. On Steam, copy %LOCALAPPDATA%\org.locallore.desktop.spike.
+Include Library-v2 and .Library-v2-created if present. Keep all files together.
 
-Steam uses %LOCALAPPDATA%\org.locallore.desktop.spike for your player data.
-Quit LocalLore before backing up that directory.
+The first version that uses Library-v2 copies your original library once.
+Progress in the original library stays separate. Versions that use Library-v2
+share the same saves in that profile. Older versions may be unable to read them.
+If the first copy fails after a crash, keep your backup. Reopen the version
+that last saved the original library and quit normally before retrying.
+If you are unsure which version to use, ask for help before switching.
 {transfer}
 Sharing an exported title starts its recipient at the authored opening.
 

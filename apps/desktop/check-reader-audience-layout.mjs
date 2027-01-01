@@ -558,6 +558,8 @@ try {
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());
         const prompt = "Which handoff of the swatch do you mean? The earlier one from Fern to Pip or the later one from Fern to me?";
+        const choiceErrors = [];
+        page.on("pageerror", error => choiceErrors.push(error.message));
         const group = page.getByRole("group", {name: "Draft a reply about the handoff"});
         const showChoices = async (props) => {
             await page.evaluate(options => window.showChoices(options), props);
@@ -817,6 +819,7 @@ try {
         assert.equal(await field.inputValue(), "Who heard that reinstatement?");
         await field.fill("");
         await showChoices({prompt});
+        assert.deepEqual(choiceErrors, []);
         await group.waitFor();
         await group.getByRole("button", {name: "Later one"}).press("Enter");
         assert.equal(await field.inputValue(), "The later one.");

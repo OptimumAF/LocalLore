@@ -454,10 +454,12 @@ export function HandoffReplies({ revision, listeners, onChoose, draft, present =
         const detail = comparison.detail;
         // The recipient can ask for attribution using their own delivered
         // message. The messenger's private sources stay outside this reply.
-        if (!listeners.length && !/^who told you which came first\??$/iu.test(playerWords(latest, "").trim())) {
+        if (!listeners.length) {
             for (const { turn, event } of accounts) {
                 const notice = timelineNotice(turn, event);
-                if (notice && turn.actor.id !== latest.actor.id && detail.startsWith(notice.speaker + " told me the ")) {
+                if (notice && turn.actor.id !== latest.actor.id &&
+                    detail.startsWith(notice.speaker + " told me the ") &&
+                    !/^who told you which came first\??$/iu.test(playerWords(latest, "").trim())) {
                     return question("Who told you which came first?");
                 }
             }

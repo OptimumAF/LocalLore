@@ -2,7 +2,7 @@
 
 ## Check your PC
 
-The [Steam listing](https://store.steampowered.com/app/5780070/LocalLore/) lists these Windows requirements. This review build still needs a clean install test at the published minimum.
+Check the [Steam listing](https://store.steampowered.com/app/5780070/LocalLore/) for the current Windows requirements.
 
 - **Windows 11 24H2 (64-bit)** and **4 GB RAM** (4096 MB). Check **Settings → System → About** for your version, processor and memory.
 - **Dual-core x86-64 processor with AVX2**. Check the processor manufacturer's specifications for AVX2. The included CPU model needs no dedicated graphics card.
@@ -12,7 +12,7 @@ The [Steam listing](https://store.steampowered.com/app/5780070/LocalLore/) lists
 
 **Standalone ZIP.** Extract the whole ZIP to a writable folder and open **LocalLore Desktop.exe**. Keep the runtime folder beside it. You can play without a Steam account.
 
-**Steam.** For a Steam copy, install online and select **Play** in your Steam library. To find the game folder, choose **Properties → Installed Files → Browse**.
+**Steam.** Install online and let Steam finish setting up the Visual C++ runtime. Select **Play** in your Steam library. If no window opens, check the WebView2 instructions below. To find the game folder, choose **Properties → Installed Files → Browse**.
 
 ## Your first turn
 
@@ -44,4 +44,4 @@ If the earlier version closed unexpectedly and this update cannot open your libr
 - **The game opens but local dialogue cannot start.** Check that the runtime folder is intact. Install or repair the Microsoft [Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) for Visual Studio 2022, including OpenMP. On a managed PC, ask your administrator to provide the missing runtime.
 - **Missing game files.** In Steam use **Properties → Installed Files → Verify integrity of game files**. For the standalone ZIP, close the game and extract the complete package to a new writable folder. Keep the original folder and your **Player Data** backup.
 
-For help, include the source commit from distribution-manifest.json (or build-manifest.json for an unbundled developer build), the visible error and the steps that led to it. Keep your save, player dialogue and model files private unless you specifically choose to share them.
+For help, include the source commit from distribution-manifest.json (or build-manifest.json for an unbundled developer build), the visible error and the steps that led to it. Keep saves, private dialogue, complete reports and model files out of public issues. Ask for a private contact before sharing sensitive details.

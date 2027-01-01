@@ -85,6 +85,92 @@ class VulkanPackageTests(unittest.TestCase):
             ASSEMBLE(base, model, standalone)
         return standalone
 
+    def test_steam_release_gate_rejects_developer_profile(self):
+        package = self.standalone()
+        output = self.root / "release-stage"
+        for options in (["--verify-standalone", "--source-commit", "a" * 40], [str(output)]):
+            with self.subTest(options=options):
+                result = subprocess.run(
+                    [sys.executable, "-B", str(SCRIPTS / "stage-steam.py"), str(package), *options,
+                     "--require-release", "--sha256", SHA(package.read_bytes())],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("release", result.stderr.lower())
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse(output.exists())
+
+    def test_steam_release_gate_checks_worker_bytes_even_when_reinventoried(self):
+        with ZipFile(self.standalone()) as archive:
+            payload = {key: archive.read(key) for key in archive.namelist()}
+        worker = "runtime/locallore-llama-worker.exe"
+        payload[worker] = b"unreviewed worker"
+        for name in ("build-manifest.json", "distribution-manifest.json"):
+            doc = json.loads(payload[name])
+            if name == "build-manifest.json":
+                doc.update(kind=PACKAGE["RELEASE_KIND"], worker_sha256=PACKAGE["WORKER_SHA"])
+            for key, data in payload.items():
+                if key in doc["files"]:
+                    doc["files"][key] = {"bytes": len(data), "sha256": SHA(data)}
+            payload[name] = PACKAGE["encode"](doc)
+        with ZipFile(self.archive(self.root / "swapped.zip", payload)) as archive:
+            with self.assertRaisesRegex(ValueError, "UnapprovedWorker"):
+                STAGING["validate_content"](archive, require_release=True)
+
+    def test_assemble_checks_copied_documents_against_the_release_base(self):
+        profile = runpy.run_path(str(SCRIPTS / "stage-default-model.py"))
+        profile.update(MODEL_BYTES=5, MODEL_HASH=SHA(b"model"))
+        model = self.root / "test.gguf"
+        model.write_bytes(b"model")
+        files = self.files(cpu_only=True)
+        build = json.loads(files["build-manifest.json"])
+        paths = {"Quick start.md": "docs/steam/QUICK_START.md", **PACKAGE["QWEN_DOCS"]}
+        hashes = {source: SHA((SCRIPTS.parent / source).read_bytes()) for source in paths.values()}
+        for source in [None, *hashes]:
+            inputs = hashes if source is None else hashes | {source: "0" * 64}
+            build.update(kind=PACKAGE["RELEASE_KIND"], source_inputs_sha256=inputs)
+            base = files | {"build-manifest.json": PACKAGE["encode"](build)}
+            validation = PACKAGE | {"read_archive": lambda *a, **kw: (None, base)}
+            with self.subTest(source=source), patch.object(runpy, "run_path", side_effect=[validation, profile]):
+                if source is None:
+                    ASSEMBLE(None, model, self.root / "good.zip")
+                else:
+                    with self.assertRaisesRegex(ValueError, "Release input mismatch"):
+                        ASSEMBLE(None, model, self.root / "bad.zip")
+
+    def test_release_assembly_rechecks_pinned_extras_after_base_validation(self):
+        # Isolate the assembly boundary. The native base has its own profile tests.
+        path = self.standalone()
+        with ZipFile(path) as archive:
+            payload = {key: archive.read(key) for key in archive.namelist()}
+        model = runpy.run_path(str(SCRIPTS / "stage-default-model.py"))
+        model["MODEL_HASH"] = SHA(payload[STAGING["MODEL"]])
+        guide = "Quick start.md"
+        build = json.loads(payload["build-manifest.json"])
+        build.update(kind=PACKAGE["RELEASE_KIND"], source_inputs_sha256={
+            "docs/steam/QUICK_START.md": SHA(payload[guide]),
+            **{source: SHA(payload[name]) for name, source in PACKAGE["QWEN_DOCS"].items()}})
+        payload["build-manifest.json"] = PACKAGE["encode"](build)
+
+        def verify(members):
+            distribution = json.loads(members["distribution-manifest.json"])
+            for name in distribution["files"]:
+                distribution["files"][name] = {"bytes": len(members[name]), "sha256": SHA(members[name])}
+            members["distribution-manifest.json"] = PACKAGE["encode"](distribution)
+            with ZipFile(self.archive(self.root / "assembled.zip", members)) as archive, \
+                    patch.dict(PACKAGE, validate_files=lambda *a, **kw: None), \
+                    patch.object(runpy, "run_path", side_effect=[PACKAGE, model]):
+                STAGING["validate_content"](archive, require_release=True)
+
+        verify(payload.copy())
+        for source in PACKAGE["QWEN_DOCS"].values():
+            changed = build | {"source_inputs_sha256": build["source_inputs_sha256"] | {source: "0" * 64}}
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "Release input mismatch"):
+                verify(payload | {"build-manifest.json": PACKAGE["encode"](changed)})
+        for name in (guide, STAGING["MODEL"], "runtime/models/LICENSE-Qwen.txt",
+                     "runtime/models/Qwen-model-notice.txt"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Release input mismatch"):
+                verify(payload | {name: b"different"})
+
     def test_standalone_verification_outputs_receipt_without_staging(self):
         package = self.standalone()
         before = package.read_bytes()

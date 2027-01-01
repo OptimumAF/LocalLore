@@ -4,10 +4,17 @@ Build the standalone player from the reviewed source, approved worker, reviewed 
 
 ## Build a production candidate
 
-Use a clean checkout at the intended commit with an empty or absent `apps/desktop/dist` directory. Preserve earlier outputs in their original worktrees. Follow the Windows recipe above to provision the locked dependencies. Supply the pinned Node and npm CLI paths, Python 3.14.9, the approved CPU worker and Qwen GGUF, and fresh output paths outside the checkout. Use a base output name without a file extension. Keep the build and credentials separate. The worker, model and both bundled story files must match the reviewed hashes.
+Use a clean checkout at the intended commit with an empty or absent `apps/desktop/dist` directory. Preserve earlier outputs in their original worktrees. Follow the Windows recipe above to provision the locked dependencies. Keep the recipe's `$taskPython` (3.14.9), `$taskNode` and `$taskNpm` paths in the same PowerShell session. Set `$worker` to the approved CPU executable, `$model` to the pinned GGUF and `$outputRoot` to a fresh, empty absolute directory outside the checkout. Use separate paths for the release build and retain the earlier development outputs. Keep credentials separate. The worker, model and both bundled story files must match the reviewed hashes.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
+$python = $taskPython
+$node = $taskNode
+$npmCli = $taskNpm
+$target = Join-Path $outputRoot 'release-target'
+$base = Join-Path $outputRoot 'base'
+$zip = Join-Path $outputRoot 'standalone.zip'
+$depot = Join-Path $outputRoot 'depot'
 function Invoke-PackageStep {
     & $python -B @args
     if ($LASTEXITCODE) { throw "Package step failed with exit $LASTEXITCODE" }
@@ -44,7 +51,7 @@ Exit 1 identifies broken references or unsupported markup. Exit 2 means a packag
 
 ## Stage the frozen ZIP
 
-Use the reviewed commit and SHA-256 from the build record. Verify those values independently before staging. Supply the confirmed app and depot IDs for a real SteamPipe mapping. Omit both IDs for an unassigned template.
+Use the reviewed commit and SHA-256 from the build record. Verify those values independently before staging. Set `$appId` and `$depotId` to the confirmed Steam app and Windows content depot IDs for this mapping. Pass them only to staging. For an unassigned template, remove both ID options and their values. Use a fresh `$depot` path on each attempt.
 
 ```powershell
 Invoke-PackageStep scripts/stage-steam.py $zip --verify-standalone --require-release `

@@ -6,7 +6,7 @@ Licensor: Avery Fernandez (@OptimumAF). These terms supplement the [LICENSE](LIC
 
 - Download, install, run and play LocalLore for any noncommercial purpose, as the LICENSE allows.
 - Read the source, build it yourself, and make and share changes for noncommercial purposes, keeping the Required Notice and a copy of the LICENSE.
-- Submit contributions (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- Submit contributions (see [CONTRIBUTING.md online](https://github.com/OptimumAF/LocalLore/blob/7efbfa435805405bffb9aec25e7c002fa042f99b/CONTRIBUTING.md)).
 
 ## 2. What needs written permission
 
@@ -23,7 +23,7 @@ Creators own the stories they create. A story package is data that LocalLore run
 
 ## 4. Contributions
 
-Contributing means granting the licensor the rights described in [CONTRIBUTING.md](CONTRIBUTING.md). You keep your copyright.
+Contributing means granting the licensor the rights described in [CONTRIBUTING.md online](https://github.com/OptimumAF/LocalLore/blob/7efbfa435805405bffb9aec25e7c002fa042f99b/CONTRIBUTING.md). You keep your copyright.
 
 ## 5. Earlier versions and other material
 
@@ -31,4 +31,4 @@ Versions published before the commit that adopted this license remain available 
 
 ## 6. Contact
 
-Ask about commercial permission by opening a GitHub issue on [OptimumAF/LocalLore](https://github.com/OptimumAF/LocalLore) or through the contact path in [SECURITY.md](SECURITY.md) for private matters.
+Email avery@optimumaf.com for commercial permission or player support. For nonprivate requests, you can also [open a public GitHub issue](https://github.com/OptimumAF/LocalLore/issues).

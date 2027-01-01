@@ -536,6 +536,9 @@ class ReleasePackageTests(unittest.TestCase):
             for phrase in ("copies your original library once", "Versions that use Library-v2 share the same saves", ".Library-v2-created", "last saved the original library"):
                 self.assertIn(phrase, wording)
             self.assertNotIn("Changes stay in the version where you made them", wording)
+            self.assertIn("For player support, email avery@optimumaf.com.", wording)
+            self.assertIn("Omit private details and send no attachments.", wording)
+            self.assertNotIn("Ask for a private contact", wording)
             for phrase in (
                 "permission to share the text and artwork, including the cover",
                 "private character knowledge",

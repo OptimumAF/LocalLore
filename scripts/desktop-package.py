@@ -109,7 +109,10 @@ In the destination profile, open Settings → Save archives. Select
         privacy = """Local dialogue can make mistakes. Check the story record for what changed.
 Stories, drafts and exported adventures can contain private information in
 plain text. Keep them private, including backups on synced drives. Do not
-post saves, personal details or diagnostics on public issue trackers."""
+post saves, personal details or diagnostics on public issue trackers.
+
+For player support, email avery@optimumaf.com. Describe what happened and
+the steps that led to it. Omit private details and send no attachments."""
     else:
         transfer = """To transfer a played campaign,
 use Settings → Save archives.\nSharing an exported title starts its recipient at the authored opening."""

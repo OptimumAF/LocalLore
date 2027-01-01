@@ -1,4 +1,4 @@
-"""Offline synthetic package fixtures. No network, player, build tools or real packages."""
+"""Offline package fixtures, including the actual player guides. No network or build tools."""
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
@@ -55,6 +55,19 @@ class PackageLinks(unittest.TestCase):
                 redirect_stdout(output), redirect_stderr(output):
             code = checker["main"]()
         return code, output.getvalue()
+
+    def test_shipping_guides_do_not_depend_on_repository_only_files(self):
+        root = Path(__file__).resolve().parents[1]
+        terms = (root / TERMS).read_bytes()
+        guide = (root / "docs/steam/QUICK_START.md").read_bytes()
+        for document in (terms, guide):
+            self.assertIn(b"avery@optimumaf.com", document)
+        self.assertNotIn(b"SECURITY.md", terms)
+        docs = {GUIDE: guide, TERMS: terms, "LICENSE-APACHE-2.0.txt": b"fixture"}
+        for edition, zipped in (("standalone", True), ("standalone", False), ("steam", False)):
+            with self.subTest(edition=edition, zipped=zipped):
+                code, result = self.cli(edition, self.fixture(package(edition, docs), zipped))
+                self.assertEqual(code, 0, result)
 
     def test_both_shapes_and_editions(self):
         for edition in ("standalone", "steam"):

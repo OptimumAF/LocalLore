@@ -1232,7 +1232,8 @@ function CreatorConversation({
     const defaultAudience = `To ${actor.name}${heardBy ? " · heard by " + heardBy : " · private"}`;
     const effectiveAudience = savedAudience ?? asideLabel ?? handoffLabel ?? namedAudience.label ?? defaultAudience;
     const retryAudience = namedAudience.retry;
-    const showTurnAudience = !direct && !aloneHere && effectiveAudience !== defaultAudience;
+    const showTurnAudience = !direct && !aloneHere &&
+        (effectiveAudience !== defaultAudience || namedAudience.checked === true);
     const selectedOpening = creatorSessionOpening(title, branch);
     const openingArt = title.sceneImages?.find(
         ({ id }) => id === (selectedOpening?.image_id ?? "cover"),

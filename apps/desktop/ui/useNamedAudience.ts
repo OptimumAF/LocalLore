@@ -119,7 +119,7 @@ export function useNamedAudience(session: CreatorSession | undefined | null,
         return () => { current = false; window.clearTimeout(timer); };
     }, [args, attempt]);
     if (named && loading) return {resolve, label: "Checking who will hear this when local dialogue is ready…"};
-    if (args && shown?.args !== args) return { resolve, label: "Checking the names in your draft…" };
+    if (args && shown?.args !== args) return { resolve, label: "Checking names…" };
     if (args && shown?.args === args && shown.failed) return {
         resolve,
         label: "Couldn’t check who will hear this.",
@@ -129,9 +129,11 @@ export function useNamedAudience(session: CreatorSession | undefined | null,
         },
     };
     const parties = args && shown?.args === args && shown.parties;
-    if (!parties) return {resolve, label: undefined};
+    // Keep the same scaled audience row after a named draft resolves
+    // to the selected defaults. A result for an older draft never applies.
+    if (!parties) return {resolve, label: undefined, checked: !!args && shown?.args === args};
     if (parties.label === correctionSpeakerProblem) return {resolve, label: correctionSpeakerProblem};
     const addressed = present.find(person => person.id === parties.speaker);
     const hearing = present.filter(person => parties.listeners.includes(person.id)).map(person => person.name);
-    return {resolve, label: addressed && `To ${addressed.name}${hearing.length ? " · heard by " + hearing.join(", ") : " · private"}`};
+    return {resolve, checked: !!addressed, label: addressed && `To ${addressed.name}${hearing.length ? " · heard by " + hearing.join(", ") : " · private"}`};
 }

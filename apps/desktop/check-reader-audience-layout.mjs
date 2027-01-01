@@ -25,7 +25,7 @@ const bundle = await build({
             import { EarlierExchangeContext, HandoffReplies, LatestExchangeLink } from "./AuthoredStoryRecord";
             import { createRef, useState } from "react";
             import { AuthoredResponse, AuthoredTurnControls } from "./AuthoredResponse";
-            import { needsAudienceCheck } from "./useNamedAudience";
+            import { needsAudienceCheck, useNamedAudience } from "./useNamedAudience";
             const fern = {id: "fern", name: "Fern Vale"};
             const sol = {id: "sol", name: "Sol Fen"};
             window.checkAudience = (draft, alone) => needsAudienceCheck(draft, alone ? [fern] : [fern, sol]);
@@ -143,9 +143,21 @@ const bundle = await build({
                 </StoryReader>
                 </EarlierExchangeContext.Provider>);
             };
-            window.showReceipt = (long, earlier = false) => root.render(
+            function NamedDraft() {
+                const [draft, setDraft] = useState("Fern, give me a moment.");
+                const audience = useNamedAudience(
+                    {session:"river", scope:{}, revision:6}, fern, [fern, sol], [], draft, true, false
+                );
+                const label = audience.label ?? "To Fern Vale · private";
+                return <StoryComposer draft={draft} onDraftChange={setDraft} label={label}
+                    context={audience.checked || label !== "To Fern Vale · private" ? label : undefined}
+                    status={<div className="reader-model-line">Local dialogue ready</div>}
+                    onSend={() => {throw Error("Checking the audience sent the draft");}} />;
+            }
+            window.showReceipt = (long, earlier = false, named = false) => root.render(
                 <StoryReader className="authored-reader" historyRef={feed} header={<h2>River</h2>}
-                    composer={<StoryComposer draft="My draft" onDraftChange={() => {}} onSend={() => {}} />}>
+                    composer={named ? <NamedDraft/> :
+                        <StoryComposer draft="My draft" onDraftChange={() => {}} onSend={() => {}} />}>
                     <div style={{ height: "120vh" }}>Earlier turns</div>
                     <AuthoredTurnControls receipt={<div className="authored-turn-receipt">
                         <p className="authored-turn-source">Accepted events 4, 5, 6</p>
@@ -1081,6 +1093,48 @@ try {
         await compareButton.waitFor({ state: "hidden" });
         assert.equal(await optionsToggle.getAttribute("aria-expanded"), "false");
         assert.ok(await hasVisibleFocus(optionsToggle), "Escape restores visible focus on Response options");
+        // Resolve a restored draft while the player is reading Changes.
+        for (const scale of [100, 200]) {
+            await page.evaluate(scale => {
+                const shell = document.querySelector(".shell");
+                shell.classList.remove("text-100", "text-150", "text-200");
+                shell.classList.add("text-" + scale);
+                delete window.resolveAudience;
+                window.__TAURI__ = {core: {invoke(name) {
+                    if (name !== "creator_named_parties") throw Error(name);
+                    return new Promise(resolve => { window.resolveAudience = resolve; });
+                }}};
+                window.showReceipt(false, false, true);
+            }, scale);
+            const cue = page.locator(".reader-compose-context");
+            await cue.waitFor();
+            assert.equal(await cue.textContent(), "Checking names…");
+            await page.waitForFunction(() => !!window.resolveAudience);
+            await pane.evaluate(el => { el.scrollTop = el.scrollHeight; });
+            await changes.focus();
+            await page.keyboard.press("Enter");
+            const source = page.locator(".authored-turn-source");
+            await source.waitFor();
+            const top = async () => (await source.boundingBox()).y;
+            const y = await top();
+            const scroll = await position();
+            await page.evaluate(scale => window.resolveAudience(
+                scale === 100 ? null : {speaker: "fern", listeners: []}
+            ), scale);
+            await cue.filter({ hasText: "To Fern Vale · private" }).waitFor();
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            assert.ok(Math.abs(await top() - y) <= 1, "Changes stays in place after the name check");
+            assert.ok(Math.abs(await position() - scroll) <= 1, "No audience-induced scroll");
+            assert.ok(await changes.evaluate(el => document.activeElement === el));
+            assert.equal(await field.inputValue(), "Fern, give me a moment.");
+            await page.keyboard.press("Escape");
+            await source.waitFor({ state: "hidden" });
+            assert.equal(await changes.getAttribute("aria-expanded"), "false");
+            await field.fill("");
+            await cue.waitFor({ state: "detached" });
+            await page.evaluate(() => window.showReceipt(false));
+            await page.waitForFunction(() => document.querySelector("textarea")?.value === "My draft");
+        }
         await page.close();
     }
 } finally {

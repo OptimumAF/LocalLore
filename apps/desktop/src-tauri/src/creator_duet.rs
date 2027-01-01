@@ -305,8 +305,8 @@ fn direction<'a>(scene: &'a WayfindingScene, draft: &'a str) -> Option<Duet<'a>>
     .any(|w| lower.split_whitespace().any(|s| s == *w));
     // Explicit fiction can introduce a completely new part. In an unmarked
     // practical scene require both a known subject and a performance cue.
-    if !fictional
-        && !(established
+    if !(fictional
+        || established
             && words.iter().any(|w| {
                 [
                     "hum", "whistle", "count", "sing", "clap", "whisper", "narrate", "play",
@@ -383,7 +383,7 @@ fn pause(
     let next = normalized
         .get(start.len()..)?
         .trim_matches(['.', '!', ' ', '\n']);
-    if !next.is_empty() && !(next.ends_with(" for later") || next.ends_with(" can wait")) {
+    if !(next.is_empty() || next.ends_with(" for later") || next.ends_with(" can wait")) {
         return None;
     }
     choose_reply(

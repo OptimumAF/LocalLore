@@ -23,9 +23,9 @@ fn physical_claims(line: &str) -> &str {
     // someone proposes asking and expressions of curiosity qualify.
     let stem = before.to_lowercase();
     let terms: Vec<_> = stem.split_whitespace().collect();
-    if !matches!(terms.last().copied(), Some("curiosity" | "curious"))
-        && !(terms.iter().any(|w| matches!(*w, "could" | "might" | "would" | "i'd" | "i’d"))
-            && terms.iter().rev().take(2).any(|w| matches!(*w, "ask" | "asking")))
+    if !(matches!(terms.last().copied(), Some("curiosity" | "curious"))
+        || (terms.iter().any(|w| matches!(*w, "could" | "might" | "would" | "i'd" | "i’d"))
+            && terms.iter().rev().take(2).any(|w| matches!(*w, "ask" | "asking"))))
     {
         return line;
     }
@@ -352,8 +352,7 @@ pub(super) fn answer(
     // addressed to the helper. Its purpose clause is not an eyewitness query.
     let main_question = draft
         .split_inclusive(['.', '!', '?'])
-        .filter(|s| s.trim_end().ends_with('?'))
-        .last()
+        .rfind(|s| s.trim_end().ends_with('?'))
         .unwrap_or(draft)
         .to_lowercase();
     let subject = main_question.split(" so ").next().unwrap_or(&main_question);
@@ -489,7 +488,7 @@ fn trial_cue(draft: &str) -> Option<(&str, &str)> {
         .map(str::trim)
         .filter(|clause| clause.ends_with('?'));
     let favor = questions.next()?;
-    let criterion = questions.last()?;
+    let criterion = questions.next_back()?;
     let lower = criterion.to_ascii_lowercase();
     let asks_for_cue = [
         "what would tell me ",
@@ -534,8 +533,7 @@ fn evidence_source(draft: &str) -> Option<String> {
     let question = draft
         .split_inclusive(['.', '!', '?', '\n'])
         .map(str::trim)
-        .filter(|clause| clause.ends_with('?'))
-        .last()?;
+        .rfind(|clause| clause.ends_with('?'))?;
     let lower = question.to_ascii_lowercase();
     let words = lower
         .split(|c: char| !c.is_alphanumeric())
@@ -638,73 +636,6 @@ fn grounded_alternative_methods(question: &str, visible: &str) -> Option<[String
         ]);
     }
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{alternative_method_question, alternative_uses_local_detail, grounded_alternative_methods};
-
-    #[test]
-    fn alternate_method_questions_keep_the_addressee_and_constraint() {
-        for (draft, speaker, question) in [
-            (
-                "Orrin, could you suggest another way to check the count before we touch the tag?",
-                "Orrin",
-                "could you suggest another way to check the count before we touch the tag",
-            ),
-            (
-                "Cleo, what other way could we read the drawing without standing up?",
-                "Cleo Moss",
-                "what other way could we read the drawing without standing up",
-            ),
-            (
-                "How else could we verify the count without moving the tag, Inez?",
-                "Inez",
-                "How else could we verify the count without moving the tag",
-            ),
-        ] {
-            assert_eq!(alternative_method_question(draft, speaker), Some(question));
-        }
-    }
-
-    #[test]
-    fn alternate_method_questions_do_not_capture_deeds_permissions_or_other_speakers() {
-        for draft in [
-            "I move the tag. Could you suggest another way to check the count?",
-            "Could you check the count before we touch the tag?",
-            "Would you rather check the tag or count the loads?",
-            "Inez, could you suggest another way to check the count?",
-            "Could you repeat “how else can we do it”?",
-        ] {
-            assert_eq!(alternative_method_question(draft, "Orrin"), None, "{draft}");
-        }
-    }
-
-    #[test]
-    fn alternate_method_requires_a_visible_detail() {
-        let visible = "A ferry tag is beside the ledger.";
-        assert!(alternative_uses_local_detail(
-            "We could compare the ledger with the tag.",
-            visible,
-        ));
-        assert!(!alternative_uses_local_detail(
-            "We could check what you were thinking.",
-            visible,
-        ));
-    }
-
-    #[test]
-    fn grounded_methods_pair_the_request_with_a_relevant_source() {
-        let count = "how else could we verify the count without moving the tag";
-        let plans = grounded_alternative_methods(count, "A brass clip lies beside the ledger.")
-            .unwrap();
-        assert!(plans.iter().all(|line| line.contains("ledger")));
-        assert!(grounded_alternative_methods(count, "A brass clip lies by the gate.").is_none());
-        let drawing = "what other way could we read the drawing without standing up";
-        let plans = grounded_alternative_methods(drawing, "Someone has drawn on the back of the ticket.")
-            .unwrap();
-        assert!(plans.iter().all(|line| line.ends_with("from here.") || line.contains("from here and")));
-    }
 }
 
 pub(super) fn advice_kind(scene: &WayfindingScene, draft: &str) -> Option<Advice> {
@@ -3514,4 +3445,93 @@ pub(super) fn echoes_player(draft: &str, line: &str) -> bool {
                 .iter()
                 .any(|w| matches!(w.as_str(), "i" | "my" | "me" | "you" | "your"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{alternative_method_question, alternative_uses_local_detail, grounded_alternative_methods};
+
+    #[test]
+    fn alternate_method_questions_keep_the_addressee_and_constraint() {
+        for (draft, speaker, question) in [
+            (
+                "Orrin, could you suggest another way to check the count before we touch the tag?",
+                "Orrin",
+                "could you suggest another way to check the count before we touch the tag",
+            ),
+            (
+                "Cleo, what other way could we read the drawing without standing up?",
+                "Cleo Moss",
+                "what other way could we read the drawing without standing up",
+            ),
+            (
+                "How else could we verify the count without moving the tag, Inez?",
+                "Inez",
+                "How else could we verify the count without moving the tag",
+            ),
+        ] {
+            assert_eq!(alternative_method_question(draft, speaker), Some(question));
+        }
+    }
+
+    #[test]
+    fn alternate_method_questions_do_not_capture_deeds_permissions_or_other_speakers() {
+        for draft in [
+            "I move the tag. Could you suggest another way to check the count?",
+            "Could you check the count before we touch the tag?",
+            "Would you rather check the tag or count the loads?",
+            "Inez, could you suggest another way to check the count?",
+            "Could you repeat “how else can we do it”?",
+        ] {
+            assert_eq!(alternative_method_question(draft, "Orrin"), None, "{draft}");
+        }
+    }
+
+    #[test]
+    fn alternate_method_requires_a_visible_detail() {
+        let visible = "A ferry tag is beside the ledger.";
+        assert!(alternative_uses_local_detail(
+            "We could compare the ledger with the tag.",
+            visible,
+        ));
+        assert!(!alternative_uses_local_detail(
+            "We could check what you were thinking.",
+            visible,
+        ));
+    }
+
+    #[test]
+    fn grounded_methods_pair_the_request_with_a_relevant_source() {
+        let count = "how else could we verify the count without moving the tag";
+        let plans = grounded_alternative_methods(count, "A brass clip lies beside the ledger.")
+            .unwrap();
+        assert!(plans.iter().all(|line| line.contains("ledger")));
+        assert!(grounded_alternative_methods(count, "A brass clip lies by the gate.").is_none());
+        let drawing = "what other way could we read the drawing without standing up";
+        let plans = grounded_alternative_methods(drawing, "Someone has drawn on the back of the ticket.")
+            .unwrap();
+        assert!(plans.iter().all(|line| line.ends_with("from here.") || line.contains("from here and")));
+    }
+
+    #[test]
+    fn trailing_context_keeps_the_last_question_separate_from_the_initial_favor() {
+        use super::{evidence_source, trial_cue};
+
+        assert_eq!(trial_cue("No question here."), None);
+        assert_eq!(trial_cue("Could you check the gate?"), None);
+        assert_eq!(
+            trial_cue("Could you check the gate? Why?\nHow would I know it opened? Wait here."),
+            Some(("check the gate", "How would I know it opened?"))
+        );
+        assert_eq!(
+            evidence_source(
+                "What entry in the ledger would help?\nWhich mark on the map could help? Wait."
+            ),
+            Some("map".to_owned())
+        );
+        assert_eq!(
+            evidence_source("What entry in the ledger would help? Why?"),
+            None
+        );
+    }
 }

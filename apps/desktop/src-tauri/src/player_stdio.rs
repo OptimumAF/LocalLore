@@ -323,13 +323,17 @@ impl Session {
             ),
             "creator_turn_interpret" => response(
                 creator_voice::creator_turn_interpret_for_player(
-                    l,
-                    w,
-                    p,
-                    m,
-                    arg!("session"),
-                    arg!("scope"),
-                    arg!("revision"),
+                    creator_voice::VoiceRuntime {
+                        label: l,
+                        workspace: w,
+                        permits: p,
+                        model: m,
+                    },
+                    creator_voice::TurnBinding {
+                        session: arg!("session"),
+                        scope: arg!("scope"),
+                        revision: arg!("revision"),
+                    },
                     arg!("speaker"),
                     arg!("draft"),
                     arg!("listeners"),
@@ -338,13 +342,17 @@ impl Session {
             ),
             "creator_turn_voice" => response(
                 creator_voice::creator_turn_voice_for_player(
-                    l,
-                    w,
-                    p,
-                    m,
-                    arg!("session"),
-                    arg!("scope"),
-                    arg!("revision"),
+                    creator_voice::VoiceRuntime {
+                        label: l,
+                        workspace: w,
+                        permits: p,
+                        model: m,
+                    },
+                    creator_voice::TurnBinding {
+                        session: arg!("session"),
+                        scope: arg!("scope"),
+                        revision: arg!("revision"),
+                    },
                     arg!("turn"),
                     arg!("direction"),
                     arg!("brief"),
@@ -353,13 +361,17 @@ impl Session {
             ),
             "creator_named_parties" => response(
                 creator_voice::named_parties::creator_named_parties_for_player(
-                    l,
-                    w,
-                    p,
-                    m,
-                    arg!("session"),
-                    arg!("scope"),
-                    arg!("revision"),
+                    creator_voice::VoiceRuntime {
+                        label: l,
+                        workspace: w,
+                        permits: p,
+                        model: m,
+                    },
+                    creator_voice::TurnBinding {
+                        session: arg!("session"),
+                        scope: arg!("scope"),
+                        revision: arg!("revision"),
+                    },
                     arg!("speaker"),
                     arg!("listeners"),
                     arg!("people"),

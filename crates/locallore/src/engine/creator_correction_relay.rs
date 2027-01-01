@@ -1591,7 +1591,7 @@ impl Changes {
                 let who = if person == "i" {
                     Some("you")
                 } else {
-                    name(&person, listener, names)
+                    name(person, listener, names)
                 };
                 if let Some(who) = who {
                     self.report_belief(h, listener, who, matches!(query, Query::Updated(_)), replay)

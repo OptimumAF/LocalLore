@@ -1547,12 +1547,10 @@ pub(super) fn propose(
                     || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
                 {
                     ""
+                } else if proposed_aim.split_whitespace().count() >= 2 {
+                    proposed_aim
                 } else {
-                    if proposed_aim.split_whitespace().count() >= 2 {
-                        proposed_aim
-                    } else {
-                        ""
-                    }
+                    ""
                 }
             })
         };
@@ -1860,7 +1858,7 @@ pub(super) fn propose(
         return None;
     }
     Some(SceneReading {
-        act: act,
+        act,
         has_detail: !detail.is_empty(),
         performed: movement.is_some(),
         has_purpose: !purpose.is_empty(),
@@ -2076,7 +2074,7 @@ pub(super) fn answer_priority(
                 "priority_to":source,"undertaking":"accept","undertaking_basis":line});
             return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
         }
-        if !agrees && !(line.ends_with('?') || commitment(&line, "decline")) {
+        if !(agrees || line.ends_with('?') || commitment(&line, "decline")) {
             continue;
         }
         let reply = named_parties::tokens(&line);

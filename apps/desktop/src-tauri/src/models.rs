@@ -442,6 +442,7 @@ impl ModelManager {
 
     /// This manager's tracked ownership only; callers must independently drain
     /// evaluation/Host owners before acknowledging a whole-app close.
+    #[cfg(test)]
     pub(crate) fn cleanup_complete(&self) -> bool {
         self.inner
             .try_lock()
@@ -2200,8 +2201,7 @@ mod tests {
             |_, _| {},
             || Err(ImportStage::Publication.failed("Io")),
         )
-        .err()
-        .expect("publication fault");
+        .expect_err("publication fault");
         assert!(matches!(failure.details.stage, ImportStage::Publication));
         assert_eq!(failure.code, "Io");
         assert!(fs::read_dir(&models).unwrap().next().is_none());

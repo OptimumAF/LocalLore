@@ -457,26 +457,11 @@ fn attempt(text: &str, motion: &str) -> Option<String> {
         return None;
     }
     let (stem, adjustment) = match change.split_once(' ') {
-        Some((verb, _))
-            if matches!(
-                verb,
-                "close"
-                    | "open"
-                    | "bend"
-                    | "lift"
-                    | "lower"
-                    | "turn"
-                    | "tilt"
-                    | "spread"
-                    | "curl"
-                    | "straighten"
-                    | "stretch"
-                    | "pause"
-                    | "stop"
-                    | "slow"
-                    | "speed"
-            ) =>
-        {
+        Some((
+            "close" | "open" | "bend" | "lift" | "lower" | "turn" | "tilt" | "spread" | "curl"
+            | "straighten" | "stretch" | "pause" | "stop" | "slow" | "speed",
+            _,
+        )) => {
             let stem = motion.split_once(" and ").map_or(motion, |(s, _)| s);
             let related = tokens(change).any(motion_part)
                 || tokens(change).all(|w| {
@@ -823,7 +808,7 @@ impl Engine {
             (basis, previous)
         };
         let motion = previous.expressive_cue?;
-        if Self::withdraws_proposal(&lower) {
+        if Self::withdraws_proposal(lower) {
             return Some(cue(CueReply::Discuss, motion));
         }
         let action_text = if interrupted {

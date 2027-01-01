@@ -1186,10 +1186,10 @@ pub(super) fn next_observer(
     let (question, after) = draft.trim().split_once('?')?;
     let after = after.trim().to_lowercase().replace('’', "'");
     if !after.is_empty()
-        && !(["i don't want ", "i want ", "i'd rather ", "that way "]
+        && (!["i don't want ", "i want ", "i'd rather ", "that way "]
             .iter()
             .any(|prefix| after.starts_with(prefix))
-            && !after
+            || after
                 .trim_end_matches('.')
                 .contains(['.', '?', ';', '!', '\n']))
     {
@@ -1213,7 +1213,7 @@ pub(super) fn next_observer(
     let words = question
         .split(|c: char| !c.is_alphanumeric())
         .collect::<Vec<_>>();
-    let has = |word: &str| words.iter().any(|token| *token == word);
+    let has = |word: &str| words.contains(&word);
     if !["check", "ask", "test", "find", "compare"]
         .iter()
         .any(|word| has(word))

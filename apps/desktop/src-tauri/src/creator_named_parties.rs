@@ -59,7 +59,7 @@ pub(super) fn disclosure_under_discussion(words: &[String]) -> Option<&[String]>
     // An infinitive normally describes a possibility, except when the
     // player explicitly directs the current speaker ("I want you to tell…").
     let infinitive = before.last().is_some_and(|w| w == "to")
-        && !before.iter().rev().nth(1).is_some_and(|w| w == "you");
+        && before.iter().rev().nth(1).is_none_or(|w| w != "you");
     let considering = infinitive
         || before.windows(2).any(|pair| {
             let (left, right) = (pair[0].as_str(), pair[1].as_str());
@@ -440,7 +440,10 @@ fn correction_parties(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri injects window and managed state alongside the existing flat IPC arguments"
+)]
 pub async fn creator_named_parties(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
@@ -455,13 +458,17 @@ pub async fn creator_named_parties(
     draft: String,
 ) -> Result<Option<Parties>, String> {
     creator_named_parties_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        model.inner(),
-        session,
-        scope,
-        revision,
+        VoiceRuntime {
+            label: window.label(),
+            workspace: workspace.inner(),
+            permits: permits.inner(),
+            model: model.inner(),
+        },
+        TurnBinding {
+            session,
+            scope,
+            revision,
+        },
         speaker,
         listeners,
         people,
@@ -471,18 +478,24 @@ pub async fn creator_named_parties(
 }
 
 pub(crate) async fn creator_named_parties_for_player(
-    window_label: &str,
-    workspace: &WorkspaceState,
-    permits: &Arc<Semaphore>,
-    model: &Arc<ModelManager>,
-    session: String,
-    scope: Scope,
-    revision: u64,
+    runtime: VoiceRuntime<'_>,
+    binding: TurnBinding,
     speaker: String,
     listeners: Vec<String>,
     people: Vec<Person>,
     draft: String,
 ) -> Result<Option<Parties>, String> {
+    let VoiceRuntime {
+        label: window_label,
+        workspace,
+        permits,
+        model,
+    } = runtime;
+    let TurnBinding {
+        session,
+        scope,
+        revision,
+    } = binding;
     if people.is_empty()
         || people.len() > 8
         || listeners.len() > 6

@@ -695,7 +695,7 @@ fn counted_contact(sentence: &str) -> Option<String> {
 }
 
 fn positioned_parts(tokens: &[String]) -> Option<String> {
-    let [_, verb, rest @ ..] = &tokens[..] else {
+    let [_, verb, rest @ ..] = tokens else {
         return None;
     };
     let past = contact_verb(verb)?;

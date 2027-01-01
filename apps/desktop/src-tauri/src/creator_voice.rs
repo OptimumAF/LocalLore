@@ -144,7 +144,24 @@ enum ModelIntent {
     Conversation,
 }
 
+pub(crate) struct VoiceRuntime<'a> {
+    pub label: &'a str,
+    pub workspace: &'a WorkspaceState,
+    pub permits: &'a Arc<Semaphore>,
+    pub model: &'a Arc<ModelManager>,
+}
+
+pub(crate) struct TurnBinding {
+    pub session: String,
+    pub scope: Scope,
+    pub revision: u64,
+}
+
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri injects window and managed state alongside the existing flat IPC arguments"
+)]
 pub async fn creator_turn_voice(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
@@ -158,13 +175,17 @@ pub async fn creator_turn_voice(
     brief: Option<bool>,
 ) -> Result<CreatorVoice, String> {
     creator_turn_voice_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        model.inner(),
-        session,
-        scope,
-        revision,
+        VoiceRuntime {
+            label: window.label(),
+            workspace: workspace.inner(),
+            permits: permits.inner(),
+            model: model.inner(),
+        },
+        TurnBinding {
+            session,
+            scope,
+            revision,
+        },
         turn,
         direction,
         brief,
@@ -173,17 +194,23 @@ pub async fn creator_turn_voice(
 }
 
 pub(crate) async fn creator_turn_voice_for_player(
-    label: &str,
-    workspace: &WorkspaceState,
-    permits: &Arc<Semaphore>,
-    model: &Arc<ModelManager>,
-    session: String,
-    scope: Scope,
-    revision: u64,
+    runtime: VoiceRuntime<'_>,
+    binding: TurnBinding,
     turn: String,
     direction: Option<String>,
     brief: Option<bool>,
 ) -> Result<CreatorVoice, String> {
+    let VoiceRuntime {
+        label,
+        workspace,
+        permits,
+        model,
+    } = runtime;
+    let TurnBinding {
+        session,
+        scope,
+        revision,
+    } = binding;
     let epoch = workspace.lease.capture(label)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
@@ -974,7 +1001,10 @@ pub(crate) async fn creator_turn_voice_for_player(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri injects window and managed state alongside the existing flat IPC arguments"
+)]
 pub async fn creator_turn_interpret(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
@@ -988,13 +1018,17 @@ pub async fn creator_turn_interpret(
     listeners: Option<Vec<String>>,
 ) -> Result<CreatorInterpretation, String> {
     creator_turn_interpret_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        model.inner(),
-        session,
-        scope,
-        revision,
+        VoiceRuntime {
+            label: window.label(),
+            workspace: workspace.inner(),
+            permits: permits.inner(),
+            model: model.inner(),
+        },
+        TurnBinding {
+            session,
+            scope,
+            revision,
+        },
         speaker,
         draft,
         listeners,
@@ -1003,17 +1037,23 @@ pub async fn creator_turn_interpret(
 }
 
 pub(crate) async fn creator_turn_interpret_for_player(
-    label: &str,
-    workspace: &WorkspaceState,
-    permits: &Arc<Semaphore>,
-    model: &Arc<ModelManager>,
-    session: String,
-    scope: Scope,
-    revision: u64,
+    runtime: VoiceRuntime<'_>,
+    binding: TurnBinding,
     speaker: String,
     draft: String,
     listeners: Option<Vec<String>>,
 ) -> Result<CreatorInterpretation, String> {
+    let VoiceRuntime {
+        label,
+        workspace,
+        permits,
+        model,
+    } = runtime;
+    let TurnBinding {
+        session,
+        scope,
+        revision,
+    } = binding;
     let fallback = |reason| CreatorInterpretation::AuthoredFallback { reason };
     let epoch = workspace.lease.capture(label)?;
     let host = workspace.get(epoch).await?;
@@ -2939,13 +2979,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }),
                 ).map(|effect| effect.title);
                 if let Some(answer) = personal_voice::scheduled_arrival_answer(
-                    &scene, &draft, &profile, |request| attempt.generate(request), &checked,
+                    &scene, &draft, &profile, |request| attempt.generate(request), checked,
                 ) {
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
                 if surface_question {
                     let answer = choice_question::surface_answer(
-                        &scene, &draft, &profile, |request| attempt.generate(request), &checked,
+                        &scene, &draft, &profile, |request| attempt.generate(request), checked,
                     );
                     // A failed reply must not commit the proposed trial that
                     // this read-only question displaced.
@@ -2955,7 +2995,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 if inspection.is_none() {
                     if let Some(answer) = choice_question::personal_options(
-                        &scene, &draft, &profile, |r| attempt.generate(r), &checked,
+                        &scene, &draft, &profile, |r| attempt.generate(r), checked,
                     ) {
                         return if current() { answer } else { fallback(Fallback::Stale) };
                     }

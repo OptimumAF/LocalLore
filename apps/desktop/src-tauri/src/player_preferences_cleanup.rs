@@ -457,7 +457,7 @@ pub(super) fn catalog_identity(path: &Path) -> Result<[u64; 2], &'static str> {
         if index == 0 || info.dwFileAttributes & 0x400 != 0 {
             return Err("CatalogIdentity");
         }
-        return Ok([u64::from(info.dwVolumeSerialNumber), index]);
+        Ok([u64::from(info.dwVolumeSerialNumber), index])
     }
     #[cfg(unix)]
     {

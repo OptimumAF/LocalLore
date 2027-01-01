@@ -3417,7 +3417,7 @@ impl Engine {
         }
         let asks_terms = terms.iter().any(|w| matches!(w.as_str(),
             "agree" | "agreed" | "promise" | "promised" | "volunteer" | "volunteered" | "accept" | "accepted"));
-        if !asks_terms && !has("done") && !(has("do") && has("actually")) {
+        if !(asks_terms || has("done") || (has("do") && has("actually"))) {
             return None;
         }
         // Only the grammatical subject of this question. A helper named
@@ -4224,7 +4224,7 @@ impl Engine {
                 .then(|| rest.trim().strip_prefix("but ").unwrap_or(rest.trim()))
         }).unwrap_or(text);
         let order = match text.split_once(',') {
-            Some((order, tag)) if matches!(tag.trim().split_whitespace().collect::<Vec<_>>().as_slice(),
+            Some((order, tag)) if matches!(tag.split_whitespace().collect::<Vec<_>>().as_slice(),
                 ["is", "that", "clear?" | "understood?"]) => order.trim(),
             Some(_) => return false,
             None => text,
@@ -4705,7 +4705,7 @@ impl Engine {
         }
         let input = work_terms(draft);
         let task = work_terms(&role.player_task);
-        let Some((first, rest)) = input.split_first() else { return None; };
+        let (first, rest) = input.split_first()?;
         if first != "i" || task.len() < 2 || !rest.starts_with(&task)
             || Self::blocked_pair_terms(rest) || rest.iter().any(|word| word == "give")
         {
@@ -7486,7 +7486,7 @@ fn recall(
             // The helper may repeat their own exact performance or still
             // current agreement. A bystander’s quotation or any embellished
             // account must still pass the attribution checks below.
-            if v.step == "decline" && v.recipient.is_some() && v.speaker == v.helper
+            let witnessed_decline = v.step == "decline" && v.recipient.is_some() && v.speaker == v.helper
                 && engine.state.actors.get(speaker).is_some_and(|a| a.name == v.helper)
                 && normalized(&v.answer).trim_end_matches(['.', '!'])
                     .strip_prefix("i won't ") == Some(normalized(&v.helper_task).as_str())
@@ -7494,10 +7494,8 @@ fn recall(
                     .or_else(|| l.trim_end_matches(['.', '!']).strip_prefix("i did not "))
                     .is_some_and(|job| job == normalized(&v.helper_task))
                 && engine.division_history().find(|(r, _)| r.origin == v.origin)
-                    .is_some_and(|(r, witnesses)| r.source == id && audience.is_subset(witnesses))
-            {
-                true
-            } else if (v.step == "perform" || (v.step == "accept" && v.condition.is_none()
+                    .is_some_and(|(r, witnesses)| r.source == id && audience.is_subset(witnesses));
+            if witnessed_decline || ((v.step == "perform" || (v.step == "accept" && v.condition.is_none()
                 && v.relay.is_none() && !v.player_task.is_empty()
                 && engine.division_history().find(|(r, _)| r.origin == v.origin)
                     .is_some_and(|(r, _)| r.source == id)))
@@ -7511,7 +7509,7 @@ fn recall(
                                 && matches!(event.outcome(), Effect::Said(said)
                                     if said.speaker == speaker && said.text == line)
                         })
-                })
+                }))
             {
                 true
             } else if line.contains(&v.answer) {

@@ -247,7 +247,7 @@ fn offered_idea<'a>(
         format!("Is the visitor asking you to share a suggestion with a listener now (idea), report something you saw (memory), or neither (other)? A plan is an idea. Never share if told to wait. Visitor: {}", json!(draft)),
         "decision", &["idea", "memory", "other"], 16, generate,
     )?;
-    (kind == "idea").then(|| (listener.as_str(), topic))
+    (kind == "idea").then_some((listener.as_str(), topic))
 }
 
 pub(super) fn speak(
@@ -318,12 +318,10 @@ pub(super) fn speak(
     let question_schema = if let Some(ask) = &offered {
         // The companion can leave room for the listener to decline.
         json!({"enum":[format!("{ask}?"), format!("{ask}, if you feel like choosing?")]})
+    } else if let Some(prefix) = &modal {
+        json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
     } else {
-        if let Some(prefix) = &modal {
-            json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
-        } else {
-            json!({"type":"string","maxLength":160})
-        }
+        json!({"type":"string","maxLength":160})
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});

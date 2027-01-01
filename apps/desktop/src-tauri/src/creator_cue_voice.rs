@@ -411,14 +411,14 @@ fn rehearsal_voice(
 // unfamiliar action as a writing prompt. The witnessed part is not sampled.
 fn react_to_move(
     scene: &locallore::host::creator_voice::WayfindingScene,
-    speaker: &str,
-    style: &str,
-    room: &str,
-    prior: Option<&str>,
     cue: &ExpressiveCue,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    let speaker = scene.speaker.as_str();
+    let room = scene.here.as_str();
+    let prior = scene.last_shared_movement.as_deref();
+    let style = scene.disposition.as_str();
     let motion = &cue.motion;
     let evidence = format!("I saw you {motion}.");
     let question = draft.rsplit(['.', '!', ';', '\n']).next()?.trim();
@@ -696,8 +696,6 @@ pub(super) fn respond(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let speaker = scene.speaker.as_str();
-    let room = scene.here.as_str();
-    let prior = scene.last_shared_movement.as_deref();
     let style = scene.disposition.as_str();
     let respond = |line: &str| {
         format!(
@@ -734,7 +732,7 @@ pub(super) fn respond(
                 return Some(respond(&line));
             }
         }
-        return react_to_move(scene, speaker, style, room, prior, cue, draft, &mut generate)
+        return react_to_move(scene, cue, draft, &mut generate)
             .map(|s| respond(&s));
     }
     if let Some(invitation) = cue.invitation(draft) {

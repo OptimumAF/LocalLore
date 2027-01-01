@@ -1569,7 +1569,7 @@ pub(super) fn pointed_possession(
     let plain = line.to_lowercase().replace('’', "'");
     let said = tokens(&plain).collect::<Vec<_>>();
     if !said.windows(topic.len()).any(|p|p == topic) || line.contains(['?', ';', ':', '!'])
-        || scene.unsupported_object(draft, &line).is_some()
+        || scene.unsupported_object(draft, line).is_some()
         || said.len() > 15 {
         return None;
     }
@@ -1729,9 +1729,9 @@ pub(super) fn observed_detail(
         }
         _ => false,
     };
-    if !placement && !words.iter().any(|w| matches!(*w, "use" | "using"))
-        && !(matches!(words.last(), Some(&"with" | &"from"))
-            && words.iter().any(|w| salient(w) && evidence.contains(w)))
+    if !(placement || words.iter().any(|w| matches!(*w, "use" | "using"))
+        || (matches!(words.last(), Some(&"with" | &"from"))
+            && words.iter().any(|w| salient(w) && evidence.contains(w))))
     {
         return None;
     }
@@ -2443,9 +2443,9 @@ pub(super) fn opening_event(
         || line.contains(['?', ':', ';'])
         || actor && reply.first() != Some(&answer.as_str())
         || !actor && !reply.ends_with(&["at", answer.as_str()])
-        || !(actor && reply.len() == 1) && !anchors
+        || !(actor && reply.len() == 1 || anchors
             .iter()
-            .any(|a| reply.iter().any(|w| inflected(w, a)))
+            .any(|a| reply.iter().any(|w| inflected(w, a))))
         || reply.iter().any(|w| {
             !connective(w) && !tokens(&plain).any(|v| v == *w) && !anchors.iter().any(|a| w == a)
         })
@@ -2861,9 +2861,9 @@ pub(super) fn review_answer(
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
         if line.eq_ignore_ascii_case(ask) || terms.len() > 21
-            || scene.assigns_self_as_other(&line)
-            || super::spoken_question::names_another_place(scene, draft, &line)
-            || scene.unsupported_object(draft, &line).is_some()
+            || scene.assigns_self_as_other(line)
+            || super::spoken_question::names_another_place(scene, draft, line)
+            || scene.unsupported_object(draft, line).is_some()
             || terms.iter().any(|w|matches!(*w,"timeline"|"confirmed"|"checked"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
         {continue;}
         // Future tense is appropriate for a schedule, but never make

@@ -764,7 +764,7 @@ pub(super) fn initial_overlap(
     let opening = scene.opening_evidence.as_deref()?;
     // If the setting actually places the player in that moment,
     // leave it to the normal witness path.
-    if context.split_whitespace().skip(1).next().is_none_or(|action|
+    if context.split_whitespace().nth(1).is_none_or(|action|
         opening.to_lowercase().contains(&action.to_lowercase()))
     {
         return None;
@@ -1933,125 +1933,6 @@ pub(super) fn named_account(
     Some((format!("Open scene: {wire}"), source))
 }
 
-#[cfg(test)]
-mod named_account_tests {
-    use super::*;
-    use locallore::engine::NamedDutyAccount;
-
-    #[test]
-    fn comparison_keeps_the_players_choice_and_does_not_let_the_model_pick_evidence() {
-        let account = locallore::engine::AccountComparison {
-            title: "Player judgment",
-            lines: ["You trust Jo.".into(), "You're going with Jo.".into()],
-            sources: vec![4, 7],
-        };
-        let draft = "On second thought, I believe Jo.";
-        let (text, source) = compare_accounts(&account, "Mira", draft, |request| {
-            assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
-            Ok(r#"{"answer":"1"}"#.to_owned())
-        }).unwrap();
-        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
-        assert_eq!(wire["line"], account.lines[1]);
-        assert_eq!(wire["original"], draft);
-        assert_eq!(source, Some(4));
-        assert_eq!(wire["division"], json!({"step":"compare_accounts","source":4}));
-        for bad in ["{}", r#"{"answer":"Jo"}"#, r#"{"answer":"2"}"#] {
-            assert!(compare_accounts(&account, "Mira", draft, |_| Ok(bad.into())).is_none());
-        }
-    }
-
-    #[test]
-    fn named_account_limits_unconfirmed_answers_to_engine_choices() {
-        let lines = ["I can’t confirm that turn.".to_owned(), "I don’t know which way.".to_owned()];
-        let account = NamedDutyAccount {
-            helper: "Inez Vale".into(),
-            asks_terms: false,
-            specific_action: true,
-            receipt: None,
-            unconfirmed: Some(lines.clone()),
-            alternatives: None,
-            witnessed: false,
-        };
-        let draft = "Which way did Inez turn the map?";
-        for (index, expected) in lines.iter().enumerate() {
-            let (text, source) = named_account(&account, "Jo", draft, |request| {
-                assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
-                Ok(json!({"answer": index.to_string()}).to_string())
-            })
-            .unwrap();
-            assert_eq!(source, None);
-            let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
-            assert_eq!(wire["original"], draft);
-            assert_eq!(wire["line"].as_str(), Some(expected.as_str()));
-            assert_eq!(wire["division"], json!({"step":"named_account","source":null}));
-        }
-        for raw in [r#"{"answer":"I saw her turn it to the left."}"#, r#"{"answer":"2"}"#, "{}"] {
-            assert!(named_account(&account, "Jo", draft, |_| Ok(raw.into())).is_none());
-        }
-    }
-
-    #[test]
-    fn named_account_acknowledges_a_report_then_attributes_the_follow_up() {
-        let report = "Inez told me she turned the map toward me.";
-        let mut account = NamedDutyAccount {
-            helper: "Inez Vale".into(),
-            asks_terms: false,
-            specific_action: true,
-            receipt: None,
-            unconfirmed: None,
-            alternatives: Some(["Thanks for telling me.".into(), "That’s news to me.".into()]),
-            witnessed: false,
-        };
-        let (text, source) = named_account(&account, "Jo", report, |_| Ok(r#"{"answer":"0"}"#.into())).unwrap();
-        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
-        assert_eq!(source, None);
-        assert_eq!(wire["original"], report);
-        assert_eq!(wire["line"], "Thanks for telling me.");
-        assert_eq!(wire["division"], json!({"step":"named_account","source":null}));
-
-        // A linked report must never enter the legacy helper quotation prompt.
-        account.receipt = Some((47, report.into()));
-        let lines = [
-            "You told me. I didn’t see it.".to_owned(),
-            "I only have your word for it.".to_owned(),
-        ];
-        account.alternatives = Some(lines.clone());
-        for (index, expected) in lines.iter().enumerate() {
-            let (text, source) = named_account(&account, "Jo", "How do you know?", |request| {
-                assert!(!request.prompt.contains(report));
-                assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
-                Ok(json!({"answer": index.to_string()}).to_string())
-            }).unwrap();
-            let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
-            assert_eq!(source, Some(47));
-            assert_eq!(wire["line"].as_str(), Some(expected.as_str()));
-            assert_eq!(wire["division"], json!({"step":"named_account","source":47}));
-        }
-        for raw in [r#"{"voice":"witness"}"#, r#"{"answer":"I saw that."}"#, r#"{"answer":"-1"}"#] {
-            assert!(named_account(&account, "Jo", "How do you know?", |_| Ok(raw.into())).is_none());
-        }
-    }
-
-    #[test]
-    fn named_account_keeps_witnessed_words_and_source() {
-        let account = NamedDutyAccount {
-            helper: "Inez Vale".into(),
-            asks_terms: false,
-            specific_action: true,
-            receipt: Some((29, "I turned the map toward the door.".into())),
-            unconfirmed: None,
-            alternatives: None,
-            witnessed: false,
-        };
-        let draft = "Which way did Inez turn the map?";
-        let (text, source) = named_account(&account, "Jo", draft, |_| Ok(json!({"voice":"quote"}).to_string())).unwrap();
-        assert_eq!(source, Some(29));
-        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
-        assert_eq!(wire["line"], "Inez Vale said, “I turned the map toward the door.”");
-        assert_eq!(wire["division"], json!({"step":"named_account","source":29}));
-    }
-}
-
 /// Asking whether a question arrived is not an invitation to answer it.
 /// Match the person in the room, but use only this listener's receipts.
 pub(super) fn question_receipt(
@@ -2348,8 +2229,10 @@ pub(super) fn answer_record(
     let about_delivery = adjacent || waiting && has("you") && (has("ask") || has("asked"))
         && ask_model(format!("You are {}. You asked {} this exact question: {}. Their answer is pending. The player now says {}. Choose delivery for recalling your question, other for a different topic, a new request, or a claim the job is done.", scene.speaker, recipient, json!(role.answer), json!(draft)), "intent", &["delivery","other"], 14, &mut generate)
             .as_deref() == Some("delivery");
-    if !explicit && !about_delivery {
-        if !related || ask_model(format!("The visitor asks {} of {}. Is this about the recipient {}'s decision on {}? Choose decision only for a request to recall the recipient's answer. Choose other for the helper's question, a new job, a deed, or another topic.",json!(draft),scene.speaker,recipient,json!(role.helper_task)), "intent", &["decision","other"], 12, &mut generate)?.as_str() != "decision" {return None;}
+    if !explicit && !about_delivery
+        && (!related || ask_model(format!("The visitor asks {} of {}. Is this about the recipient {}'s decision on {}? Choose decision only for a request to recall the recipient's answer. Choose other for the helper's question, a new job, a deed, or another topic.",json!(draft),scene.speaker,recipient,json!(role.helper_task)), "intent", &["decision","other"], 12, &mut generate)?.as_str() != "decision")
+    {
+        return None;
     }
     let options = if own {
         vec![format!("I said, “{}”", role.answer), format!("My words were “{}”", role.answer)]
@@ -2618,7 +2501,7 @@ pub(super) fn private_work_account(
 ) -> Option<CreatorInterpretation> {
     let role = scene.division.as_ref()?;
     let q = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
-    let terms = named_parties::tokens(&q);
+    let terms = named_parties::tokens(q);
     if terms.len() > 12 || !terms.iter().any(|term| matches!(
         term.as_str(), "did" | "told" | "said" | "was" | "answered"
     )) {
@@ -3088,7 +2971,7 @@ fn blocked_terms(
 ) -> Option<CreatorInterpretation> {
     let (owner, item) = scene.shared_permission_block.as_ref()?;
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
-    let words = named_parties::tokens(&question);
+    let words = named_parties::tokens(question);
     if words.len() > 14 || !words.iter().any(|w| w == "you")
         || !words.iter().any(|w| matches!(w.as_str(), "did" | "have" | "had"))
         || !words.iter().any(|w| matches!(w.as_str(),
@@ -3780,12 +3663,12 @@ pub(super) fn personal_interruption(
         return None;
     }
     let question = super::opening_question::question_for_speaker(&scene.speaker, draft)?;
-    let words = named_parties::tokens(&question);
+    let words = named_parties::tokens(question);
     if words.len() < 5 || progress_question(&words) || !matches!(words.first()?.as_str(), "who" | "why" | "how" | "what" | "which" | "where")
         || !words.iter().any(|s| matches!(s.as_str(), "you" | "your"))
         || words.iter().any(|s| matches!(s.as_str(), "we" | "us" | "me" | "i" | "our" | "that" | "this"
             | "agree" | "agreed" | "promise" | "promised" | "see" | "hear" | "tell" | "say"))
-        || shares_subject(&question, &role.helper_task) || shares_subject(&question, &role.player_task)
+        || shares_subject(question, &role.helper_task) || shares_subject(question, &role.player_task)
     {
         return None;
     }
@@ -4472,7 +4355,7 @@ pub(super) fn recall_aside(
         let prompt = format!("Your friend asks what they told you in confidence. You heard them say {}. Remind them of these exact words, beginning with You. One sentence. Do not add to their words.", json!(subject));
         let line = utter(prompt, &mut generate)?;
         let spoken = named_parties::tokens(&line);
-        if !spoken.first().is_some_and(|word| word == "you")
+        if spoken.first().is_none_or(|word| word != "you")
             || !spoken.ends_with(&named_parties::tokens(&subject))
         {
             return None;
@@ -6087,4 +5970,123 @@ fn interpret_plan(
         });
     }
     None
+}
+
+#[cfg(test)]
+mod named_account_tests {
+    use super::*;
+    use locallore::engine::NamedDutyAccount;
+
+    #[test]
+    fn comparison_keeps_the_players_choice_and_does_not_let_the_model_pick_evidence() {
+        let account = locallore::engine::AccountComparison {
+            title: "Player judgment",
+            lines: ["You trust Jo.".into(), "You're going with Jo.".into()],
+            sources: vec![4, 7],
+        };
+        let draft = "On second thought, I believe Jo.";
+        let (text, source) = compare_accounts(&account, "Mira", draft, |request| {
+            assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
+            Ok(r#"{"answer":"1"}"#.to_owned())
+        }).unwrap();
+        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+        assert_eq!(wire["line"], account.lines[1]);
+        assert_eq!(wire["original"], draft);
+        assert_eq!(source, Some(4));
+        assert_eq!(wire["division"], json!({"step":"compare_accounts","source":4}));
+        for bad in ["{}", r#"{"answer":"Jo"}"#, r#"{"answer":"2"}"#] {
+            assert!(compare_accounts(&account, "Mira", draft, |_| Ok(bad.into())).is_none());
+        }
+    }
+
+    #[test]
+    fn named_account_limits_unconfirmed_answers_to_engine_choices() {
+        let lines = ["I can’t confirm that turn.".to_owned(), "I don’t know which way.".to_owned()];
+        let account = NamedDutyAccount {
+            helper: "Inez Vale".into(),
+            asks_terms: false,
+            specific_action: true,
+            receipt: None,
+            unconfirmed: Some(lines.clone()),
+            alternatives: None,
+            witnessed: false,
+        };
+        let draft = "Which way did Inez turn the map?";
+        for (index, expected) in lines.iter().enumerate() {
+            let (text, source) = named_account(&account, "Jo", draft, |request| {
+                assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
+                Ok(json!({"answer": index.to_string()}).to_string())
+            })
+            .unwrap();
+            assert_eq!(source, None);
+            let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+            assert_eq!(wire["original"], draft);
+            assert_eq!(wire["line"].as_str(), Some(expected.as_str()));
+            assert_eq!(wire["division"], json!({"step":"named_account","source":null}));
+        }
+        for raw in [r#"{"answer":"I saw her turn it to the left."}"#, r#"{"answer":"2"}"#, "{}"] {
+            assert!(named_account(&account, "Jo", draft, |_| Ok(raw.into())).is_none());
+        }
+    }
+
+    #[test]
+    fn named_account_acknowledges_a_report_then_attributes_the_follow_up() {
+        let report = "Inez told me she turned the map toward me.";
+        let mut account = NamedDutyAccount {
+            helper: "Inez Vale".into(),
+            asks_terms: false,
+            specific_action: true,
+            receipt: None,
+            unconfirmed: None,
+            alternatives: Some(["Thanks for telling me.".into(), "That’s news to me.".into()]),
+            witnessed: false,
+        };
+        let (text, source) = named_account(&account, "Jo", report, |_| Ok(r#"{"answer":"0"}"#.into())).unwrap();
+        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+        assert_eq!(source, None);
+        assert_eq!(wire["original"], report);
+        assert_eq!(wire["line"], "Thanks for telling me.");
+        assert_eq!(wire["division"], json!({"step":"named_account","source":null}));
+
+        // A linked report must never enter the legacy helper quotation prompt.
+        account.receipt = Some((47, report.into()));
+        let lines = [
+            "You told me. I didn’t see it.".to_owned(),
+            "I only have your word for it.".to_owned(),
+        ];
+        account.alternatives = Some(lines.clone());
+        for (index, expected) in lines.iter().enumerate() {
+            let (text, source) = named_account(&account, "Jo", "How do you know?", |request| {
+                assert!(!request.prompt.contains(report));
+                assert_eq!(request.schema.unwrap()["properties"]["answer"]["enum"], json!(["0", "1"]));
+                Ok(json!({"answer": index.to_string()}).to_string())
+            }).unwrap();
+            let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+            assert_eq!(source, Some(47));
+            assert_eq!(wire["line"].as_str(), Some(expected.as_str()));
+            assert_eq!(wire["division"], json!({"step":"named_account","source":47}));
+        }
+        for raw in [r#"{"voice":"witness"}"#, r#"{"answer":"I saw that."}"#, r#"{"answer":"-1"}"#] {
+            assert!(named_account(&account, "Jo", "How do you know?", |_| Ok(raw.into())).is_none());
+        }
+    }
+
+    #[test]
+    fn named_account_keeps_witnessed_words_and_source() {
+        let account = NamedDutyAccount {
+            helper: "Inez Vale".into(),
+            asks_terms: false,
+            specific_action: true,
+            receipt: Some((29, "I turned the map toward the door.".into())),
+            unconfirmed: None,
+            alternatives: None,
+            witnessed: false,
+        };
+        let draft = "Which way did Inez turn the map?";
+        let (text, source) = named_account(&account, "Jo", draft, |_| Ok(json!({"voice":"quote"}).to_string())).unwrap();
+        assert_eq!(source, Some(29));
+        let wire: Value = serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+        assert_eq!(wire["line"], "Inez Vale said, “I turned the map toward the door.”");
+        assert_eq!(wire["division"], json!({"step":"named_account","source":29}));
+    }
 }

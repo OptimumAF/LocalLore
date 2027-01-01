@@ -14,8 +14,8 @@ enum View {
     NewSketch,
     Comparison,
     RecallSketch,
-    NoView,
-    ProposedView,
+    Unavailable,
+    ProposedComparison,
     AskPurpose,
     Sightline,
 }
@@ -138,7 +138,7 @@ fn recalled_drawing(engine: &Engine, speaker: &str) -> (View, String) {
             return (View::RecallSketch, subject);
         }
     }
-    (View::NoView, String::new())
+    (View::Unavailable, String::new())
 }
 
 // A drawing is a representation of the visitor's account, not evidence
@@ -160,7 +160,7 @@ fn sketch_topic(engine: &Engine, speaker: &str, draft: &str) -> Option<(View, St
     {
         let (plan, _) = draft.split_once(',')?;
         let subject = drawing_subject(plan.split_once(' ')?.1, speaker)?;
-        return Some((View::ProposedView, subject));
+        return Some((View::ProposedComparison, subject));
     }
     let comparison = !draft.contains(['?', ';', '!', '"', '“', '\n'])
         && query.len() >= 3
@@ -429,7 +429,7 @@ fn grounded(text: &str, lead: &Lead<'_>) -> bool {
     }) {
         return false;
     }
-    if lead.view == View::NoView {
+    if lead.view == View::Unavailable {
         let terms = prose_words(text);
         return text.ends_with('?')
             && terms.len() <= 16
@@ -455,7 +455,7 @@ fn grounded(text: &str, lead: &Lead<'_>) -> bool {
                 )
             });
     }
-    if lead.view == View::ProposedView {
+    if lead.view == View::ProposedComparison {
         let terms = prose_words(text);
         return text.ends_with('?')
             && terms.len() <= 20
@@ -616,9 +616,9 @@ pub(crate) fn execute(
                 } else {
                     format!("In one short question starting What, ask about their plans for the {}. Use the word {}.", lead.topic, lead.topic)
                 }
-            } else if lead.view == View::NoView {
+            } else if lead.view == View::Unavailable {
                 "The visitor asks what they showed you. You don't know. Ask them to show you what they mean. Begin with Could you.".into()
-            } else if lead.view == View::ProposedView {
+            } else if lead.view == View::ProposedComparison {
                 format!("If a visitor makes a sketch of a {}, could you compare it? Ask to see the sketch beside the original {}. Ask a single question starting with Could.",lead.topic,lead.topic)
             } else if lead.view == View::RecallSketch {
                 format!("Respond to your friend. They showed you their sketch of the {}. What did they show you? Use the word sketch and the word {}. Start with You showed me. Keep it short.",lead.topic,lead.topic)

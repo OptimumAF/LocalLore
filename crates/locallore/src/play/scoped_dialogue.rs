@@ -288,7 +288,8 @@ fn reported_account<'a>(
                 .trim();
             let statement = quote.strip_suffix('.').unwrap_or(quote);
             if quote.len() > 200
-                || (statement.contains('.') && !turn.play().is_some_and(|p| p.prompt_version == lead::VERSION))
+                || (statement.contains('.')
+                    && turn.play().is_none_or(|p| p.prompt_version != lead::VERSION))
                 || quote.contains(['?', '!', ';', '\n', '"', '“', '”'])
             {
                 return None;

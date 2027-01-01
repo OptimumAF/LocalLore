@@ -275,7 +275,7 @@ pub(super) fn own_response(
         }).ok()?;
         let Ok(response) = serde_json::from_str::<Value>(&raw) else { continue };
         let Some(line) = response["reply"].as_str() else { continue };
-        if locallore::engine::Engine::matches_imitation(&line, deed.as_deref()) {
+        if locallore::engine::Engine::matches_imitation(line, deed.as_deref()) {
             let wire = json!({"act":"respond","line":line,"original":draft,"imitation_source":source});
             return Some((format!("Open scene: {wire}"), *source));
         }
@@ -614,15 +614,12 @@ pub(super) fn signal_answer(
         })
         .is_some_and(|at| {
             let object = &words[at + 1..];
-            let subject = object
-                .iter()
-                .skip_while(|s| {
-                    matches!(
-                        s.as_str(),
-                        "the" | "our" | "that" | "this" | "spoken" | "old" | "special"
-                    )
-                })
-                .next();
+            let subject = object.iter().find(|s| {
+                !matches!(
+                    s.as_str(),
+                    "the" | "our" | "that" | "this" | "spoken" | "old" | "special"
+                )
+            });
             subject.is_some_and(|s| matches!(s.as_str(), "cue" | "signal" | "word" | "phrase"))
         });
     let (label, options) = if previous.is_some()

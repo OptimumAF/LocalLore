@@ -338,7 +338,7 @@ pub(crate) async fn memory_inspection_for_player(
     request: String,
 ) -> Result<Value, String> {
     let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
-    read_current(&workspace, epoch, &action, &request).await
+    read_current(workspace, epoch, &action, &request).await
 }
 
 #[cfg(test)]

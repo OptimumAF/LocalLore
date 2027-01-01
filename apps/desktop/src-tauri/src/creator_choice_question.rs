@@ -586,7 +586,7 @@ fn open_floor(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let q = opening_question::question_for_speaker(&scene.speaker, draft)?;
-    let terms = named_parties::tokens(&q);
+    let terms = named_parties::tokens(q);
     if !terms.iter().any(|w| w == "you")
         || !terms.iter().any(|w| matches!(w.as_str(), "like" | "want" | "feel" | "care"))
         || terms.iter().any(|w| w == "or")

@@ -259,13 +259,17 @@ fn rehearsal_voice(
     if !considering && !previous.is_empty() && !question.contains('?') && !practical {
         // A short go-ahead has a new purpose. The player made the
         // movement. Respond to it rather than predicting it again.
-        let fact = format!("Earlier idea: {previous}. Now the visitor actually does this: {motion}.");
+        let fact =
+            format!("Earlier idea: {previous}. Now the visitor actually does this: {motion}.");
         let direction = "Ask if they could adjust one visible detail to help you compare. Mention the body part or object, use you for the visitor, and leave the choice to them.";
         if let Some(line) = free_voice::follow(speaker, style, &fact, direction, generate) {
             let words = super::named_parties::tokens(&line);
-            if !words.iter().any(|w| matches!(w.as_str(), "my" | "their" | "visitor"))
-                && super::named_parties::tokens(motion).iter().any(|w|
-                    w.len() > 3 && w != "your" && words.contains(w))
+            if !words
+                .iter()
+                .any(|w| matches!(w.as_str(), "my" | "their" | "visitor"))
+                && super::named_parties::tokens(motion)
+                    .iter()
+                    .any(|w| w.len() > 3 && w != "your" && words.contains(w))
             {
                 return Some(line);
             }
@@ -352,9 +356,13 @@ fn rehearsal_voice(
                 let target = super::named_parties::tokens(subject);
                 let anchored = |text: &str| {
                     let words = super::named_parties::tokens(text);
-                    target.iter().any(|t| t.len() >= 3
-                        && !matches!(t.as_str(), "the" | "your" | "our" | "this" | "that")
-                        && words.iter().any(|w| w.trim_end_matches('s') == t.trim_end_matches('s')))
+                    target.iter().any(|t| {
+                        t.len() >= 3
+                            && !matches!(t.as_str(), "the" | "your" | "our" | "this" | "that")
+                            && words
+                                .iter()
+                                .any(|w| w.trim_end_matches('s') == t.trim_end_matches('s'))
+                    })
                 };
                 let practical = format!(
                     "You are {speaker} in {room}. {style} The visitor asks {}. If they {}, what would change about {subject}? Mention {subject}. Offer one specific advantage or drawback to check. Speak directly to the visitor in one short sentence using might or could.",
@@ -411,14 +419,14 @@ fn rehearsal_voice(
 // unfamiliar action as a writing prompt. The witnessed part is not sampled.
 fn react_to_move(
     scene: &locallore::host::creator_voice::WayfindingScene,
-    speaker: &str,
-    style: &str,
-    room: &str,
-    prior: Option<&str>,
     cue: &ExpressiveCue,
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
+    let speaker = scene.speaker.as_str();
+    let room = scene.here.as_str();
+    let prior = scene.last_shared_movement.as_deref();
+    let style = scene.disposition.as_str();
     let motion = &cue.motion;
     let evidence = format!("I saw you {motion}.");
     let question = draft.rsplit(['.', '!', ';', '\n']).next()?.trim();
@@ -696,8 +704,6 @@ pub(super) fn respond(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let speaker = scene.speaker.as_str();
-    let room = scene.here.as_str();
-    let prior = scene.last_shared_movement.as_deref();
     let style = scene.disposition.as_str();
     let respond = |line: &str| {
         format!(
@@ -719,23 +725,29 @@ pub(super) fn respond(
         )
     {
         if matches!(cue.reply, CueReply::React) {
-            if let Some(line) = super::opening_question::assess_change(scene, draft, &mut generate) {
+            if let Some(line) = super::opening_question::assess_change(scene, draft, &mut generate)
+            {
                 return Some(respond(&line));
             }
             if let Some((_, question)) = draft.trim().rsplit_once(['.', '!', ';', '\n']) {
-                if let Some(line) = super::spoken_question::unverified_count(scene, draft, question, &mut generate) {
+                if let Some(line) =
+                    super::spoken_question::unverified_count(scene, draft, question, &mut generate)
+                {
                     return Some(respond(&line));
                 }
-                if let Some(line) = super::open_scene::recommend(scene, draft, question, &mut generate) {
+                if let Some(line) =
+                    super::open_scene::recommend(scene, draft, question, &mut generate)
+                {
                     return Some(respond(format!("{stage} {line}").trim()));
                 }
             }
-            if let Some(line) = super::spoken_question::check_perception(scene, draft, &cue.motion, &mut generate) {
+            if let Some(line) =
+                super::spoken_question::check_perception(scene, draft, &cue.motion, &mut generate)
+            {
                 return Some(respond(&line));
             }
         }
-        return react_to_move(scene, speaker, style, room, prior, cue, draft, &mut generate)
-            .map(|s| respond(&s));
+        return react_to_move(scene, cue, draft, &mut generate).map(|s| respond(&s));
     }
     if let Some(invitation) = cue.invitation(draft) {
         // Addressing someone by name shouldn't make them sing their own
@@ -818,8 +830,9 @@ pub(super) fn respond(
                     format!("Change this sentence into its negative. Keep every detail. I saw you {image}."),
                 ];
                 for prompt in prompts {
-                    if let Some(line) = free_voice::spoken_reply(speaker, draft, prompt, &mut generate)
-                        .filter(|s| cue.denies_seeing_proposal(s))
+                    if let Some(line) =
+                        free_voice::spoken_reply(speaker, draft, prompt, &mut generate)
+                            .filter(|s| cue.denies_seeing_proposal(s))
                     {
                         return Some(respond(&line));
                     }

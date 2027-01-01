@@ -27,30 +27,64 @@ pub(super) fn consider_method(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let aim = WayfindingScene::stated_outcome(draft)?;
-    let offer = draft.trim().get(aim.len()..)?.trim_start_matches(['.', '!', ';', ' ', '\n']);
-    if offer.strip_suffix('?')?.contains(['?', '.', '!', ';', '\n']) {
+    let offer = draft
+        .trim()
+        .get(aim.len()..)?
+        .trim_start_matches(['.', '!', ';', ' ', '\n']);
+    if offer
+        .strip_suffix('?')?
+        .contains(['?', '.', '!', ';', '\n'])
+    {
         return None;
     }
     let kind = super::division::ask_model(
         format!("Visitor says {}. Is the question suggesting a possible method for this goal (proposal), or asking for action now, checking facts, offering an agreement or describing something done (other)?", json!(draft)),
         "kind", &["proposal", "other"], 16, generate,
     )?;
-    if kind != "proposal" { return None; }
+    if kind != "proposal" {
+        return None;
+    }
     let anchors = super::named_parties::tokens(offer);
     let grounded = |line: &str| {
         let words = super::named_parties::tokens(line);
-        anchors.iter().any(|x| x.len() > 3
-            && !matches!(x.as_str(), "would" | "should" | "could" | "about" | "have" | "that" | "with" | "them" | "give")
-            && words.contains(x))
-            && !scene.assigns_self_as_other(line)
+        anchors.iter().any(|x| {
+            x.len() > 3
+                && !matches!(
+                    x.as_str(),
+                    "would"
+                        | "should"
+                        | "could"
+                        | "about"
+                        | "have"
+                        | "that"
+                        | "with"
+                        | "them"
+                        | "give"
+                )
+                && words.contains(x)
+        }) && !scene.assigns_self_as_other(line)
             && scene.unsupported_object(draft, line).is_none()
     };
     let prompt = format!("My goal: {aim} My suggestion: {offer} How could we try it without deciding for them? One helpful sentence starting with We could.");
     if let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, generate) {
         let lower = line.to_lowercase();
-        if lower.starts_with("we could ") && !lower.trim_end_matches('.').contains(['.', '!', '?', ';'])
-            && !super::named_parties::tokens(&line).iter().any(|w|
-                matches!(w.as_str(), "already" | "has" | "had" | "got" | "gave" | "did" | "will" | "was" | "chose" | "took"))
+        if lower.starts_with("we could ")
+            && !lower.trim_end_matches('.').contains(['.', '!', '?', ';'])
+            && !super::named_parties::tokens(&line).iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "already"
+                        | "has"
+                        | "had"
+                        | "got"
+                        | "gave"
+                        | "did"
+                        | "will"
+                        | "was"
+                        | "chose"
+                        | "took"
+                )
+            })
             && grounded(&line)
         {
             return Some(line);
@@ -342,10 +376,15 @@ fn broken_word(line: &str, scene: &WayfindingScene, draft: &str, seed: Option<&s
 }
 
 fn spoken_line(raw: &str, draft: &str, scene: &WayfindingScene) -> Option<String> {
-    spoken_line_in_context(raw,draft,scene,draft)
+    spoken_line_in_context(raw, draft, scene, draft)
 }
 
-fn spoken_line_in_context(raw: &str, draft: &str, scene: &WayfindingScene, shared: &str) -> Option<String> {
+fn spoken_line_in_context(
+    raw: &str,
+    draft: &str,
+    scene: &WayfindingScene,
+    shared: &str,
+) -> Option<String> {
     let reply: Value = serde_json::from_str(raw).ok()?;
     let line = reply
         .get("reply")?
@@ -507,9 +546,14 @@ fn action_clause(draft: &str) -> &str {
         .filter(|(prefix, _)| {
             let words = prefix.split_whitespace();
             let short = words.clone().count() == 2;
-            words.clone().count() <= 3 && !prefix.contains(['?', ';', '"', '“', '”'])
-                && !words.clone().any(|word| matches!(word.to_ascii_lowercase().as_str(),
-                    "we" | "if" | "unless" | "you" | "they" | "he" | "she"))
+            words.clone().count() <= 3
+                && !prefix.contains(['?', ';', '"', '“', '”'])
+                && !words.clone().any(|word| {
+                    matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "we" | "if" | "unless" | "you" | "they" | "he" | "she"
+                    )
+                })
                 && (short || !words.clone().any(|word| word.eq_ignore_ascii_case("i")))
         })
         .map_or(full, |(_, rest)| rest.trim())
@@ -526,9 +570,27 @@ pub(super) fn present_action(
     let (actor, action) = sentence.split_once(char::is_whitespace)?;
     if !matches!(actor.to_ascii_lowercase().as_str(), "i" | "i'm" | "i’m")
         || sentence.contains(['?', '.', '!', ';', '"', '“', '”', '\n'])
-        || action.split_whitespace().any(|word| matches!(word.to_ascii_lowercase().as_str(),
-            "could" | "might" | "would" | "will" | "want" | "plan" | "intend" | "need"
-            | "if" | "unless" | "don't" | "don’t" | "never" | "not" | "you" | "your"))
+        || action.split_whitespace().any(|word| {
+            matches!(
+                word.to_ascii_lowercase().as_str(),
+                "could"
+                    | "might"
+                    | "would"
+                    | "will"
+                    | "want"
+                    | "plan"
+                    | "intend"
+                    | "need"
+                    | "if"
+                    | "unless"
+                    | "don't"
+                    | "don’t"
+                    | "never"
+                    | "not"
+                    | "you"
+                    | "your"
+            )
+        })
     {
         return None;
     }
@@ -536,19 +598,28 @@ pub(super) fn present_action(
     let raw = generate(Generation {
         role: Role::Director,
         prompt,
-        schema: Some(json!({"type":"object","properties":{"answer":{"enum":["doing","goal","idea"]}},
-            "required":["answer"],"additionalProperties":false})),
+        schema: Some(
+            json!({"type":"object","properties":{"answer":{"enum":["doing","goal","idea"]}},
+            "required":["answer"],"additionalProperties":false}),
+        ),
         max_tokens: 40,
-    }).ok()?;
+    })
+    .ok()?;
     if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "doing" {
         return None;
     }
-    Some(action.split_whitespace().map(|w| match w {
-        "I" | "i" | "me" => "you",
-        "my" => "your",
-        "myself" => "yourself",
-        other => other,
-    }).collect::<Vec<_>>().join(" "))
+    Some(
+        action
+            .split_whitespace()
+            .map(|w| match w {
+                "I" | "i" | "me" => "you",
+                "my" => "your",
+                "myself" => "yourself",
+                other => other,
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 fn personal_purpose(draft: &str) -> Option<&str> {
@@ -1036,16 +1107,23 @@ pub(super) fn discuss_constraint(
         return None;
     }
     let words = question.to_lowercase();
-    let words = words.split(|c: char| !c.is_alphabetic())
-        .filter(|w| !w.is_empty()).collect::<Vec<_>>();
-    let joint = words.windows(2).position(|p| {
-        matches!(p, ["can" | "could" | "would" | "should", "we" | "i"])
-    })?;
+    let words = words
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    let joint = words
+        .windows(2)
+        .position(|p| matches!(p, ["can" | "could" | "would" | "should", "we" | "i"]))?;
     let action = &words[joint + 2..];
-    let reference = action.iter().position(|w| matches!(*w, "that" | "it" | "this"))?;
+    let reference = action
+        .iter()
+        .position(|w| matches!(*w, "that" | "it" | "this"))?;
     let limits = &action[reference + 1..];
-    if !matches!(limits.first(), Some(&"with" | &"without" | &"while" | &"using" | &"by" | &"if"))
-        || limits.len() < 2 {
+    if !matches!(
+        limits.first(),
+        Some(&"with" | &"without" | &"while" | &"using" | &"by" | &"if")
+    ) || limits.len() < 2
+    {
         return None;
     }
     let previous = scene.shared_previous_reply.as_deref()?;
@@ -1062,9 +1140,16 @@ pub(super) fn discuss_constraint(
         } else {
             format!("You said {}. My question: {} Suggest a specific way to adapt that action under this constraint. Give one first-person sentence about the method.",json!(previous),draft)
         };
-        let raw = generate(Generation { role: Role::Narrator, prompt,
-            schema: Some(schema.clone()), max_tokens: 78 }).ok()?;
-        let Some(line) = spoken_line(&raw, draft, scene) else { continue; };
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            schema: Some(schema.clone()),
+            max_tokens: 78,
+        })
+        .ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else {
+            continue;
+        };
         if scene.assigns_self_as_other(&line) || scene.unsupported_object(draft, &line).is_some() {
             continue;
         }
@@ -1159,7 +1244,9 @@ pub(super) fn consider_request(
     let (context, request) = super::division::separate_request(draft)?;
     let words = named_parties::tokens(request);
     if !words.iter().any(|w| matches!(w.as_str(), "if" | "whether"))
-        || named_parties::tokens(context).iter().any(|w| matches!(w.as_str(), "unless" | "if" | "suppose" | "imagine"))
+        || named_parties::tokens(context)
+            .iter()
+            .any(|w| matches!(w.as_str(), "unless" | "if" | "suppose" | "imagine"))
     {
         return None;
     }
@@ -1167,15 +1254,23 @@ pub(super) fn consider_request(
     let retry = format!("You are {}. Visitor: {}. What would you prefer about the proposal to {}? Start with your view, explain why. Nobody has acted yet. Speak directly to the visitor.",scene.speaker,json!(draft),request);
     let focused = format!("You are {}. Would you {request}? Give your opinion in the first person. Explain your reason in fewer than twenty words. No promises.", scene.speaker);
     for prompt in [prompt, focused, retry] {
-        let Some(line) = super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate) else { continue; };
+        let Some(line) =
+            super::free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
+        else {
+            continue;
+        };
         let spoken = named_parties::tokens(&line);
-        if !scene.assigns_self_as_other(&line) && !commitment(&line, "accept")
+        if !scene.assigns_self_as_other(&line)
+            && !commitment(&line, "accept")
             && scene.unsupported_object(draft, &line).is_none()
-            && !spoken_question::echoes_player(draft,&line)
+            && !spoken_question::echoes_player(draft, &line)
             && words.iter().any(|w| w.len() >= 4 && spoken.contains(w))
             && !changes_owner(&words, &spoken)
         {
-            return Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})));
+            return Some(format!(
+                "Open scene: {}",
+                json!({"act":"respond","original":draft,"line":line})
+            ));
         }
     }
     None
@@ -1201,9 +1296,19 @@ pub(super) fn discuss_terms(
         if !lower.split_whitespace().any(|word| word == "if") {
             return None;
         }
-        let (premise, request) = draft.trim().split_once(',')
-            .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
-            .map(|(part, rest)| (format!("The visitor proposes to {}. ", part[5..].trim()), rest.trim()))
+        let (premise, request) = draft
+            .trim()
+            .split_once(',')
+            .filter(|(part, _)| {
+                part.get(..5)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("if i "))
+            })
+            .map(|(part, rest)| {
+                (
+                    format!("The visitor proposes to {}. ", part[5..].trim()),
+                    rest.trim(),
+                )
+            })
             .unwrap_or((String::new(), draft));
         [
             format!("You are {}. {}. {premise}They ask: {}. Say whether you would be willing to try this and why. One brief answer, as a suggestion. Keep the choice open for everyone.",scene.speaker,scene.own_persona.trim_end_matches('.'),json!(request)),
@@ -1227,13 +1332,24 @@ pub(super) fn discuss_terms(
         if serde_json::from_str::<Value>(&topic).ok()?["topic"] != "arrangement" {
             return None;
         }
-        let focus = proposal.split_once(',')
-            .filter(|(part, _)| part.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("if i ")))
+        let focus = proposal
+            .split_once(',')
+            .filter(|(part, _)| {
+                part.get(..5)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("if i "))
+            })
             .map_or(proposal.as_str(), |(_, request)| request.trim());
-        let aim = if who { "Say who you would choose from the proposal and why, without committing them." }
-            else { "Address the concern in this question. Say how the proposal might work or where it would fail, without deciding for anyone else." };
+        let aim = if who {
+            "Say who you would choose from the proposal and why, without committing them."
+        } else {
+            "Address the concern in this question. Say how the proposal might work or where it would fail, without deciding for anyone else."
+        };
         [
-            if !who && question.split_whitespace().any(|w| w.eq_ignore_ascii_case("if")) {
+            if !who
+                && question
+                    .split_whitespace()
+                    .any(|w| w.eq_ignore_ascii_case("if"))
+            {
                 format!("Someone asks you: {} Reply with a specific alternative that would work under that condition. One short sentence, in plain everyday words. The idea being questioned was {}.", json!(draft), json!(proposal))
             } else {
                 format!("You are answering a follow-up. An idea: {}. Your view: {}. Now answer {} directly in first person. {aim}",json!(proposal),json!(reply),json!(draft))
@@ -1247,16 +1363,30 @@ pub(super) fn discuss_terms(
     };
     for prompt in prompts {
         let raw = generate(Generation {
-            role: Role::Narrator, prompt, max_tokens: 94,
-            schema: Some(json!({"type":"object","properties":{"reply":{"type":"string"}},
-                "required":["reply"],"additionalProperties":false})),
-        }).ok()?;
-        if let Some(line) = spoken_line(&raw, draft, scene)
-            .filter(|s| !scene.assigns_self_as_other(s) && s.ends_with(['.', '?', '!'])
-                && !s.split_inclusive(['.', '?', '!']).any(|part| commitment(part, "accept"))
-                && !scene.shared_previous_reply.as_ref().is_some_and(|p| spoken_question::echoes_player(p, s)))
-        {
-            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 94,
+            schema: Some(
+                json!({"type":"object","properties":{"reply":{"type":"string"}},
+                "required":["reply"],"additionalProperties":false}),
+            ),
+        })
+        .ok()?;
+        if let Some(line) = spoken_line(&raw, draft, scene).filter(|s| {
+            !scene.assigns_self_as_other(s)
+                && s.ends_with(['.', '?', '!'])
+                && !s
+                    .split_inclusive(['.', '?', '!'])
+                    .any(|part| commitment(part, "accept"))
+                && !scene
+                    .shared_previous_reply
+                    .as_ref()
+                    .is_some_and(|p| spoken_question::echoes_player(p, s))
+        }) {
+            return Some(format!(
+                "Open scene: {}",
+                json!({"act":"respond","original":draft,"line":line})
+            ));
         }
     }
     None
@@ -1409,7 +1539,10 @@ pub(super) fn propose(
         }
         explains && demonstration.is_none()
     });
-    let speech = answer.is_some() || asks_to_talk(draft) || hypothetical_question(draft) || awaits_reply(draft);
+    let speech = answer.is_some()
+        || asks_to_talk(draft)
+        || hypothetical_question(draft)
+        || awaits_reply(draft);
     let placement = placed_before_goal(draft);
     let proposed: Proposal = if let Some(deed) = placement {
         let choices = detail_slate(scene, deed, &shared);
@@ -1473,7 +1606,8 @@ pub(super) fn propose(
         }
     };
     if retiring_tactic && act == Act::Withdraw
-        || super::wayfinding::only_questions(draft) && matches!(act, Act::Withdraw | Act::Finish | Act::Wait)
+        || super::wayfinding::only_questions(draft)
+            && matches!(act, Act::Withdraw | Act::Finish | Act::Wait)
     {
         act = Act::Respond;
     }
@@ -1500,15 +1634,24 @@ pub(super) fn propose(
     // Closing something in hand can look like a scene ending. Give
     // the model a separate chance to recognise a physical gesture. No
     // inferred object, payment or completion is awarded from this check.
-    let handling = !speech && !retiring_tactic && !selected.is_empty()
+    let handling = !speech
+        && !retiring_tactic
+        && !selected.is_empty()
         && matches!(act, Act::Finish | Act::Respond)
         && lower.split_whitespace().nth(2) == Some("my")
         && scene.division.is_none()
-        && !shared.iter().any(|s| s.contains("Your accepted responsibility:"));
-    let personal = !speech && !retiring_tactic && act == Act::Respond
+        && !shared
+            .iter()
+            .any(|s| s.contains("Your accepted responsibility:"));
+    let personal = !speech
+        && !retiring_tactic
+        && act == Act::Respond
         && super::wayfinding::first_person_activity(draft);
-    let movement = ((act == Act::Observe || handling || personal) && explicit.is_none() && stated.is_none()
-        && !performs_display && !scene.agreed_player_attempt
+    let movement = ((act == Act::Observe || handling || personal)
+        && explicit.is_none()
+        && stated.is_none()
+        && !performs_display
+        && !scene.agreed_player_attempt
         && (previous_idea.is_some() || proposed_aim.is_empty() || {
             // A verbatim action without its pronoun is sometimes returned
             // as the purpose. Ask the director about the complete turn.
@@ -1516,46 +1659,71 @@ pub(super) fn propose(
             let aim = proposed_aim.trim_end_matches(['.', '!']);
             // The director can mistake the second movement of a compound
             // demonstration for a separate objective.
-            let second = !aim.is_empty() && clause.split(" and ").skip(1).any(|tail| {
-                tail.trim().strip_prefix(aim)
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-            });
-            second || aim == draft.trim().trim_end_matches(['.', '!']) || aim == clause
-                || clause.split_once(char::is_whitespace).is_some_and(|(actor, rest)|
-                    actor.eq_ignore_ascii_case("i") && rest.trim() == aim)
+            let second = !aim.is_empty()
+                && clause.split(" and ").skip(1).any(|tail| {
+                    tail.trim().strip_prefix(aim).is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with(char::is_whitespace)
+                    })
+                });
+            second
+                || aim == draft.trim().trim_end_matches(['.', '!'])
+                || aim == clause
+                || clause
+                    .split_once(char::is_whitespace)
+                    .is_some_and(|(actor, rest)| {
+                        actor.eq_ignore_ascii_case("i") && rest.trim() == aim
+                    })
         }))
-        .then(|| demonstration.or_else(|| present_action(draft, &mut generate))).flatten();
+    .then(|| demonstration.or_else(|| present_action(draft, &mut generate)))
+    .flatten();
     if (handling || personal) && movement.is_some() {
         act = Act::Observe;
     }
     // A material being sought isn't an established object. An incidental
     // noun phrase can also include part of the action ("a hand along").
-    let detail = if movement.is_some() && (!explicit_new_prop
-        || lower.contains(&format!(" for a {}", detail.to_lowercase()))
-        || detail.split_whitespace().next_back().is_some_and(|word|
-            matches!(word, "down" | "up" | "along" | "across" | "over" | "under" | "through" | "between" | "behind")))
+    let detail = if movement.is_some()
+        && (!explicit_new_prop
+            || lower.contains(&format!(" for a {}", detail.to_lowercase()))
+            || detail.split_whitespace().next_back().is_some_and(|word| {
+                matches!(
+                    word,
+                    "down"
+                        | "up"
+                        | "along"
+                        | "across"
+                        | "over"
+                        | "under"
+                        | "through"
+                        | "between"
+                        | "behind"
+                )
+            })) {
+        ""
+    } else {
+        detail
+    };
+    let purpose = if movement.is_some()
+        || stated.is_some()
+        || retiring_tactic
+        || elapsed_interval
+        || performs_display
+        || speech
     {
         ""
-    } else { detail };
-    let purpose =
-        if movement.is_some() || stated.is_some() || retiring_tactic || elapsed_interval || performs_display || speech {
-            ""
-        } else {
-            explicit.unwrap_or_else(|| {
-                if scene.agreed_player_attempt
-                    || draft.contains('?')
-                    || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
-                {
-                    ""
-                } else {
-                    if proposed_aim.split_whitespace().count() >= 2 {
-                        proposed_aim
-                    } else {
-                        ""
-                    }
-                }
-            })
-        };
+    } else {
+        explicit.unwrap_or_else(|| {
+            if scene.agreed_player_attempt
+                || draft.contains('?')
+                || matches!(act, Act::Wait | Act::Delegate | Act::Finish)
+            {
+                ""
+            } else if proposed_aim.split_whitespace().count() >= 2 {
+                proposed_aim
+            } else {
+                ""
+            }
+        })
+    };
     let terms = draft
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| s.len() > 3)
@@ -1605,27 +1773,43 @@ pub(super) fn propose(
     // observation. A plain question has no new object or action to witness.
     // Give the speaker both the scene and the relevant affordance. A single
     // highest-scoring snippet can omit the thing the question is about.
-    let consult = act == Act::Observe && detail.is_empty() && purpose.is_empty()
-        && movement.is_none() && !scene.agreed_player_attempt && !performs_display
+    let consult = act == Act::Observe
+        && detail.is_empty()
+        && purpose.is_empty()
+        && movement.is_none()
+        && !scene.agreed_player_attempt
+        && !performs_display
         && super::wayfinding::only_questions(draft);
     if consult {
         act = Act::Respond;
     }
     let opening_pair = (act == Act::Respond && question.is_none())
-        .then(|| super::wayfinding::opening_pair(scene, draft)).flatten();
-    let situation = (consult && scene.recent.is_empty() && !chosen.is_empty()).then(|| {
-        let place = scene.evidence.first()?.strip_prefix(&scene.here)?.strip_prefix(". ")?;
-        let setup = place.split_inclusive(['.', '!', '?']).take(2).collect::<String>();
-        let setting = setup.to_lowercase();
-        let supporting = scene.evidence.iter().skip(1).max_by_key(|s| {
-            let s = s.to_lowercase();
-            let in_question = terms.iter().filter(|w| s.contains(w.as_str())).count();
-            let in_setting = s.split(|c: char| !c.is_alphanumeric())
-                .filter(|w| w.len() > 3 && setting.contains(w)).count();
-            (in_question, in_setting)
-        })?;
-        Some(format!("{} {supporting}", setup.trim()))
-    }).flatten();
+        .then(|| super::wayfinding::opening_pair(scene, draft))
+        .flatten();
+    let situation = (consult && scene.recent.is_empty() && !chosen.is_empty())
+        .then(|| {
+            let place = scene
+                .evidence
+                .first()?
+                .strip_prefix(&scene.here)?
+                .strip_prefix(". ")?;
+            let setup = place
+                .split_inclusive(['.', '!', '?'])
+                .take(2)
+                .collect::<String>();
+            let setting = setup.to_lowercase();
+            let supporting = scene.evidence.iter().skip(1).max_by_key(|s| {
+                let s = s.to_lowercase();
+                let in_question = terms.iter().filter(|w| s.contains(w.as_str())).count();
+                let in_setting = s
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() > 3 && setting.contains(w))
+                    .count();
+                (in_question, in_setting)
+            })?;
+            Some(format!("{} {supporting}", setup.trim()))
+        })
+        .flatten();
     let subject = if let Some(aim) = stated {
         draft.trim()[aim.len()..].trim_start_matches(['.', ';', '!', ' ', '\n'])
     } else if let Some(question) = question {
@@ -1682,8 +1866,11 @@ pub(super) fn propose(
     // The partner has accepted a role, but an action by the player
     // alone doesn't cue that partner. Ask for a reaction rather than
     // a new offer of work or an invented joint performance.
-    let solo = movement.is_some() && scene.division.is_some() && !handling
-        && !demonstration_in_reply && super::wayfinding::first_person_activity(draft);
+    let solo = movement.is_some()
+        && scene.division.is_some()
+        && !handling
+        && !demonstration_in_reply
+        && super::wayfinding::first_person_activity(draft);
     let suggestion = movement.as_ref().and(previous_idea);
     if let Some(idea) = suggestion {
         prompt = format!("What you just suggested: {} Their action: {}. Speak to them about the detail that catches your eye in their version. Up to 12 words. No narration.",json!(idea),json!(draft));
@@ -1710,9 +1897,16 @@ pub(super) fn propose(
         } else if let Some(ref facts) = situation {
             format!("You and I are at {}. {facts}\nI ask: {draft} {correction} Give me a specific answer in first person, what we could try with what we have. One short sentence.",scene.here)
         } else if let Some(asked) = answer {
-            let task = scene.division.as_ref()
+            let task = scene
+                .division
+                .as_ref()
                 .filter(|role| role.step == "accept" && role.helper == scene.speaker)
-                .map(|role| format!("You already agreed to {}. That is still pending.",role.helper_task))
+                .map(|role| {
+                    format!(
+                        "You already agreed to {}. That is still pending.",
+                        role.helper_task
+                    )
+                })
                 .unwrap_or_default();
             format!("You asked {}. Your friend explained: {}. {task} {correction} Answer as {}. What do you think of their reason? Use fresh words in first person in one sentence, no narration.", json!(asked),json!(draft),scene.speaker)
         } else if solo {
@@ -1747,15 +1941,23 @@ pub(super) fn propose(
         if let Some(spoken) = spoken_line(&result, draft, scene) {
             if movement.is_some() {
                 let answer = spoken.to_lowercase();
-                if !movement.as_deref().is_some_and(|action| action.split_whitespace().any(|word|
-                        (word.len() > 3 || solo && word.len() >= 3 && action.starts_with(word)) && word != "your"
-                            && answer.split(|c: char| !c.is_alphanumeric()).any(|token|
-                                token.trim_end_matches('s') == word.to_lowercase().trim_end_matches('s'))))
-                    || !answer.ends_with(['.', '!', '?'])
+                if !movement.as_deref().is_some_and(|action| {
+                    action.split_whitespace().any(|word| {
+                        (word.len() > 3 || solo && word.len() >= 3 && action.starts_with(word))
+                            && word != "your"
+                            && answer.split(|c: char| !c.is_alphanumeric()).any(|token| {
+                                token.trim_end_matches('s')
+                                    == word.to_lowercase().trim_end_matches('s')
+                            })
+                    })
+                }) || !answer.ends_with(['.', '!', '?'])
                     || answer.ends_with(",.")
                     || answer.contains("you felt")
-                    || answer.starts_with("i ") && draft.split_whitespace().nth(1).is_some_and(|verb|
-                        answer[2..].starts_with(&verb.to_lowercase()))
+                    || answer.starts_with("i ")
+                        && draft
+                            .split_whitespace()
+                            .nth(1)
+                            .is_some_and(|verb| answer[2..].starts_with(&verb.to_lowercase()))
                 {
                     continue;
                 }
@@ -1782,8 +1984,12 @@ pub(super) fn propose(
                         .into();
                 continue;
             }
-            let context = answer.or(suggestion).map(|asked| format!("{asked} {draft}"));
-            if let Some(object) = scene.unsupported_object(context.as_deref().unwrap_or(draft), &spoken) {
+            let context = answer
+                .or(suggestion)
+                .map(|asked| format!("{asked} {draft}"));
+            if let Some(object) =
+                scene.unsupported_object(context.as_deref().unwrap_or(draft), &spoken)
+            {
                 correction = format!("No shared evidence establishes {object:?}. Use only these shared facts: {}. If a prop is missing ask whether it is available.", json!(scene.evidence));
                 continue;
             }
@@ -1860,7 +2066,7 @@ pub(super) fn propose(
         return None;
     }
     Some(SceneReading {
-        act: act,
+        act,
         has_detail: !detail.is_empty(),
         performed: movement.is_some(),
         has_purpose: !purpose.is_empty(),
@@ -1887,21 +2093,33 @@ fn paired_advice(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let previous = scene.shared_cue_context.first()?;
-    if !question.split(|c: char| !c.is_alphabetic())
-        .any(|word| matches!(word.to_ascii_lowercase().as_str(), "both" | "these" | "those" | "them"))
-        || !lead.split(|c: char| !c.is_alphabetic())
-            .any(|word| matches!(word.to_ascii_lowercase().as_str(), "it" | "these" | "those" | "them"))
-    {
+    if !question.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word.to_ascii_lowercase().as_str(),
+            "both" | "these" | "those" | "them"
+        )
+    }) || !lead.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word.to_ascii_lowercase().as_str(),
+            "it" | "these" | "those" | "them"
+        )
+    }) {
         return None;
     }
     let last = scene.shared_previous_reply.as_deref().unwrap_or("");
     let options = |source: &str| {
         let mut choices = Vec::new();
         for phrase in detail_phrases(source) {
-            let object = phrase.split_whitespace()
-                .take_while(|word| !matches!(word.to_ascii_lowercase().as_str(),
-                    "beside" | "around" | "next" | "behind" | "across" | "above" | "between"))
-                .collect::<Vec<_>>().join(" ");
+            let object = phrase
+                .split_whitespace()
+                .take_while(|word| {
+                    !matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "beside" | "around" | "next" | "behind" | "across" | "above" | "between"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
             if object.len() >= 3 && source.contains(&object) && !choices.contains(&object) {
                 choices.push(object);
             }
@@ -1945,7 +2163,10 @@ pub(super) fn recommend(
     let question = question.trim().trim_end_matches('?').trim_end();
     let mut terms = question.split_whitespace();
     if !terms.next()?.eq_ignore_ascii_case("who")
-        || !matches!(terms.next()?.to_ascii_lowercase().as_str(), "should" | "could" | "would")
+        || !matches!(
+            terms.next()?.to_ascii_lowercase().as_str(),
+            "should" | "could" | "would"
+        )
         || terms.next().is_none_or(|w| w.eq_ignore_ascii_case("have"))
         || scene.own_persona.is_empty()
     {
@@ -1957,13 +2178,17 @@ pub(super) fn recommend(
     };
     // A biography alone tends to elicit hiring criteria. Keep the gesture and the
     // last remark heard by this audience in the same point of view as the advice.
-    let shared = scene.shared_previous_reply.as_deref()
+    let shared = scene
+        .shared_previous_reply
+        .as_deref()
         .map(|line| format!(" You just told me {}.", json!(line)))
         .unwrap_or_default();
-    let ask = |suffix: &str| format!(
+    let ask = |suffix: &str| {
+        format!(
         "Speak as {}. {}{shared} My move and question: {}. {suffix} Give a personal recommendation about this move, without committing anyone. One short spoken sentence.",
         scene.speaker, scene.own_persona, json!(draft),
-    );
+    )
+    };
     let mut suggest = |prompt| {
         let raw = generate(Generation {
             role: Role::Narrator,
@@ -1985,10 +2210,12 @@ pub(super) fn recommend(
     // Keep the question on a retry. A physical description alone
     // cannot answer a request for a recommendation.
     let words = named_parties::tokens(question);
-    let direct = scene.co_listeners.is_empty() && !scene.present_helpers.iter().any(|name| {
-        name.split_whitespace().next().is_some_and(|first|
-            words.iter().any(|w| w.eq_ignore_ascii_case(first)))
-    });
+    let direct = scene.co_listeners.is_empty()
+        && !scene.present_helpers.iter().any(|name| {
+            name.split_whitespace()
+                .next()
+                .is_some_and(|first| words.iter().any(|w| w.eq_ignore_ascii_case(first)))
+        });
     direct.then(|| suggest(ask("Choose between you (the speaker) and me (your friend). Say I for yourself and you for me."))).flatten().or_else(|| {
         suggest(ask(&format!("Suggest {choices}. Tell me why, in eight words.")))
     })
@@ -2003,7 +2230,7 @@ pub(super) fn recall_continuation(
 ) -> Option<String> {
     let (_, evidence, underway) = scene.work_evidence.as_ref()?;
     let source = named_parties::tokens(evidence);
-    let own = named_parties::tokens(draft).iter().any(|w| w=="you");
+    let own = named_parties::tokens(draft).iter().any(|w| w == "you");
     let prompts = if !underway {
         [
             format!("You promised {} They ask {} All you can confirm is your promise. Restate it beginning I agreed to. Do not say the work was done.",json!(evidence),json!(draft)),
@@ -2024,25 +2251,85 @@ pub(super) fn recall_continuation(
         let raw = generate(Generation {role:Role::Narrator, prompt, max_tokens:80,
             schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
         }).ok()?;
-        let Some(line) = spoken_line_in_context(&raw,draft,scene,evidence) else { continue; };
+        let Some(line) = spoken_line_in_context(&raw, draft, scene, evidence) else {
+            continue;
+        };
         let answer = named_parties::tokens(&line);
-        if answer.first().is_none_or(|w|w!="i") || line.contains('?') || scene.assigns_self_as_other(&line)
-            || scene.unsupported_object(evidence,&line).is_some() {continue;}
+        if answer.first().is_none_or(|w| w != "i")
+            || line.contains('?')
+            || scene.assigns_self_as_other(&line)
+            || scene.unsupported_object(evidence, &line).is_some()
+        {
+            continue;
+        }
         if !underway {
-            if !matches!(answer.get(1).map(String::as_str), Some("agreed" | "promised")) ||
-                answer.get(2).is_none_or(|w| w!="to") || source.len()<4 || source[2..] != answer[3..] {continue;}
+            if !matches!(
+                answer.get(1).map(String::as_str),
+                Some("agreed" | "promised")
+            ) || answer.get(2).is_none_or(|w| w != "to")
+                || source.len() < 4
+                || source[2..] != answer[3..]
+            {
+                continue;
+            }
         } else if own {
             if !keeps_possessors(&source, &answer)
-                || !answer.iter().any(|w| matches!(w.as_str(),"was"|"began"|"started"))
-                || !source.iter().filter(|w| w.len()>3 && !matches!(w.as_str(),"starting"|"they"|"which"))
-                    .all(|w|answer.iter().any(|a|a.trim_end_matches("ed")==w.trim_end_matches("ed")))
-                || !answer.iter().all(|w|source.contains(w) || matches!(w.as_str(),"was"|"began"|"started") ||
-                    source.iter().any(|s| s==w.trim_end_matches("ed") || s==w.trim_end_matches("ing"))) {continue;}
-        } else if !answer.iter().any(|w| matches!(w.as_str(),"don"|"not"|"haven"))
-            || !answer.iter().any(|w| matches!(w.as_str(),"know"|"heard"|"sure"))
-            || answer.iter().any(|w|w.len()>2 && !source.contains(w) && !matches!(w.as_str(),
-                "know"|"not"|"don"|"yet"|"still"|"sure"|"about"|"answer"|"heard"|"haven"|"asked"|"their"|"choice"|"what"|"chose"|"them"|"but"|"the"|"outcome"))
-        {continue;}
+                || !answer
+                    .iter()
+                    .any(|w| matches!(w.as_str(), "was" | "began" | "started"))
+                || !source
+                    .iter()
+                    .filter(|w| w.len() > 3 && !matches!(w.as_str(), "starting" | "they" | "which"))
+                    .all(|w| {
+                        answer
+                            .iter()
+                            .any(|a| a.trim_end_matches("ed") == w.trim_end_matches("ed"))
+                    })
+                || !answer.iter().all(|w| {
+                    source.contains(w)
+                        || matches!(w.as_str(), "was" | "began" | "started")
+                        || source.iter().any(|s| {
+                            s == w.trim_end_matches("ed") || s == w.trim_end_matches("ing")
+                        })
+                })
+            {
+                continue;
+            }
+        } else if !answer
+            .iter()
+            .any(|w| matches!(w.as_str(), "don" | "not" | "haven"))
+            || !answer
+                .iter()
+                .any(|w| matches!(w.as_str(), "know" | "heard" | "sure"))
+            || answer.iter().any(|w| {
+                w.len() > 2
+                    && !source.contains(w)
+                    && !matches!(
+                        w.as_str(),
+                        "know"
+                            | "not"
+                            | "don"
+                            | "yet"
+                            | "still"
+                            | "sure"
+                            | "about"
+                            | "answer"
+                            | "heard"
+                            | "haven"
+                            | "asked"
+                            | "their"
+                            | "choice"
+                            | "what"
+                            | "chose"
+                            | "them"
+                            | "but"
+                            | "the"
+                            | "outcome"
+                    )
+            })
+        {
+            continue;
+        }
         let wire = json!({"act":Act::Respond,"original":draft,"line":line});
         return Some(format!("Open scene: {wire}"));
     }
@@ -2076,7 +2363,7 @@ pub(super) fn answer_priority(
                 "priority_to":source,"undertaking":"accept","undertaking_basis":line});
             return Some((format!("Open scene: {wire}"), Act::Delegate.effect()));
         }
-        if !agrees && !(line.ends_with('?') || commitment(&line, "decline")) {
+        if !(agrees || line.ends_with('?') || commitment(&line, "decline")) {
             continue;
         }
         let reply = named_parties::tokens(&line);
@@ -2100,7 +2387,9 @@ fn changes_owner(source: &[String], spoken: &[String]) -> bool {
             word if owner(word) => word,
             _ => return false,
         };
-        spoken.windows(2).any(|other| other[1] == pair[1] && owner(&other[0]) && other[0] != expected)
+        spoken
+            .windows(2)
+            .any(|other| other[1] == pair[1] && owner(&other[0]) && other[0] != expected)
     })
 }
 
@@ -2109,8 +2398,10 @@ fn changes_owner(source: &[String], spoken: &[String]) -> bool {
 fn keeps_possessors(source: &[String], spoken: &[String]) -> bool {
     let supported = |from: &[String], by: &[String]| {
         from.windows(2).all(|pair| {
-            !matches!(pair[0].as_str(), "my" | "your" | "his" | "her" | "our" | "its" | "their")
-                || by.windows(2).any(|other| other == pair)
+            !matches!(
+                pair[0].as_str(),
+                "my" | "your" | "his" | "her" | "our" | "its" | "their"
+            ) || by.windows(2).any(|other| other == pair)
         })
     };
     supported(source, spoken) && supported(spoken, source)
@@ -2126,23 +2417,38 @@ pub(super) fn take_up_job(
 ) -> Option<(String, &'static str)> {
     let accepted = scene.open_responsibility.as_deref()?;
     let draft_words = draft.to_lowercase().replace('’', "'");
-    if draft.contains(['?', '"', '“', '”']) || !commitment(accepted, "accept") {return None;}
+    if draft.contains(['?', '"', '“', '”']) || !commitment(accepted, "accept") {
+        return None;
+    }
     let (wait, task) = draft_words.split_once(" while you ")?;
     let task = task.trim().trim_end_matches('.');
-    if wait.contains(['.',';','!',',','\n']) || (!chooses_time_passage(wait) && !ends_with_elapsed_interval(wait)) {return None;}
+    if wait.contains(['.', ';', '!', ',', '\n'])
+        || (!chooses_time_passage(wait) && !ends_with_elapsed_interval(wait))
+    {
+        return None;
+    }
     let job = named_parties::tokens(accepted);
     let requested = named_parties::tokens(task);
-    if job.get(2) != requested.first() || job.len() < 4 || !matches!(job[1].as_str(), "will" | "ll")
-        || job.iter().any(|w| matches!(w.as_str(),"if"|"unless"|"after"|"before"|"until"|"when"|"but"))
-    {return None;}
+    if job.get(2) != requested.first()
+        || job.len() < 4
+        || !matches!(job[1].as_str(), "will" | "ll")
+        || job.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "if" | "unless" | "after" | "before" | "until" | "when" | "but"
+            )
+        })
+    {
+        return None;
+    }
     if requested.iter().enumerate().any(|(i, w)| {
-            // "Ask them" can point back to the just-accepted request.
-            // Never substitute a new name, task, condition or audience.
-            if i == 1 && requested.len() == 2 && matches!(w.as_str(), "them" | "it") {
-                !scene.just_agreed
-            } else {
-                w.len() > 2 && !job.contains(w)
-            }
+        // "Ask them" can point back to the just-accepted request.
+        // Never substitute a new name, task, condition or audience.
+        if i == 1 && requested.len() == 2 && matches!(w.as_str(), "them" | "it") {
+            !scene.just_agreed
+        } else {
+            w.len() > 2 && !job.contains(w)
+        }
     }) {
         // Giving the helper time for a different job cannot silently
         // replace the original agreement. Let them ask about the change.
@@ -2151,7 +2457,8 @@ pub(super) fn take_up_job(
         }
         let old = &job[2..];
         let differs = |a: &[String], b: &[String], reply: &[String]| {
-            a.iter().any(|w| w.len() > 3 && !b.contains(w) && reply.contains(w))
+            a.iter()
+                .any(|w| w.len() > 3 && !b.contains(w) && reply.contains(w))
         };
         if !differs(old, &requested, old) || !differs(&requested, old, &requested) {
             return None;
@@ -2165,7 +2472,8 @@ pub(super) fn take_up_job(
         }).ok()?;
         let line = spoken_line_in_context(&raw, draft, scene, accepted)?;
         let words = named_parties::tokens(&line);
-        if !differs(old, &requested, &words) || !differs(&requested, old, &words)
+        if !differs(old, &requested, &words)
+            || !differs(&requested, old, &words)
             || !words.iter().any(|w| w == "i" || w == "me")
             || scene.assigns_self_as_other(&line)
         {
@@ -2212,20 +2520,52 @@ fn answer_after_motion(
 ) -> Option<(String, &'static str)> {
     let question = question.trim();
     let request = match question.split_once(',') {
-        Some((name, rest)) if scene.speaker.split_whitespace().next()?.eq_ignore_ascii_case(name.trim()) => rest.trim(),
+        Some((name, rest))
+            if scene
+                .speaker
+                .split_whitespace()
+                .next()?
+                .eq_ignore_ascii_case(name.trim()) =>
+        {
+            rest.trim()
+        }
         _ => question,
     };
     let terms = named_parties::tokens(request);
-    if terms.len() < 4 || terms[1] != "you" || !matches!(terms[0].as_str(), "can" | "would" | "will" | "could")
-        || matches!(terms[2].as_str(), "see" | "hear" | "notice" | "feel" | "tell" | "sense" | "have" | "know" | "remember")
-    { return None; }
+    if terms.len() < 4
+        || terms[1] != "you"
+        || !matches!(terms[0].as_str(), "can" | "would" | "will" | "could")
+        || matches!(
+            terms[2].as_str(),
+            "see" | "hear" | "notice" | "feel" | "tell" | "sense" | "have" | "know" | "remember"
+        )
+    {
+        return None;
+    }
     let task = &terms[2..];
     // Relative time belongs to the person who set it. Resolve the
     // perspective once, then check the generated clause against it.
-    let limit = task.iter().position(|w| matches!(w.as_str(),"until"|"unless"|"before"|"after"|"if"|"while"))
-        .map(|at| task[at..].iter().map(|w| match w.as_str() {
-            "i" => "you", "my" => "your", "me" => "you", "your" => "my", "you" => "i", other => other,
-        }).collect::<Vec<_>>());
+    let limit = task
+        .iter()
+        .position(|w| {
+            matches!(
+                w.as_str(),
+                "until" | "unless" | "before" | "after" | "if" | "while"
+            )
+        })
+        .map(|at| {
+            task[at..]
+                .iter()
+                .map(|w| match w.as_str() {
+                    "i" => "you",
+                    "my" => "your",
+                    "me" => "you",
+                    "your" => "my",
+                    "you" => "i",
+                    other => other,
+                })
+                .collect::<Vec<_>>()
+        });
     let repair = if let Some(bound) = limit.as_ref() {
         format!("Your friend asks: {request}? In your reply, the condition is '{}'. Accept or decline the task in one sentence using I will or I cannot.",bound.join(" "))
     } else {
@@ -2298,7 +2638,15 @@ fn discuss_placement(
     // themselves. Keep the complete draft on the event.
     let question = question.trim();
     let request = match question.split_once(',') {
-        Some((name, rest)) if scene.speaker.split_whitespace().next()?.eq_ignore_ascii_case(name.trim()) => rest.trim(),
+        Some((name, rest))
+            if scene
+                .speaker
+                .split_whitespace()
+                .next()?
+                .eq_ignore_ascii_case(name.trim()) =>
+        {
+            rest.trim()
+        }
         _ => question,
     };
     for prompt in [
@@ -2356,8 +2704,10 @@ pub(super) fn assess_attempt(
     let lead = lead.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | ';' | '!'));
     let attempt = lead.rsplit(['.', '!', ';', '\n']).next()?.trim();
     if !attempt.to_ascii_lowercase().starts_with("i ")
-        || lead.contains(['?', '"', '“', '”']) || question.trim().is_empty()
-        || improv::played_as(lead).is_some() || improv::rethinking(lead)
+        || lead.contains(['?', '"', '“', '”'])
+        || question.trim().is_empty()
+        || improv::played_as(lead).is_some()
+        || improv::rethinking(lead)
         || chooses_time_passage(draft)
     {
         return None;
@@ -2378,8 +2728,10 @@ pub(super) fn assess_attempt(
     // conditional or negative first-person clause has not happened.
     let words = lead.to_lowercase().replace('’', "'");
     let tentative = words.split_whitespace().any(|word| {
-        matches!(word, "might" | "would" | "could" | "will" | "if" | "unless" | "never" | "not")
-            || word.ends_with("n't")
+        matches!(
+            word,
+            "might" | "would" | "could" | "will" | "if" | "unless" | "never" | "not"
+        ) || word.ends_with("n't")
     });
     if !tentative {
         if let Some(line) = super::opening_question::assess_change(scene, draft, &mut generate) {
@@ -2396,8 +2748,10 @@ pub(super) fn assess_attempt(
                 .filter(|line| {
                     let words = named_parties::tokens(line);
                     words.iter().any(|w| w == "i" || w == "my")
-                        && !words.windows(2).any(|p| p[0] == "your" && p[1] == body
-                            || p[0] == "i" && p[1].starts_with(&action))
+                        && !words.windows(2).any(|p| {
+                            p[0] == "your" && p[1] == body
+                                || p[0] == "i" && p[1].starts_with(&action)
+                        })
                         && !scene.assigns_self_as_other(line)
                         && !super::spoken_question::echoes_player(draft, line)
                         && super::spoken_question::displayable_speech(line, &scene.own_persona)
@@ -2416,12 +2770,16 @@ pub(super) fn assess_attempt(
         if let Some(reply) = answer_after_motion(scene, draft, attempt, question, &mut generate) {
             return Some(reply);
         }
-        if let Some(line) = super::spoken_question::check_perception(scene, draft, attempt, &mut generate) {
+        if let Some(line) =
+            super::spoken_question::check_perception(scene, draft, attempt, &mut generate)
+        {
             let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
             return Some((format!("Open scene: {wire}"), Act::Observe.effect()));
         }
     }
-    if let Some(line) = super::spoken_question::unverified_count(scene, draft, question, &mut generate) {
+    if let Some(line) =
+        super::spoken_question::unverified_count(scene, draft, question, &mut generate)
+    {
         let wire = json!({"act":Act::Respond,"original":draft,"line":line});
         return Some((format!("Open scene: {wire}"), Act::Respond.effect()));
     }
@@ -2430,16 +2788,28 @@ pub(super) fn assess_attempt(
     } else {
         "Mention something they just did."
     };
-    let concern = scene.division.as_ref().filter(|role| role.speaker == scene.speaker)
+    let concern = scene
+        .division
+        .as_ref()
+        .filter(|role| role.speaker == scene.speaker)
         .map(|role| role.answer.as_str());
     // A short follow-up can omit the object entirely. The preceding
     // gesture is useful here, but its trailing question is not a fact
     // about the people named in it. Keep only the shared action clause.
-    let earlier = scene.shared_cue_context.first()
-        .filter(|_| scene.after_demonstration == 0 && scene.last_shared_movement.is_some()
-            && attempt.split_whitespace().count() <= 5 && question.split_whitespace().count() <= 6)
-        .and_then(|s| s.split_inclusive(['.', '!', ';', '?']).rev()
-            .find(|part| !part.ends_with('?') && part.trim_start().starts_with("I ")));
+    let earlier = scene
+        .shared_cue_context
+        .first()
+        .filter(|_| {
+            scene.after_demonstration == 0
+                && scene.last_shared_movement.is_some()
+                && attempt.split_whitespace().count() <= 5
+                && question.split_whitespace().count() <= 6
+        })
+        .and_then(|s| {
+            s.split_inclusive(['.', '!', ';', '?'])
+                .rev()
+                .find(|part| !part.ends_with('?') && part.trim_start().starts_with("I "))
+        });
     // A real action in the first sentence can be followed by a possible
     // use. Asking about that use is not evidence of an effect. Keep the
     // two clauses in different roles when asking for an assessment.
@@ -2448,10 +2818,18 @@ pub(super) fn assess_attempt(
     // asking about an effect that has not yet been established.
     // A named person's future decision remains theirs.
     let prediction = query.first().is_some_and(|w| w == "will")
-        && query.get(1).is_some_and(|w| matches!(w.as_str(), "this" | "it" | "that"));
-    let proposal = query.first().is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
-    let asks_method = query.get(1).is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
-        && query.first().is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
+        && query
+            .get(1)
+            .is_some_and(|w| matches!(w.as_str(), "this" | "it" | "that"));
+    let proposal = query
+        .first()
+        .is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"));
+    let asks_method = query
+        .get(1)
+        .is_some_and(|w| matches!(w.as_str(), "could" | "might" | "would" | "should"))
+        && query
+            .first()
+            .is_some_and(|w| matches!(w.as_str(), "what" | "how" | "where"));
     let proposed_use = !tentative && (proposal || asks_method || prediction);
     // Describe the effect as a goal. Replaying a yes/no question as
     // the final instruction often makes the speaker simply affirm it.
@@ -2484,11 +2862,16 @@ pub(super) fn assess_attempt(
         if let Some(line) = super::free_voice::single_question(prompt, &mut generate) {
             let anchors = detail_phrases(draft);
             let reply = named_parties::tokens(&line);
-            if anchors.iter().any(|a| named_parties::tokens(a).iter().any(|t| t.len() > 2 && reply.contains(t)))
-                && !scene.assigns_self_as_other(&line)
+            if anchors.iter().any(|a| {
+                named_parties::tokens(a)
+                    .iter()
+                    .any(|t| t.len() > 2 && reply.contains(t))
+            }) && !scene.assigns_self_as_other(&line)
                 && scene.unsupported_object(draft, &line).is_none()
                 && !super::spoken_question::echoes_player(draft, &line)
-                && !line.to_lowercase().contains(&question.trim().to_lowercase())
+                && !line
+                    .to_lowercase()
+                    .contains(&question.trim().to_lowercase())
                 && super::spoken_question::displayable_speech(&line, &scene.own_persona)
             {
                 let wire = json!({"act":Act::Observe,"original":draft,"basis":draft,"line":line});
@@ -2528,7 +2911,9 @@ pub(super) fn assess_attempt(
     let responds = |line: &String| {
         let lower = line.to_lowercase();
         !scene.assigns_self_as_other(line)
-            && !line.trim_end_matches(['.', '!', '?']).ends_with(char::is_whitespace)
+            && !line
+                .trim_end_matches(['.', '!', '?'])
+                .ends_with(char::is_whitespace)
             && !lower.contains(&question.trim().to_lowercase())
             && !lower.contains("the friend ")
             && !lower.contains("the friend’s ")
@@ -2548,8 +2933,12 @@ pub(super) fn assess_attempt(
         if matches!(reply.first().map(String::as_str), Some("yes" | "no")) {
             return false;
         }
-        let mut focus = query.iter().skip(2).filter(|term| term.len() > 2 && *term != "the");
-        focus.clone().next().is_none() || focus.any(|term| reply.iter().any(|word| word.starts_with(term)))
+        let mut focus = query
+            .iter()
+            .skip(2)
+            .filter(|term| term.len() > 2 && *term != "the");
+        focus.clone().next().is_none()
+            || focus.any(|term| reply.iter().any(|word| word.starts_with(term)))
     };
     let first = spoken_line(&raw, draft, scene).filter(responds);
     let line = first.filter(relevant).or_else(|| {
@@ -2600,7 +2989,11 @@ pub(super) fn assess_attempt(
         }).ok()?;
         spoken_line(&raw, draft, scene).filter(responds)
     })?;
-    let act = if tentative { Act::Respond } else { Act::Observe };
+    let act = if tentative {
+        Act::Respond
+    } else {
+        Act::Observe
+    };
     let wire = json!({"act":act,"original":draft,"basis":draft,"line":line});
     Some((format!("Open scene: {wire}"), act.effect()))
 }

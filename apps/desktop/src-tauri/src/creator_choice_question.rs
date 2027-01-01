@@ -175,7 +175,8 @@ fn answer_after_report(
 }
 
 pub(super) fn answer_elsewhere(
-    scene: &WayfindingScene, draft: &str,
+    scene: &WayfindingScene,
+    draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let claim = scene.elsewhere_gesture.as_ref()?;
@@ -186,16 +187,24 @@ pub(super) fn answer_elsewhere(
     );
     let retry = format!("You only have the visitor's words: {}. Describe the one practical thing you'd need in order to check this. First person, one short sentence. No results.", json!(draft));
     [prompt, retry].into_iter().find_map(|prompt| {
-        free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate)
-            .filter(|line| {
-                let lower = line.to_lowercase().replace('’', "'");
-                !scene.assigns_self_as_other(line)
-                    && (lower.ends_with('?') || lower.starts_with("i ") || lower.starts_with("i'"))
-                    && !lower[..lower.len()-1].contains(['?', '.', '!', ';'])
-                    && !["i saw", "i felt", "i could feel", "i heard it", "i noticed", "i'll ", "i will "]
-                        .iter().any(|s| lower.contains(s))
-                    && scene.unsupported_object(draft, line).is_none()
-            })
+        free_voice::spoken_reply(&scene.speaker, draft, prompt, &mut generate).filter(|line| {
+            let lower = line.to_lowercase().replace('’', "'");
+            !scene.assigns_self_as_other(line)
+                && (lower.ends_with('?') || lower.starts_with("i ") || lower.starts_with("i'"))
+                && !lower[..lower.len() - 1].contains(['?', '.', '!', ';'])
+                && ![
+                    "i saw",
+                    "i felt",
+                    "i could feel",
+                    "i heard it",
+                    "i noticed",
+                    "i'll ",
+                    "i will ",
+                ]
+                .iter()
+                .any(|s| lower.contains(s))
+                && scene.unsupported_object(draft, line).is_none()
+        })
     })
 }
 
@@ -586,12 +595,21 @@ fn open_floor(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let q = opening_question::question_for_speaker(&scene.speaker, draft)?;
-    let terms = named_parties::tokens(&q);
+    let terms = named_parties::tokens(q);
     if !terms.iter().any(|w| w == "you")
-        || !terms.iter().any(|w| matches!(w.as_str(), "like" | "want" | "feel" | "care"))
+        || !terms
+            .iter()
+            .any(|w| matches!(w.as_str(), "like" | "want" | "feel" | "care"))
         || terms.iter().any(|w| w == "or")
-        || scene.present_helpers.iter().chain(scene.exits.iter().flat_map(|(_, cast)| cast))
-            .any(|name| named_parties::tokens(name).iter().any(|w| terms.contains(w)))
+        || scene
+            .present_helpers
+            .iter()
+            .chain(scene.exits.iter().flat_map(|(_, cast)| cast))
+            .any(|name| {
+                named_parties::tokens(name)
+                    .iter()
+                    .any(|w| terms.contains(w))
+            })
     {
         return None;
     }
@@ -599,15 +617,23 @@ fn open_floor(
     // something for the speaker, or an offer of work, as the floor.
     let about = terms.iter().position(|word| word == "about")?;
     let before = &terms[..about];
-    if before.iter().any(|w| matches!(w.as_str(), "me" | "him" | "her" | "them" | "us" | "we" | "i"))
-        || before.len() < 4 || terms.len() == about + 1
+    if before.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "me" | "him" | "her" | "them" | "us" | "we" | "i"
+        )
+    }) || before.len() < 4
+        || terms.len() == about + 1
     {
         return None;
     }
     let audience = if scene.co_listeners.is_empty() {
         "You are alone with a visitor".to_owned()
     } else {
-        format!("{} can hear you. You are speaking to a visitor", scene.co_listeners.join(", "))
+        format!(
+            "{} can hear you. You are speaking to a visitor",
+            scene.co_listeners.join(", ")
+        )
     };
     let prompt = format!(
         "Your role: {}. {} {audience} who asks: {q}? Speak as yourself. Say what you'd like or what you'd rather keep to yourself. No other voices.",
@@ -617,11 +643,13 @@ fn open_floor(
         "You are {}. {} {audience}. The visitor asks: {q}? Give one short sentence about what you prefer. You may decline.",
         scene.speaker, scene.own_persona,
     );
-    [prompt, short].into_iter().find_map(|p|
-        free_voice::spoken_reply(&scene.speaker, draft, p, generate)
-            .filter(|line| !scene.assigns_self_as_other(line)
+    [prompt, short].into_iter().find_map(|p| {
+        free_voice::spoken_reply(&scene.speaker, draft, p, generate).filter(|line| {
+            !scene.assigns_self_as_other(line)
                 && spoken_question::displayable_speech(line, &scene.own_persona)
-                && scene.unsupported_object(draft, line).is_none()))
+                && scene.unsupported_object(draft, line).is_none()
+        })
+    })
 }
 
 // The speaker is choosing a role. The following offer is context for
@@ -636,7 +664,10 @@ pub(super) fn role_choice(draft: &str) -> Option<(&str, &str)> {
         return None;
     }
     let (left, right, leads) = alternatives(draft.trim().get(..=question.len())?)?;
-    leads.iter().all(|lead| lead.contains("you")).then_some((left, right))
+    leads
+        .iter()
+        .all(|lead| lead.contains("you"))
+        .then_some((left, right))
 }
 
 fn choose_role(
@@ -647,7 +678,10 @@ fn choose_role(
 ) -> Option<String> {
     let (left, right) = options;
     let topics = [named_parties::tokens(left), named_parties::tokens(right)];
-    let setting = format!("You are {}. Your priorities: {}.", scene.speaker, scene.own_persona);
+    let setting = format!(
+        "You are {}. Your priorities: {}.",
+        scene.speaker, scene.own_persona
+    );
     for prompt in [
         format!("{setting} Your visitor asks {}. Say which part you prefer and why in one sentence. They can take the other role. Speak only for yourself. Nobody has done anything yet.",json!(draft)),
         format!("Which role would you prefer, to {left} or to {right}? {setting} Give one first-person preference. Choose one or decline both. No promises."),
@@ -689,7 +723,10 @@ pub(super) fn offered_preference(
     if let Some(options) = role_choice(draft) {
         let question = draft.get(..=draft.find('?')?)?;
         let addressed = opening_question::question_for_speaker(&scene.speaker, question)?;
-        if addressed.split_once(',').is_some_and(|(_, tail)| !tail.trim_start().to_ascii_lowercase().starts_with("or ")) {
+        if addressed
+            .split_once(',')
+            .is_some_and(|(_, tail)| !tail.trim_start().to_ascii_lowercase().starts_with("or "))
+        {
             return None;
         }
         let line = choose_role(scene, draft, options, &mut generate)?;
@@ -707,7 +744,9 @@ pub(super) fn offered_preference(
         // or multiple requests to the compound route.
         if addressed.contains(['"', '“', '”', ':', ','])
             || terms.get(1).is_none_or(|w| w != "you")
-            || terms.iter().any(|w| matches!(w.as_str(), "i" | "we" | "then"))
+            || terms
+                .iter()
+                .any(|w| matches!(w.as_str(), "i" | "we" | "then"))
         {
             return None;
         }
@@ -806,8 +845,15 @@ pub(super) fn personal_options(
     let words = named_parties::tokens(question);
     if !words.iter().any(|w| w == "or")
         || !words.iter().any(|w| matches!(w.as_str(), "you" | "your"))
-        || !words.first().is_some_and(|w| matches!(w.as_str(), "which" | "what" | "where" | "how"))
-        || words.iter().any(|w| matches!(w.as_str(), "did" | "was" | "were" | "i" | "we" | "can" | "saw" | "know" | "heard"))
+        || !words
+            .first()
+            .is_some_and(|w| matches!(w.as_str(), "which" | "what" | "where" | "how"))
+        || words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "did" | "was" | "were" | "i" | "we" | "can" | "saw" | "know" | "heard"
+            )
+        })
     {
         return None;
     }
@@ -825,7 +871,10 @@ pub(super) fn personal_options(
         question
     };
     let anchors = named_parties::tokens(topics);
-    let context = format!("You are {} at {}. Your concerns: {}.", scene.speaker, scene.here, scene.own_persona);
+    let context = format!(
+        "You are {} at {}. Your concerns: {}.",
+        scene.speaker, scene.here, scene.own_persona
+    );
     for prompt in [
         format!("Please answer in the first person in about ten words. Choose your favourite and mention it by name. Visitor: {}. {context}", json!(draft)),
         format!("A friend asks you: {}. Give your own personal preference in one sentence. Say what you'd rather do and why. Don't repeat the question. {context}", json!(draft)),
@@ -929,12 +978,14 @@ pub(super) fn surface_answer(
 }
 
 fn uses_instrument(name: &str, line: &str) -> bool {
-    let Some(noun) = name.split_whitespace().last() else { return false; };
+    let Some(noun) = name.split_whitespace().last() else {
+        return false;
+    };
     // Permit ordinary singular/plural shifts and omitted adjectives.
     let head = noun.trim_end_matches('s');
-    named_parties::tokens(line).iter().any(|term| {
-        term == noun || head.len() >= 3 && term.trim_end_matches('s') == head
-    })
+    named_parties::tokens(line)
+        .iter()
+        .any(|term| term == noun || head.len() >= 3 && term.trim_end_matches('s') == head)
 }
 
 fn attached_detail<'a>(context: &'a str, name: &str) -> Option<&'a str> {
@@ -942,10 +993,15 @@ fn attached_detail<'a>(context: &'a str, name: &str) -> Option<&'a str> {
     sentences.find(|s| uses_instrument(name, s))?;
     let detail = sentences.next()?.trim();
     let words = named_parties::tokens(detail);
-    let [relation, det, ..] = words.as_slice() else { return None; };
-    if !matches!(relation.as_str(), "on" | "under" | "inside" | "along" | "across")
-        || !matches!(det.as_str(), "its" | "the")
-        || detail.contains(['?', '"', '“', '”']) || words.len() < 6
+    let [relation, det, ..] = words.as_slice() else {
+        return None;
+    };
+    if !matches!(
+        relation.as_str(),
+        "on" | "under" | "inside" | "along" | "across"
+    ) || !matches!(det.as_str(), "its" | "the")
+        || detail.contains(['?', '"', '“', '”'])
+        || words.len() < 6
     {
         return None;
     }
@@ -969,8 +1025,12 @@ fn visible_feature(
     // Address the choice, not the object's acquisition. Lead with
     // what the speaker can see rather than the name of the person
     // addressed, which the narrator can mistake for the addressee.
-    let request = draft.trim().strip_prefix(speaker.split_whitespace().next()?)
-        .and_then(|s| s.trim_start().strip_prefix(',')).unwrap_or(draft).trim();
+    let request = draft
+        .trim()
+        .strip_prefix(speaker.split_whitespace().next()?)
+        .and_then(|s| s.trim_start().strip_prefix(','))
+        .unwrap_or(draft)
+        .trim();
     // If a suggestion needs an unestablished prop, keep the same
     // evidence on retry. The witness can still disagree.
     let shared = named_parties::tokens(context);
@@ -1038,8 +1098,9 @@ pub(super) fn opening_advice(
     // Resolve by shared evidence instead of a particular wording. Several
     // words can describe one instrument. Prefer the head of that same
     // phrase, but don't pick between two distinct pieces of evidence.
-    let mut candidates = question_words.iter().filter(|word| word.len() > 3
-        && opening_words.contains(word))
+    let mut candidates = question_words
+        .iter()
+        .filter(|word| word.len() > 3 && opening_words.contains(word))
         .filter_map(|word| attached_detail(setting, word).map(|detail| (word, detail)));
     let (mut object, attached) = candidates.next()?;
     for (word, detail) in candidates {
@@ -1052,8 +1113,11 @@ pub(super) fn opening_advice(
     // object indirectly while the reader still needs the named topic.
     let start = opening_words.iter().position(|word| word == object)?;
     let name = match opening_words.get(..start)? {
-        [.., article, adjective] if matches!(article.as_str(), "a" | "an" | "the")
-            && adjective.len() > 2 => format!("{adjective} {object}"),
+        [.., article, adjective]
+            if matches!(article.as_str(), "a" | "an" | "the") && adjective.len() > 2 =>
+        {
+            format!("{adjective} {object}")
+        }
         _ => object.clone(),
     };
     let intent = division::ask_model(
@@ -1063,7 +1127,15 @@ pub(super) fn opening_advice(
     if intent != "advice" {
         return None;
     }
-    visible_feature(&supported, setting, &name, speaker, persona, draft, &mut generate)
+    visible_feature(
+        &supported,
+        setting,
+        &name,
+        speaker,
+        persona,
+        draft,
+        &mut generate,
+    )
 }
 
 /// A suggestion about evidence needs the clue as well as the object's
@@ -1075,13 +1147,18 @@ fn witness_suggestion(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let setting = scene.opening_evidence.as_deref()?;
-    let setting = setting.strip_prefix(&format!("{}. ", scene.here)).unwrap_or(setting);
+    let setting = setting
+        .strip_prefix(&format!("{}. ", scene.here))
+        .unwrap_or(setting);
     let (opening, speech) = setting.split_once('“')?;
     let observation = speech.split(['.', '!', '”']).next()?;
     // In a room with several speakers an anonymous "I" cannot
     // establish the current speaker's own observation.
-    if !scene.opening_belongs_to_speaker && named_parties::tokens(observation)
-        .iter().any(|w| matches!(w.as_str(), "i" | "my" | "me" | "our" | "we")) {
+    if !scene.opening_belongs_to_speaker
+        && named_parties::tokens(observation)
+            .iter()
+            .any(|w| matches!(w.as_str(), "i" | "my" | "me" | "our" | "we"))
+    {
         return None;
     }
     let context = format!("{opening} {observation}");
@@ -1117,7 +1194,6 @@ fn witness_suggestion(
     None
 }
 
-
 /// Only the participants in the latest exchange can continue it this way.
 /// A reason is new speech about the preference, not a second vote on an
 /// older invitation, an acceptance, or evidence that anyone did the work.
@@ -1128,7 +1204,8 @@ pub(super) fn preference_reason(
 ) -> Option<(String, u64)> {
     let (source, owner, reply) = scene.personal_words.as_ref()?;
     let question = draft.trim().strip_suffix('?')?;
-    if owner != &scene.speaker || reply.ends_with('?')
+    if owner != &scene.speaker
+        || reply.ends_with('?')
         || scene.shared_previous_reply.as_ref() != Some(reply)
         || question.contains(['?', '.', '!', ';', '\n'])
     {
@@ -1140,10 +1217,18 @@ pub(super) fn preference_reason(
     let words = named_parties::tokens(question);
     let topic = |w: &String| w.len() >= 4 && w != "prefer" && prior.contains(w);
     // A demonstrative can also introduce a completely new subject.
-    let related = |w: &String| topic(w)
-        || matches!(w.as_str(), "job" | "role" | "part" | "task" | "one" | "choice");
-    if !words.iter().any(related) && !question.eq_ignore_ascii_case("why")
-        && !words.last().is_some_and(|w| matches!(w.as_str(), "this" | "that" | "it"))
+    let related = |w: &String| {
+        topic(w)
+            || matches!(
+                w.as_str(),
+                "job" | "role" | "part" | "task" | "one" | "choice"
+            )
+    };
+    if !words.iter().any(related)
+        && !question.eq_ignore_ascii_case("why")
+        && !words
+            .last()
+            .is_some_and(|w| matches!(w.as_str(), "this" | "that" | "it"))
     {
         return None;
     }
@@ -1152,7 +1237,9 @@ pub(super) fn preference_reason(
             format!("A visitor offered two jobs. You replied {}. They ask {}. Classify the question. reason = asks for your motivation for this preference. other = changes the subject, requests action, asks for recall, or makes another offer.", json!(reply), json!(draft)),
             "intent", &["reason", "other"], 16, &mut generate,
         )?;
-        if intent != "reason" { return None; }
+        if intent != "reason" {
+            return None;
+        }
     }
     let shared = format!("{offer} {reply} {draft}");
     let aim = scene.speaker_aim.as_deref().unwrap_or_default();
@@ -1201,12 +1288,17 @@ pub(super) fn earlier_preference(
     if let Some((source, owner, reply)) = &scene.personal_words {
         let words = named_parties::tokens(question);
         let keys = words.iter().map(String::as_str).collect::<Vec<_>>();
-        let own_choice = owner == &scene.speaker && !reply.ends_with('?')
+        let own_choice = owner == &scene.speaker
+            && !reply.ends_with('?')
             && question.trim() == draft.trim().strip_suffix('?')?;
         // The speaker and everyone listening must have shared both
         // halves of the immediately preceding exchange.
-        let recent = own_choice && scene.shared_previous_reply.as_ref() == Some(reply)
-            && scene.shared_cue_context.first().is_some_and(|q| role_choice(q).is_some());
+        let recent = own_choice
+            && scene.shared_previous_reply.as_ref() == Some(reply)
+            && scene
+                .shared_cue_context
+                .first()
+                .is_some_and(|q| role_choice(q).is_some());
         let mut short = keys.clone();
         if recent {
             short.retain(|w| !matches!(*w, "just" | "earlier" | "again" | "now"));
@@ -1216,9 +1308,12 @@ pub(super) fn earlier_preference(
                 return Some((reply.clone(), Some(*source)));
             }
         }
-        if own_choice && matches!(short.as_slice(),
-            ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
-            | ["which", "one", "did", "you", "choose" | "pick" | "prefer"])
+        if own_choice
+            && matches!(
+                short.as_slice(),
+                ["which" | "what", "did", "you", "choose" | "pick" | "prefer"]
+                    | ["which", "one", "did", "you", "choose" | "pick" | "prefer"]
+            )
         {
             if recent {
                 return Some((reply.clone(), Some(*source)));
@@ -1231,14 +1326,32 @@ pub(super) fn earlier_preference(
                 return Some((reply.clone(), Some(*source)));
             }
         }
-        if owner == &scene.speaker && question.trim() == draft.trim().strip_suffix('?')?
-            && matches!(keys.as_slice(), ["what", "did", "you", "say" | "suggest" | "want" | "propose", ..])
-            && !has("or") && !has("and") && !has("why")
+        if owner == &scene.speaker
+            && question.trim() == draft.trim().strip_suffix('?')?
+            && matches!(
+                keys.as_slice(),
+                [
+                    "what",
+                    "did",
+                    "you",
+                    "say" | "suggest" | "want" | "propose",
+                    ..
+                ]
+            )
+            && !has("or")
+            && !has("and")
+            && !has("why")
         {
             let subject = named_parties::tokens(reply);
-            let topic = keys[4..].iter().filter(|w| !matches!(**w,
-                "to" | "do" | "about" | "with" | "that" | "the" | "again" | "it" | "a"
-            )).collect::<Vec<_>>();
+            let topic = keys[4..]
+                .iter()
+                .filter(|w| {
+                    !matches!(
+                        **w,
+                        "to" | "do" | "about" | "with" | "that" | "the" | "again" | "it" | "a"
+                    )
+                })
+                .collect::<Vec<_>>();
             if topic.iter().all(|w| subject.iter().any(|term| term == **w)) {
                 let raw = generate(Generation {
                     role: Role::Director,
@@ -1274,7 +1387,7 @@ pub(super) fn earlier_preference(
             max_tokens: 18,
         }).ok()?;
         return (serde_json::from_str::<Value>(&raw).ok()?["answer"] == "yes")
-            .then(||(reply.clone(),Some(*source)));
+            .then(|| (reply.clone(), Some(*source)));
     }
     if scene.offered_options.is_empty() {
         if !has("two") {
@@ -1389,37 +1502,59 @@ pub(super) fn answer(
     // A shared object may itself be the subject. Retain its name as
     // the instrument of the proposal instead of recruiting the addressee.
     let single = question && !draft.trim_end_matches(['?', ' ']).contains(['.', '!', '?']);
-    let how = tokens.windows(2).position(|pair| {
-        pair[0] == "how" && matches!(pair[1], "can" | "could" | "might")
-    }).map(|index| &tokens[index + 2..]);
+    let how = tokens
+        .windows(2)
+        .position(|pair| pair[0] == "how" && matches!(pair[1], "can" | "could" | "might"))
+        .map(|index| &tokens[index + 2..]);
     let subject = how.and_then(|tail| {
         let (det, rest) = tail.split_first()?;
-        if !matches!(*det, "the" | "this" | "that" | "these" | "those" | "our" | "my") {
+        if !matches!(
+            *det,
+            "the" | "this" | "that" | "these" | "those" | "our" | "my"
+        ) {
             return None;
         }
         let end = rest.iter().position(|term| *term == "help")?;
-        let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref())?;
-        let words = setting.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty())
-            .map(str::to_lowercase).collect::<Vec<_>>();
+        let setting = scene
+            .opening_evidence
+            .as_deref()
+            .or(scene.current_place.as_deref())?;
+        let words = setting
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
         // Stop before a relative clause ("the card we found"). Matching
         // only an adjective could imply a different object was present.
-        let name = rest[..end].iter().take_while(|w| {
-            !matches!(**w, "i" | "we" | "they" | "you" | "she" | "he" | "which" | "that")
-        }).copied().collect::<Vec<_>>();
+        let name = rest[..end]
+            .iter()
+            .take_while(|w| {
+                !matches!(
+                    **w,
+                    "i" | "we" | "they" | "you" | "she" | "he" | "which" | "that"
+                )
+            })
+            .copied()
+            .collect::<Vec<_>>();
         let mut remaining = words.iter();
         (!name.is_empty() && name.iter().all(|term| remaining.any(|word| word == term)))
             .then(|| name.join(" "))
     });
-    let advice = single && (subject.is_some()
-        || how.is_some_and(|tail| matches!(tail.first(), Some(&"we" | &"i")))
-            && (has("use") || has("help")));
-    let applied = single && tokens.windows(4).any(|part| {
-        part[0] == "how" && matches!(part[1], "would" | "could" | "might")
-            && part[2] == "you" && part[3] == "use"
-    });
+    let advice = single
+        && (subject.is_some()
+            || how.is_some_and(|tail| matches!(tail.first(), Some(&"we" | &"i")))
+                && (has("use") || has("help")));
+    let applied = single
+        && tokens.windows(4).any(|part| {
+            part[0] == "how"
+                && matches!(part[1], "would" | "could" | "might")
+                && part[2] == "you"
+                && part[3] == "use"
+        });
     let advice = advice || applied;
     let preference = preference && !applied;
-    let perception = question && !applied
+    let perception = question
+        && !applied
         && (scene.marking_observation
             || [
                 "see", "hear", "visible", "spot", "sight", "view", "make out",
@@ -1450,12 +1585,18 @@ pub(super) fn answer(
             || has("viewpoint");
         // A room-wide limit can describe another observer. Even a single
         // available fact is not automatically this speaker's own sighting.
-        if scoped_view && !scene.marking_observation && !scene.perception_limits.is_empty()
-            && scene.report_reply.is_none() && scene.situated_account.is_none()
+        if scoped_view
+            && !scene.marking_observation
+            && !scene.perception_limits.is_empty()
+            && scene.report_reply.is_none()
+            && scene.situated_account.is_none()
         {
-            statements = facts.iter().map(|fact| {
-                format!("{fact} I’d need to check my own view before I could vouch for it.")
-            }).collect();
+            statements = facts
+                .iter()
+                .map(|fact| {
+                    format!("{fact} I’d need to check my own view before I could vouch for it.")
+                })
+                .collect();
         }
         if facts.is_empty() {
             statements
@@ -1470,7 +1611,10 @@ pub(super) fn answer(
         if line == "Different question" || !statements.contains(&line) {
             return None;
         }
-        let basis = facts.iter().find(|fact| line.starts_with(fact.as_str())).cloned();
+        let basis = facts
+            .iter()
+            .find(|fact| line.starts_with(fact.as_str()))
+            .cloned();
         (
             line,
             "Answer from this viewpoint",
@@ -1488,20 +1632,51 @@ pub(super) fn answer(
         } else {
             // The same noun can be a living thing, a model, or a drawing.
             // Only use the setting visible to this speaker and audience.
-            let setting = scene.opening_evidence.as_deref().or(scene.current_place.as_deref());
+            let setting = scene
+                .opening_evidence
+                .as_deref()
+                .or(scene.current_place.as_deref());
             // Preserve the surrounding clause for matched objects. A short
             // prompt keeps other characters' dialogue from becoming instructions.
             let setting = setting.unwrap_or_default();
-            let topic = normalized.trim_end_matches('?').rsplit(['.', '!', '?']).next()?
+            let topic = normalized
+                .trim_end_matches('?')
+                .rsplit(['.', '!', '?'])
+                .next()?
                 .to_lowercase();
-            let topic = topic.split(|c: char| !c.is_alphanumeric()).collect::<Vec<_>>();
-            let relevant = setting.split_inclusive(['.', '!', '?'])
-                .filter(|line| line.split(|c: char| !c.is_alphanumeric()).any(|term| {
-                    let word = term.to_lowercase();
-                    word.len() > 3 && topic.contains(&word.as_str()) && !matches!(word.as_str(),
-                        "would" | "could" | "like" | "this" | "that" | "with" | "want" | "have" | "which" | "what" | "about" | "your"
-                        | "here" | "already" | "where" | "should" | "help" | "rather")
-                }))
+            let topic = topic
+                .split(|c: char| !c.is_alphanumeric())
+                .collect::<Vec<_>>();
+            let relevant = setting
+                .split_inclusive(['.', '!', '?'])
+                .filter(|line| {
+                    line.split(|c: char| !c.is_alphanumeric()).any(|term| {
+                        let word = term.to_lowercase();
+                        word.len() > 3
+                            && topic.contains(&word.as_str())
+                            && !matches!(
+                                word.as_str(),
+                                "would"
+                                    | "could"
+                                    | "like"
+                                    | "this"
+                                    | "that"
+                                    | "with"
+                                    | "want"
+                                    | "have"
+                                    | "which"
+                                    | "what"
+                                    | "about"
+                                    | "your"
+                                    | "here"
+                                    | "already"
+                                    | "where"
+                                    | "should"
+                                    | "help"
+                                    | "rather"
+                            )
+                    })
+                })
                 .take(2)
                 .collect::<String>();
             if relevant.is_empty() && !preference {
@@ -1515,7 +1690,9 @@ pub(super) fn answer(
                 // naming its subject again. Keep it with the matched sentence.
                 let opening = setting.split('“').next().unwrap_or_default().trim();
                 let context = if opening.chars().count() <= 520
-                    && relevant.trim().split_inclusive(['.', '!', '?'])
+                    && relevant
+                        .trim()
+                        .split_inclusive(['.', '!', '?'])
                         .all(|sentence| opening.contains(sentence.trim()))
                 {
                     opening
@@ -1554,17 +1731,31 @@ pub(super) fn answer(
         // If the question supplies an instrument, the player is asking
         // what to do with it. A generic request to question a witness can
         // answer an entirely different problem in the same opening.
-        let instrument = subject.as_deref().filter(|_| grounded && advice && alternatives.is_none());
-        let suggestion = if let (Some(name), Some(setting)) = (instrument, shared_setting.as_deref()) {
-            visible_feature(&|line| scene.unsupported_object(draft, line).is_none(),
-                setting, name, &scene.speaker, &scene.own_persona, draft, &mut generate)
-        } else if grounded && advice && alternatives.is_none()
-            && instrument.is_none() && applied && (has("choose") || has("decide"))
-        {
-            witness_suggestion(scene, draft, &mut generate)
-        } else {
-            None
-        };
+        let instrument = subject
+            .as_deref()
+            .filter(|_| grounded && advice && alternatives.is_none());
+        let suggestion =
+            if let (Some(name), Some(setting)) = (instrument, shared_setting.as_deref()) {
+                visible_feature(
+                    &|line| scene.unsupported_object(draft, line).is_none(),
+                    setting,
+                    name,
+                    &scene.speaker,
+                    &scene.own_persona,
+                    draft,
+                    &mut generate,
+                )
+            } else if grounded
+                && advice
+                && alternatives.is_none()
+                && instrument.is_none()
+                && applied
+                && (has("choose") || has("decide"))
+            {
+                witness_suggestion(scene, draft, &mut generate)
+            } else {
+                None
+            };
         let line = suggestion.or_else(|| {
             let mut propose = |prompt| {
                 let raw = generate(Generation {

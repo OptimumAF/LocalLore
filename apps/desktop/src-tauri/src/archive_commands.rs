@@ -94,7 +94,14 @@ pub async fn archive_export_preview(
             // Existing trusted Host private authorization and exact live session scope.
             // The archive subsequently checks its own coherent captured branch head.
             authorize_export(&host, &session, &scope, expected_revision)?;
-            archive::capture_edition(work, &path, &scope.story, &scope.branch, expected_revision, edition_story.as_deref())
+            archive::capture_edition(
+                work,
+                &path,
+                &scope.story,
+                &scope.branch,
+                expected_revision,
+                edition_story.as_deref(),
+            )
         })
     })
     .await

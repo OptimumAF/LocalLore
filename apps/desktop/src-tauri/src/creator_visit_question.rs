@@ -22,7 +22,14 @@ pub(super) fn target<'a>(
         Some((cue, rest))
             if matches!(
                 cue.trim().to_lowercase().as_str(),
-                "go ahead" | "over to you" | "your turn" | "go on" | "you first" | "you go first" | "yes" | "please"
+                "go ahead"
+                    | "over to you"
+                    | "your turn"
+                    | "go on"
+                    | "you first"
+                    | "you go first"
+                    | "yes"
+                    | "please"
             ) =>
         {
             let (address, question) = rest.split_once(['.', '!', ','])?;
@@ -34,7 +41,13 @@ pub(super) fn target<'a>(
         // With no vocative, parse the entire request against the same
         // modal and imperative grammar used after a name. Only a direct
         // request for a unique, present listener can pass below.
-        None if !draft.trim().trim_end_matches(['.', '!', '?']).contains(['.', ';', '!', '?', '\n']) => draft,
+        None if !draft
+            .trim()
+            .trim_end_matches(['.', '!', '?'])
+            .contains(['.', ';', '!', '?', '\n']) =>
+        {
+            draft
+        }
         _ => return None,
     };
     let mut request = body.trim().trim_end_matches(['.', '!', '?']);
@@ -83,8 +96,14 @@ pub(super) fn target<'a>(
                     | "privately"
                     | "private"
                     | "alone"
-                    | "confidentially" | "confidential" | "confidence"
-                    | "once" | "apart" | "separately" | "between" | "quietly"
+                    | "confidentially"
+                    | "confidential"
+                    | "confidence"
+                    | "once"
+                    | "apart"
+                    | "separately"
+                    | "between"
+                    | "quietly"
                     | "afterward"
                     | "first"
                     | "eventually"
@@ -221,12 +240,37 @@ pub(super) fn suggestion_topic(listener: &str, draft: &str) -> Option<String> {
     let name = named_parties::tokens(listener);
     let at = words.iter().position(|w| name.first() == Some(w))?;
     let (address, subject) = words.split_at(at);
-    let topic = subject.strip_prefix(name.as_slice()).unwrap_or(&subject[1..]);
-    if address.is_empty() || topic.len() < 3 || draft.contains(['“', '"', ';'])
-        || !address.iter().any(|s| matches!(s.as_str(), "tell" | "explain" | "share" | "pitch"))
-        || named_parties::tokens(draft).iter().any(|s| matches!(s.as_str(),
-            "not" | "don" | "never" | "wait" | "later" | "before" | "after" | "unless" | "if" | "when" |
-            "saw" | "heard" | "agreed" | "promised" | "decided" | "private" | "secret"))
+    let topic = subject
+        .strip_prefix(name.as_slice())
+        .unwrap_or(&subject[1..]);
+    if address.is_empty()
+        || topic.len() < 3
+        || draft.contains(['“', '"', ';'])
+        || !address
+            .iter()
+            .any(|s| matches!(s.as_str(), "tell" | "explain" | "share" | "pitch"))
+        || named_parties::tokens(draft).iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "not"
+                    | "don"
+                    | "never"
+                    | "wait"
+                    | "later"
+                    | "before"
+                    | "after"
+                    | "unless"
+                    | "if"
+                    | "when"
+                    | "saw"
+                    | "heard"
+                    | "agreed"
+                    | "promised"
+                    | "decided"
+                    | "private"
+                    | "secret"
+            )
+        })
     {
         return None;
     }
@@ -241,13 +285,15 @@ fn offered_idea<'a>(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(&'a str, String)> {
-    let [listener] = scene.visit_listeners.as_slice() else { return None };
+    let [listener] = scene.visit_listeners.as_slice() else {
+        return None;
+    };
     let topic = suggestion_topic(listener, draft)?;
     let kind = super::division::ask_model(
         format!("Is the visitor asking you to share a suggestion with a listener now (idea), report something you saw (memory), or neither (other)? A plan is an idea. Never share if told to wait. Visitor: {}", json!(draft)),
         "decision", &["idea", "memory", "other"], 16, generate,
     )?;
-    (kind == "idea").then(|| (listener.as_str(), topic))
+    (kind == "idea").then_some((listener.as_str(), topic))
 }
 
 pub(super) fn speak(
@@ -259,10 +305,13 @@ pub(super) fn speak(
         &scene.speaker,
         scene.present_helpers.iter().map(String::as_str),
         draft,
-    ).or_else(|| {
+    )
+    .or_else(|| {
         // Reuse the direct-request grammar. No guessed person, implicit
         // audience expansion or private instructions go to this listener.
-        let [chosen] = scene.visit_listeners.as_slice() else { return None };
+        let [chosen] = scene.visit_listeners.as_slice() else {
+            return None;
+        };
         let topic = indirect_topic(&scene.speaker, draft)?;
         Some((chosen.as_str(), topic))
     });
@@ -318,19 +367,36 @@ pub(super) fn speak(
     let question_schema = if let Some(ask) = &offered {
         // The companion can leave room for the listener to decline.
         json!({"enum":[format!("{ask}?"), format!("{ask}, if you feel like choosing?")]})
+    } else if let Some(prefix) = &modal {
+        json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
     } else {
-        if let Some(prefix) = &modal {
-            json!({"type":"string","pattern":format!("^{prefix} [A-Za-z][^.!?\\n]{{2,105}}\\?$")})
-        } else {
-            json!({"type":"string","maxLength":160})
-        }
+        json!({"type":"string","maxLength":160})
     };
     let schema = json!({"type":"object","properties":{"question":question_schema},
         "additionalProperties":false,"required":["question"]});
     // A generic agreement question can drop the actual method. Prefer
     // preserving the concrete subject, not just a framing word like 'idea'.
-    let focus = direct.iter().rev().copied().filter(|w| w.len() >= 4 &&
-        !matches!(*w, "what" | "about" | "that" | "through" | "idea" | "think" | "your" | "with" | "from")).take(2).collect::<Vec<_>>();
+    let focus = direct
+        .iter()
+        .rev()
+        .copied()
+        .filter(|w| {
+            w.len() >= 4
+                && !matches!(
+                    *w,
+                    "what"
+                        | "about"
+                        | "that"
+                        | "through"
+                        | "idea"
+                        | "think"
+                        | "your"
+                        | "with"
+                        | "from"
+                )
+        })
+        .take(2)
+        .collect::<Vec<_>>();
     let solo = !collective && offered.is_none() && modal.is_none();
     for attempt in 0..2 {
         // A first-person joint decision in the instructions can leak
@@ -344,12 +410,14 @@ pub(super) fn speak(
             format!("Ask a person {topic}. Address them as you. Write just the question, without their name.")
         } else if solo {
             format!("Your visitor wants to know {subject}. Ask the person directly, in the second person. Use the same subject and ask just one question.")
-        } else { format!(
+        } else {
+            format!(
             "You are {}. You offered to speak first on a visit. Ask the person beside you one short, natural question. The player wants you to find out {}. {} Keep the same words including we should or should we for a joint decision. Otherwise address the listener as you. No names, answers or stage directions.",
             scene.speaker,
             json!(subject),
             if attempt == 0 { "Ask them in your own words." } else { "Use the topic words, changing he or she to you." }
-        ) };
+        )
+        };
         let raw = generate(Generation {
             role: Role::Narrator,
             schema: Some(schema.clone()),
@@ -404,9 +472,16 @@ pub(super) fn speak(
                 && !(words.iter().any(|s| s == "we" || s == "us")
                     && (!direct.contains(&"should")
                         || words.iter().any(|w| w == "should" || w == "could"))))
-            || (!pitch && !collective && !words.iter().any(|s| s == "you" || s == "your")
-                && (!solo || direct.iter().any(|s| matches!(*s, "he" | "she" | "they" | "you"))
-                    || words.iter().any(|s| matches!(s.as_str(), "we" | "he" | "she" | "they" | "i"))
+            || (!pitch
+                && !collective
+                && !words.iter().any(|s| s == "you" || s == "your")
+                && (!solo
+                    || direct
+                        .iter()
+                        .any(|s| matches!(*s, "he" | "she" | "they" | "you"))
+                    || words
+                        .iter()
+                        .any(|s| matches!(s.as_str(), "we" | "he" | "she" | "they" | "i"))
                     || words.first().map(String::as_str) != direct.first().copied()))
             || offered.is_none()
                 && !words.iter().any(|w| {
@@ -463,17 +538,31 @@ pub(super) fn respond(
     // A vocative can also close a short follow-up. The player has
     // already selected this speaker, and the host checked that everyone
     // in the current audience heard the visitor's preceding question.
-    let terms = named_parties::tokens(body.strip_suffix('?')
-        .and_then(|body| body.rsplit_once(','))
-        .filter(|(_, name)| scene.speaker.eq_ignore_ascii_case(name.trim())
-            || scene.speaker.split_whitespace().next().is_some_and(|n| n.eq_ignore_ascii_case(name.trim())))
-        .map_or(body, |(question, _)| question));
+    let terms = named_parties::tokens(
+        body.strip_suffix('?')
+            .and_then(|body| body.rsplit_once(','))
+            .filter(|(_, name)| {
+                scene.speaker.eq_ignore_ascii_case(name.trim())
+                    || scene
+                        .speaker
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(name.trim()))
+            })
+            .map_or(body, |(question, _)| question),
+    );
     // Tokenization splits an interrogative contraction at the apostrophe.
     // Keep the rest of the question, including any new subject.
     let terms = match terms.as_slice() {
-        [wh, s, rest @ ..] if s == "s" && matches!(wh.as_str(), "what" | "how" | "which")
-            && body.contains(['\'', '’']) => std::iter::once(wh.clone())
-                .chain(rest.iter().cloned()).collect(),
+        [wh, s, rest @ ..]
+            if s == "s"
+                && matches!(wh.as_str(), "what" | "how" | "which")
+                && body.contains(['\'', '’']) =>
+        {
+            std::iter::once(wh.clone())
+                .chain(rest.iter().cloned())
+                .collect()
+        }
         _ => terms,
     };
     let subject = named_parties::tokens(question);
@@ -620,12 +709,19 @@ pub(super) fn respond(
     // A handed-over question about perception isn't itself a record of
     // seeing anything. A witness without a shared account can propose
     // a check. Use only a subject supplied in the question.
-    let observation = (!pending && scene.reported_action.is_none()
+    let observation = (!pending
+        && scene.reported_action.is_none()
         && scene.last_shared_movement.is_none()
-        && subject.windows(3).any(|p| p[0] == "did" && p[1] == "you"
-            && matches!(p[2].as_str(), "see" | "hear" | "notice")))
-        .then(|| subject.windows(2).find(|p| matches!(p[0].as_str(), "the" | "a" | "an")
-            && anchor(&p[1])).map(|p| &p[1])).flatten();
+        && subject.windows(3).any(|p| {
+            p[0] == "did" && p[1] == "you" && matches!(p[2].as_str(), "see" | "hear" | "notice")
+        }))
+    .then(|| {
+        subject
+            .windows(2)
+            .find(|p| matches!(p[0].as_str(), "the" | "a" | "an") && anchor(&p[1]))
+            .map(|p| &p[1])
+    })
+    .flatten();
     let self_name = scene.speaker.split_whitespace().next()?;
     let (context, wording) = if pending {
         ("The visitor has just asked. You have not answered yet. Explain what you need to check before you can respond.",
@@ -641,7 +737,10 @@ pub(super) fn respond(
     for (index, guide) in [
         "Give your opinion or suggest a next step.",
         "Explain what you would need before choosing.",
-    ].iter().enumerate() {
+    ]
+    .iter()
+    .enumerate()
+    {
         let prompt = format!(
             "You play {}. Your outlook: {}. Here is what is in front of you: {}. {context} {} Write one sentence in your own voice. Keep to the subject {}. Don't invent an object, a past event or another person's decision. Question: {}",
             scene.speaker,
@@ -670,7 +769,9 @@ pub(super) fn respond(
             schema: Some(if first_reply {
                 json!({"type":"object","additionalProperties":false,"required":["reply"],
                     "properties":{"reply":{"type":"string","maxLength":136}}})
-            } else {schema.clone()}),
+            } else {
+                schema.clone()
+            }),
             max_tokens: 80,
         })
         .ok()?;
@@ -678,9 +779,21 @@ pub(super) fn respond(
         let line = parsed["reply"].as_str()?.trim();
         let words = named_parties::tokens(line);
         if !spoken_question::displayable_speech(line, &scene.own_persona)
-            || first_reply && observation.is_some_and(|noun| !words.contains(noun)
-                || !words.iter().any(|word| matches!(word.as_str(), "could" | "need" | "would" | "want" | "try" | "can")))
-            || first_reply && (!line.ends_with(['.', '!', '?']) || !words.iter().any(|s| matches!(s.as_str(), "i" | "my" | "me")))
+            || first_reply
+                && observation.is_some_and(|noun| {
+                    !words.contains(noun)
+                        || !words.iter().any(|word| {
+                            matches!(
+                                word.as_str(),
+                                "could" | "need" | "would" | "want" | "try" | "can"
+                            )
+                        })
+                })
+            || first_reply
+                && (!line.ends_with(['.', '!', '?'])
+                    || !words
+                        .iter()
+                        .any(|s| matches!(s.as_str(), "i" | "my" | "me")))
             || line.contains(['*', '"', ':', '\n', '“', '”'])
             || !(4..=35).contains(&words.len())
             || !words.iter().any(|s| anchor(s) && subject.contains(s))

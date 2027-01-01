@@ -721,13 +721,22 @@ pub(super) fn new_idea(
     // invitations, performed actions and questions about past words separate.
     // A forced binary classification commonly picks the first or last
     // option. Read the request in the director's own paraphrase instead.
-    let intent = generate(super::wayfinding::meaning(draft)).ok()?.to_lowercase();
+    let intent = generate(super::wayfinding::meaning(draft))
+        .ok()?
+        .to_lowercase();
     let verb = intent.split_once(" to ")?.1.split_whitespace().next()?;
-    if !matches!(verb, "suggest" | "consider" | "think" | "recommend" | "propose" | "imagine") {
+    if !matches!(
+        verb,
+        "suggest" | "consider" | "think" | "recommend" | "propose" | "imagine"
+    ) {
         return None;
     }
 
-    let problem = question.trim_end_matches('?').rsplit(['.', '!', ';', '\n']).next()?.trim();
+    let problem = question
+        .trim_end_matches('?')
+        .rsplit(['.', '!', ';', '\n'])
+        .next()?
+        .trim();
     for prompt in [
         format!("The problem: {problem}?\nYour friend asks: {draft}\nSuggest a simple idea, without technology. Answer in a single short sentence."),
         format!("A friend asks: {draft} Think creatively. Give one suggestion. Answer briefly, with your idea only."),
@@ -758,7 +767,9 @@ pub(super) fn previous_idea(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
     checked: impl Fn(&str, &str) -> Option<String>,
 ) -> Option<CreatorInterpretation> {
-    if scene.recent_advice.is_empty() { return None; }
+    if scene.recent_advice.is_empty() {
+        return None;
+    }
     // Give the director the actual words to evaluate. Classifying a
     // question about an earlier proposal without seeing it was routinely
     // mistaken for an invitation to invent another one.
@@ -770,14 +781,19 @@ pub(super) fn previous_idea(
                 "required":["answer"],"additionalProperties":false})),
             max_tokens: 15,
         }).ok()?;
-        if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "yes" { continue; }
+        if serde_json::from_str::<Value>(&raw).ok()?["answer"] != "yes" {
+            continue;
+        }
         let wire = json!({"act":"respond","original":draft,"line":format!("“{advice}”"),"own_suggestion":source});
         let text = format!("Open scene: {wire}");
         let label = "Recall their earlier words";
-        if checked(&text,label).as_deref() == Some("Own suggestion recalled") {
+        if checked(&text, label).as_deref() == Some("Own suggestion recalled") {
             return Some(CreatorInterpretation::LocalModel {
-                candidate: CreatorActionCandidate { text, label:label.into() },
-                model_profile:profile.into(),
+                candidate: CreatorActionCandidate {
+                    text,
+                    label: label.into(),
+                },
+                model_profile: profile.into(),
             });
         }
     }
@@ -1186,10 +1202,10 @@ pub(super) fn next_observer(
     let (question, after) = draft.trim().split_once('?')?;
     let after = after.trim().to_lowercase().replace('’', "'");
     if !after.is_empty()
-        && !(["i don't want ", "i want ", "i'd rather ", "that way "]
+        && (!["i don't want ", "i want ", "i'd rather ", "that way "]
             .iter()
             .any(|prefix| after.starts_with(prefix))
-            && !after
+            || after
                 .trim_end_matches('.')
                 .contains(['.', '?', ';', '!', '\n']))
     {
@@ -1213,7 +1229,7 @@ pub(super) fn next_observer(
     let words = question
         .split(|c: char| !c.is_alphanumeric())
         .collect::<Vec<_>>();
-    let has = |word: &str| words.iter().any(|token| *token == word);
+    let has = |word: &str| words.contains(&word);
     if !["check", "ask", "test", "find", "compare"]
         .iter()
         .any(|word| has(word))

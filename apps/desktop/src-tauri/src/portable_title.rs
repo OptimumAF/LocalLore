@@ -590,9 +590,10 @@ fn portable_scene_art(definition: &mut Definition) {
             continue;
         }
         let digest = locallore::inspection::sha256(image.src.as_bytes());
-        let copies: std::collections::BTreeMap<&str, &str> = serde_json::from_str(
-            include_str!("../../../../content/stories/portable-artwork.json"),
-        ).expect("reviewed scene artwork");
+        let copies: std::collections::BTreeMap<&str, &str> = serde_json::from_str(include_str!(
+            "../../../../content/stories/portable-artwork.json"
+        ))
+        .expect("reviewed scene artwork");
         if let Some(copy) = copies.get(digest.as_str()) {
             image.src = copy.to_string();
         }
@@ -757,10 +758,16 @@ pub(crate) fn permits_edition_copy(
     prefs: &std::collections::BTreeMap<String, String>,
     story: &str,
 ) -> bool {
-    let Some(raw) = prefs.get("locallore.creator.v1") else { return true };
-    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(raw) else { return false };
+    let Some(raw) = prefs.get("locallore.creator.v1") else {
+        return true;
+    };
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return false;
+    };
     catalog["titles"].as_array().is_some_and(|titles| {
-        titles.iter().all(|t| t["scope"]["story"] != story || t["rehearsalFor"].is_null())
+        titles
+            .iter()
+            .all(|t| t["scope"]["story"] != story || t["rehearsalFor"].is_null())
     })
 }
 
@@ -811,15 +818,26 @@ pub(crate) fn compatible_presentation(
     let (Ok(previous), Ok(next)) = (decode(original.as_bytes()), decode(revised.as_bytes())) else {
         return false;
     };
-    let (Some(a), Some(b)) = (&previous.definition.publication, &next.definition.publication) else {
+    let (Some(a), Some(b)) = (
+        &previous.definition.publication,
+        &next.definition.publication,
+    ) else {
         return false;
     };
     a.title_id == b.title_id
         && a.creator == b.creator
         && a.creator_id == b.creator_id
         && a.edition < b.edition
-        && previous.definition.cast_directory.iter().map(|p| (&p.name, &p.role))
-            .eq(next.definition.cast_directory.iter().map(|p| (&p.name, &p.role)))
+        && previous
+            .definition
+            .cast_directory
+            .iter()
+            .map(|p| (&p.name, &p.role))
+            .eq(next
+                .definition
+                .cast_directory
+                .iter()
+                .map(|p| (&p.name, &p.role)))
         && validate_archived_title(original, seed, story_title).is_ok()
         && validate_archived_title(revised, seed, story_title).is_ok()
 }

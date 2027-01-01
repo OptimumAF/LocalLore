@@ -448,7 +448,7 @@ impl ModelManager {
                 request,
                 SetupRequest::Current | SetupRequest::Acceleration(None)
             );
-            self.publish_target(host, lease, epoch, job, target, loaded, |s| {
+            self.publish_target(host, (lease, epoch), job, target, loaded, |s| {
                 if cancel() {
                     return Err("Cancelled".into());
                 }
@@ -491,7 +491,7 @@ impl ModelManager {
                         }
                     })
                     .and_then(|loaded| {
-                        self.publish_target(host, lease, epoch, job, original, loaded, |_| Ok(()))
+                        self.publish_target(host, (lease, epoch), job, original, loaded, |_| Ok(()))
                     });
                 if restored.is_err() {
                     restore_failed = true;
@@ -519,8 +519,7 @@ impl ModelManager {
     fn publish_target(
         self: &Arc<Self>,
         host: &Host,
-        lease: &Arc<WindowLease>,
-        epoch: u64,
+        (lease, epoch): (&Arc<WindowLease>, u64),
         job: u64,
         target: Target,
         (owner, device): (SharedRuntime, Option<VulkanDevice>),

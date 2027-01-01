@@ -198,10 +198,7 @@ pub(crate) fn revoke_for_session(
     broker: &CaptureBroker,
     token: Option<String>,
 ) -> Result<Value, String> {
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     workspace.lease.dispatch(epoch, || {
         if let Some(token) = token {
             broker.0.cancel(epoch, &token)?;

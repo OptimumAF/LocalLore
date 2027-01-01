@@ -45,11 +45,11 @@ mod model_acquisition;
 mod model_commands;
 mod models;
 mod player_preferences;
-mod profile_ownership;
-mod save_generation;
 mod player_stdio;
 mod player_transfer;
 mod portable_title;
+mod profile_ownership;
+mod save_generation;
 #[cfg(feature = "dev-harness")]
 mod scene_harness;
 #[cfg(feature = "dev-harness")]
@@ -814,7 +814,7 @@ fn main() {
                         return Ok(());
                     }
                     #[cfg(any(not(windows), feature = "dev-harness"))]
-                    return Err(error.into());
+                    return Err(error);
                 }
             };
             #[cfg(feature = "dev-harness")]

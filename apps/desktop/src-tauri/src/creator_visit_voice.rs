@@ -87,9 +87,13 @@ fn bounded_decision(text: &str, comes_along: bool) -> bool {
         && if comes_along {
             // The first-person subject is the invited speaker. Don't
             // let quotation of the invitation reverse the companion.
-            !lower.split_whitespace().zip(lower.split_whitespace().skip(1))
-                .any(|(verb, object)| matches!(verb, "with" | "join" | "follow" | "accompany")
-                    && object.trim_end_matches(',') == "me")
+            !lower
+                .split_whitespace()
+                .zip(lower.split_whitespace().skip(1))
+                .any(|(verb, object)| {
+                    matches!(verb, "with" | "join" | "follow" | "accompany")
+                        && object.trim_end_matches(',') == "me"
+                })
                 && !has(&["not", "stay", "never", "won", "t", "went", "came", "was"])
                 && has(&[
                     "come",

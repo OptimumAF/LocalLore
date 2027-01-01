@@ -270,10 +270,7 @@ pub(crate) async fn start_for_session(
     if read_actors && request.actor_selection.is_some() {
         return Err("InvalidInput".into());
     }
-    let epoch = workspace
-        .lease
-        .capture(label)
-        .map_err(str::to_owned)?;
+    let epoch = workspace.lease.capture(label).map_err(str::to_owned)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
     let broker = broker.clone();

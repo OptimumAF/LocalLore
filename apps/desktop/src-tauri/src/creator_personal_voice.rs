@@ -229,23 +229,45 @@ pub(super) fn named_movement(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, u64)> {
     let question = draft.trim().strip_suffix('?')?;
-    if question.contains(['?', '.', '!', ';', '"', '“', '”', '\n']) { return None; }
+    if question.contains(['?', '.', '!', ';', '"', '“', '”', '\n']) {
+        return None;
+    }
     let terms = super::named_parties::tokens(question);
-    if !terms.iter().any(|s| matches!(s.as_str(), "i" | "me" | "my")) { return None; }
+    if !terms
+        .iter()
+        .any(|s| matches!(s.as_str(), "i" | "me" | "my"))
+    {
+        return None;
+    }
     let mut sources = scene.shared_demonstrations.iter().filter(|(_, motion)| {
         let words = super::named_parties::tokens(motion);
-        let matches = words.iter().filter(|w| w.len() >= 4
-            && !matches!(w.as_str(), "your" | "with" | "from" | "that" | "this")
-            && terms.contains(w)).collect::<std::collections::BTreeSet<_>>();
+        let matches = words
+            .iter()
+            .filter(|w| {
+                w.len() >= 4
+                    && !matches!(w.as_str(), "your" | "with" | "from" | "that" | "this")
+                    && terms.contains(w)
+            })
+            .collect::<std::collections::BTreeSet<_>>();
         matches.len() >= 2
     });
     let (source, motion) = sources.next()?;
-    if sources.next().is_some() { return None; }
-    let prompt = format!("A visitor asks {}. You observed {}. Are they asking you to recall that movement (memory), or asking a different question, advice, what to do next, what another person saw or an imagined situation (other)?", json!(draft), json!(motion));
-    if super::division::ask_model(prompt, "topic", &["memory", "other"], 20, generate)? != "memory" {
+    if sources.next().is_some() {
         return None;
     }
-    let line = super::free_voice::gesture(&scene.speaker, &scene.disposition, draft, motion, true, generate)?;
+    let prompt = format!("A visitor asks {}. You observed {}. Are they asking you to recall that movement (memory), or asking a different question, advice, what to do next, what another person saw or an imagined situation (other)?", json!(draft), json!(motion));
+    if super::division::ask_model(prompt, "topic", &["memory", "other"], 20, generate)? != "memory"
+    {
+        return None;
+    }
+    let line = super::free_voice::gesture(
+        &scene.speaker,
+        &scene.disposition,
+        draft,
+        motion,
+        true,
+        generate,
+    )?;
     let wire = json!({"act":"respond","line":line,"original":draft,"movement_source":source});
     Some((format!("Open scene: {wire}"), *source))
 }
@@ -257,26 +279,38 @@ pub(super) fn own_response(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, u64)> {
     let (source, deed) = scene.last_imitation.as_ref()?;
-    let action = deed.as_deref().map(|s| s.replace("my ", "their "))
+    let action = deed
+        .as_deref()
+        .map(|s| s.replace("my ", "their "))
         .unwrap_or_else(|| "asked about the meaning of the signal.".into());
     let fact = format!("{} {}.", scene.speaker, action.trim_end_matches('.'));
     let prompt = format!("You were asked to copy a gesture. The record says {}. The visitor asks {}. Is the question about your own choice or action just then (response), or another subject, a request, or someone else's action (other)?", json!(fact), json!(draft));
-    if super::division::ask_model(prompt, "topic", &["response", "other"], 20, generate)? != "response" {
+    if super::division::ask_model(prompt, "topic", &["response", "other"], 20, generate)?
+        != "response"
+    {
         return None;
     }
     for prompt in [
         format!("Tell your friend what you did in first person. Change only the pronouns: {fact}"),
-        format!("What did you do? Answer with the exact action in your own words: I {}.", action.trim_end_matches('.').replace("their ", "my ")),
+        format!(
+            "What did you do? Answer with the exact action in your own words: I {}.",
+            action.trim_end_matches('.').replace("their ", "my ")
+        ),
     ] {
         let raw = generate(Generation {
             role: Role::Narrator, prompt, max_tokens: 94,
             schema: Some(json!({"type":"object","properties":{"reply":{"type":"string",
                 "pattern":r"^I [^.!?\n]{4,150}[.]$"}},"required":["reply"],"additionalProperties":false})),
         }).ok()?;
-        let Ok(response) = serde_json::from_str::<Value>(&raw) else { continue };
-        let Some(line) = response["reply"].as_str() else { continue };
-        if locallore::engine::Engine::matches_imitation(&line, deed.as_deref()) {
-            let wire = json!({"act":"respond","line":line,"original":draft,"imitation_source":source});
+        let Ok(response) = serde_json::from_str::<Value>(&raw) else {
+            continue;
+        };
+        let Some(line) = response["reply"].as_str() else {
+            continue;
+        };
+        if locallore::engine::Engine::matches_imitation(line, deed.as_deref()) {
+            let wire =
+                json!({"act":"respond","line":line,"original":draft,"imitation_source":source});
             return Some((format!("Open scene: {wire}"), *source));
         }
     }
@@ -614,15 +648,12 @@ pub(super) fn signal_answer(
         })
         .is_some_and(|at| {
             let object = &words[at + 1..];
-            let subject = object
-                .iter()
-                .skip_while(|s| {
-                    matches!(
-                        s.as_str(),
-                        "the" | "our" | "that" | "this" | "spoken" | "old" | "special"
-                    )
-                })
-                .next();
+            let subject = object.iter().find(|s| {
+                !matches!(
+                    s.as_str(),
+                    "the" | "our" | "that" | "this" | "spoken" | "old" | "special"
+                )
+            });
             subject.is_some_and(|s| matches!(s.as_str(), "cue" | "signal" | "word" | "phrase"))
         });
     let (label, options) = if previous.is_some()
@@ -968,11 +999,13 @@ pub(super) fn follow_offer(
 // witness. Catch accidental transfers from a heard first-person line.
 fn borrowed_possession(source: &str, speech: &str) -> bool {
     let owned = |s: &str| {
-        let words = s.split(|c: char| !c.is_alphanumeric())
+        let words = s
+            .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .map(str::to_lowercase)
             .collect::<Vec<_>>();
-        words.windows(2)
+        words
+            .windows(2)
             .filter(|pair| pair[0] == "my")
             .map(|pair| pair[1].clone())
             .collect::<Vec<_>>()
@@ -1188,14 +1221,17 @@ pub(super) fn interpret(
     // With just the reply, a short follow-up can elicit the same
     // preamble again. Supply both sides of this witnessed exchange.
     // Neither side is available across a newly widened audience.
-    if let Some((_, who, words)) = heard.filter(|(_, who, _)| (basis.is_some() || direct_meaning)
-        && who == &scene.speaker && draft.trim().ends_with('?')
-        && !draft.trim_end_matches(['?', ' ']).contains('?'))
-    {
+    if let Some((_, who, words)) = heard.filter(|(_, who, _)| {
+        (basis.is_some() || direct_meaning)
+            && who == &scene.speaker
+            && draft.trim().ends_with('?')
+            && !draft.trim_end_matches(['?', ' ']).contains('?')
+    }) {
         if let Some(question) = scene.witnessed_prompt.as_deref() {
             let topic = question.split_whitespace().collect::<Vec<_>>().join(" ");
             let initial = opening_question::question_for_speaker(who, &topic)
-                .unwrap_or(&topic).trim_end_matches('?');
+                .unwrap_or(&topic)
+                .trim_end_matches('?');
             let prompt = format!(
                 "You are {who}. {} The visitor wants to hear the rest of your answer to “{initial}?” Give just one short line about that subject in your own voice.",
                 scene.own_persona,
@@ -1210,7 +1246,8 @@ pub(super) fn interpret(
                 "You are {who}. {} You said {} in response to {}. Now the visitor asks {}. Answer this NEW question directly as yourself. Use a concrete detail. What can you do or why can't you?",
                 scene.own_persona, json!(words), json!(initial), json!(draft),
             );
-            let handoff = has(&["need", "help"]) && has(&["me", "my"])
+            let handoff = has(&["need", "help"])
+                && has(&["me", "my"])
                 && !draft.trim().trim_end_matches('?').contains(['.', '!', ';'])
                 && scene.division.is_none();
             let suggestion = format!(
@@ -1219,8 +1256,10 @@ pub(super) fn interpret(
             );
             let directions = if handoff {
                 [suggestion, specific]
-            } else if direct_meaning || draft.contains(['!', ';'])
-                || !has(&["tell", "say", "share"]) || has(&["could", "would", "will", "can"])
+            } else if direct_meaning
+                || draft.contains(['!', ';'])
+                || !has(&["tell", "say", "share"])
+                || has(&["could", "would", "will", "can"])
             {
                 [specific, retry]
             } else {
@@ -1228,11 +1267,13 @@ pub(super) fn interpret(
             };
             for instruction in directions {
                 if let Some(line) = free_voice::spoken_reply(who, draft, instruction, &mut generate)
-                    .filter(|line| !witness_voice::same_statement(words, line)
-                        && !scene.assigns_self_as_other(line)
-                        && !spoken_question::echoes_player(draft, line)
-                        && !spoken_question::echoes_player(question, line)
-                        && scene.unsupported_object(draft, line).is_none())
+                    .filter(|line| {
+                        !witness_voice::same_statement(words, line)
+                            && !scene.assigns_self_as_other(line)
+                            && !spoken_question::echoes_player(draft, line)
+                            && !spoken_question::echoes_player(question, line)
+                            && scene.unsupported_object(draft, line).is_none()
+                    })
                 {
                     return accepted_words(draft, line, basis, profile, &checked);
                 }
@@ -1267,13 +1308,17 @@ pub(super) fn interpret(
         for _ in 0..2 {
             let raw = generate(request.clone()).ok()?;
             let spoken = spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
-            if basis.is_some() && heard.is_some_and(|(_, who, words)| who == &scene.speaker
-                && witness_voice::same_statement(&spoken, words))
+            if basis.is_some()
+                && heard.is_some_and(|(_, who, words)| {
+                    who == &scene.speaker && witness_voice::same_statement(&spoken, words)
+                })
             {
                 request.prompt.push_str(" That is what you said before. Address what they just asked with one new detail.");
                 continue;
             }
-            if let Some((_, name, _)) = other.filter(|(_, _, original)| borrowed_possession(original, &spoken)) {
+            if let Some((_, name, _)) =
+                other.filter(|(_, _, original)| borrowed_possession(original, &spoken))
+            {
                 request.prompt.push_str(&format!(" In the earlier quote, ‘my’ means {name}'s. Refer to it as theirs. Explain what YOU hoped would happen, in fresh words."));
                 continue;
             }
@@ -1301,7 +1346,6 @@ pub(super) fn interpret(
     };
     accepted_words(draft, line, basis, profile, &checked)
 }
-
 
 // A question about a past journey must not start a new visit. Only the
 // speaker's own route is available here, never a bystander's movement.
@@ -1342,13 +1386,7 @@ pub(super) fn trip_account(
         ["how" | "where", rest @ ..] => rest,
         other => other,
     };
-    let [
-        "did",
-        "you" | "we",
-        "come" | "get" | "travel" | "arrive" | "reach",
-        rest @ ..,
-    ] = q
-    else {
+    let ["did", "you" | "we", "come" | "get" | "travel" | "arrive" | "reach", rest @ ..] = q else {
         return None;
     };
     let dest = rest
@@ -1525,12 +1563,22 @@ pub(super) fn discuss_roles(
     if who != &scene.speaker || scene.division.is_some() || earlier.ends_with('?') {
         return None;
     }
-    let (setup, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
+    let (setup, question) = draft
+        .trim()
+        .strip_suffix('?')?
+        .rsplit_once(['.', '!', ';', '\n'])?;
     if setup.contains(['?', '.', '!', '"', '“', '”'])
-        || !named_parties::tokens(setup).windows(2).any(|pair|
-            pair[0] == "i" && matches!(pair[1].as_str(), "will" | "ll" | "could" | "can"))
-        || !matches!(named_parties::tokens(question).iter().map(String::as_str).collect::<Vec<_>>().as_slice(),
-            ["can" | "could", "you", _, ..])
+        || !named_parties::tokens(setup).windows(2).any(|pair| {
+            pair[0] == "i" && matches!(pair[1].as_str(), "will" | "ll" | "could" | "can")
+        })
+        || !matches!(
+            named_parties::tokens(question)
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice(),
+            ["can" | "could", "you", _, ..]
+        )
     {
         return None;
     }

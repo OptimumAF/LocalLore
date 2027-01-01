@@ -20,16 +20,22 @@ use std::{
 use tauri::{State, WebviewWindow};
 use tokio::sync::Semaphore;
 
+#[path = "creator_audience_voice.rs"]
+mod audience_voice;
 #[path = "creator_choice_question.rs"]
 mod choice_question;
-#[path = "creator_division.rs"]
-mod division;
-#[path = "creator_named_parties.rs"]
-pub mod named_parties;
 #[path = "creator_consult_later.rs"]
 mod consult_later;
-#[path = "creator_visit_question.rs"]
-mod visit_question;
+#[path = "creator_cue_voice.rs"]
+mod cue_voice;
+#[path = "creator_decision_voice.rs"]
+mod decision_voice;
+#[path = "creator_division.rs"]
+mod division;
+#[path = "creator_free_voice.rs"]
+mod free_voice;
+#[path = "creator_named_parties.rs"]
+pub mod named_parties;
 #[path = "creator_open_scene.rs"]
 mod open_scene;
 #[path = "creator_opening_question.rs"]
@@ -44,18 +50,12 @@ mod social_intent;
 mod spoken_question;
 #[path = "creator_task_scope.rs"]
 mod task_scope;
-#[path = "creator_two_part_question.rs"]
-mod two_part_question;
-#[path = "creator_decision_voice.rs"]
-mod decision_voice;
-#[path = "creator_cue_voice.rs"]
-mod cue_voice;
-#[path = "creator_audience_voice.rs"]
-mod audience_voice;
-#[path = "creator_free_voice.rs"]
-mod free_voice;
 #[path = "creator_trial_voice.rs"]
 mod trial_voice;
+#[path = "creator_two_part_question.rs"]
+mod two_part_question;
+#[path = "creator_visit_question.rs"]
+mod visit_question;
 #[path = "creator_visit_voice.rs"]
 mod visit_voice;
 #[path = "creator_wayfinding.rs"]
@@ -93,7 +93,9 @@ pub enum VoicePresentation {
 #[derive(Serialize)]
 #[serde(tag = "provenance", rename_all = "snake_case")]
 pub enum CreatorInterpretation {
-    Checked { candidate: CreatorActionCandidate },
+    Checked {
+        candidate: CreatorActionCandidate,
+    },
     LocalModel {
         candidate: CreatorActionCandidate,
         model_profile: String,
@@ -144,7 +146,24 @@ enum ModelIntent {
     Conversation,
 }
 
+pub(crate) struct VoiceRuntime<'a> {
+    pub label: &'a str,
+    pub workspace: &'a WorkspaceState,
+    pub permits: &'a Arc<Semaphore>,
+    pub model: &'a Arc<ModelManager>,
+}
+
+pub(crate) struct TurnBinding {
+    pub session: String,
+    pub scope: Scope,
+    pub revision: u64,
+}
+
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri injects window and managed state alongside the existing flat IPC arguments"
+)]
 pub async fn creator_turn_voice(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
@@ -158,13 +177,17 @@ pub async fn creator_turn_voice(
     brief: Option<bool>,
 ) -> Result<CreatorVoice, String> {
     creator_turn_voice_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        model.inner(),
-        session,
-        scope,
-        revision,
+        VoiceRuntime {
+            label: window.label(),
+            workspace: workspace.inner(),
+            permits: permits.inner(),
+            model: model.inner(),
+        },
+        TurnBinding {
+            session,
+            scope,
+            revision,
+        },
         turn,
         direction,
         brief,
@@ -173,17 +196,23 @@ pub async fn creator_turn_voice(
 }
 
 pub(crate) async fn creator_turn_voice_for_player(
-    label: &str,
-    workspace: &WorkspaceState,
-    permits: &Arc<Semaphore>,
-    model: &Arc<ModelManager>,
-    session: String,
-    scope: Scope,
-    revision: u64,
+    runtime: VoiceRuntime<'_>,
+    binding: TurnBinding,
     turn: String,
     direction: Option<String>,
     brief: Option<bool>,
 ) -> Result<CreatorVoice, String> {
+    let VoiceRuntime {
+        label,
+        workspace,
+        permits,
+        model,
+    } = runtime;
+    let TurnBinding {
+        session,
+        scope,
+        revision,
+    } = binding;
     let epoch = workspace.lease.capture(label)?;
     let host = workspace.get(epoch).await?;
     let lease = workspace.lease.clone();
@@ -974,7 +1003,10 @@ pub(crate) async fn creator_turn_voice_for_player(
 }
 
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Tauri injects window and managed state alongside the existing flat IPC arguments"
+)]
 pub async fn creator_turn_interpret(
     window: WebviewWindow,
     workspace: State<'_, WorkspaceState>,
@@ -988,13 +1020,17 @@ pub async fn creator_turn_interpret(
     listeners: Option<Vec<String>>,
 ) -> Result<CreatorInterpretation, String> {
     creator_turn_interpret_for_player(
-        window.label(),
-        workspace.inner(),
-        permits.inner(),
-        model.inner(),
-        session,
-        scope,
-        revision,
+        VoiceRuntime {
+            label: window.label(),
+            workspace: workspace.inner(),
+            permits: permits.inner(),
+            model: model.inner(),
+        },
+        TurnBinding {
+            session,
+            scope,
+            revision,
+        },
         speaker,
         draft,
         listeners,
@@ -1003,17 +1039,23 @@ pub async fn creator_turn_interpret(
 }
 
 pub(crate) async fn creator_turn_interpret_for_player(
-    label: &str,
-    workspace: &WorkspaceState,
-    permits: &Arc<Semaphore>,
-    model: &Arc<ModelManager>,
-    session: String,
-    scope: Scope,
-    revision: u64,
+    runtime: VoiceRuntime<'_>,
+    binding: TurnBinding,
     speaker: String,
     draft: String,
     listeners: Option<Vec<String>>,
 ) -> Result<CreatorInterpretation, String> {
+    let VoiceRuntime {
+        label,
+        workspace,
+        permits,
+        model,
+    } = runtime;
+    let TurnBinding {
+        session,
+        scope,
+        revision,
+    } = binding;
     let fallback = |reason| CreatorInterpretation::AuthoredFallback { reason };
     let epoch = workspace.lease.capture(label)?;
     let host = workspace.get(epoch).await?;
@@ -1021,7 +1063,9 @@ pub(crate) async fn creator_turn_interpret_for_player(
     let model = model.clone();
     let permits = permits.clone();
     let listeners = listeners.unwrap_or_default();
-    let preferences = workspace.path.with_file_name(crate::selected_story_preference::FILE_NAME);
+    let preferences = workspace
+        .path
+        .with_file_name(crate::selected_story_preference::FILE_NAME);
     tauri::async_runtime::spawn_blocking(move || with_creator_cpu_retry(&model, &host, &lease, epoch, |attempt| {
         if let Some(profile) = attempt.profile() {
             let Ok(mut scene) = host.creator_wayfinding_scene(&session, &scope, revision, &speaker, &draft, &listeners)
@@ -2939,13 +2983,13 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     }),
                 ).map(|effect| effect.title);
                 if let Some(answer) = personal_voice::scheduled_arrival_answer(
-                    &scene, &draft, &profile, |request| attempt.generate(request), &checked,
+                    &scene, &draft, &profile, |request| attempt.generate(request), checked,
                 ) {
                     return if current() { answer } else { fallback(Fallback::Stale) };
                 }
                 if surface_question {
                     let answer = choice_question::surface_answer(
-                        &scene, &draft, &profile, |request| attempt.generate(request), &checked,
+                        &scene, &draft, &profile, |request| attempt.generate(request), checked,
                     );
                     // A failed reply must not commit the proposed trial that
                     // this read-only question displaced.
@@ -2955,7 +2999,7 @@ pub(crate) async fn creator_turn_interpret_for_player(
                 }
                 if inspection.is_none() {
                     if let Some(answer) = choice_question::personal_options(
-                        &scene, &draft, &profile, |r| attempt.generate(r), &checked,
+                        &scene, &draft, &profile, |r| attempt.generate(r), checked,
                     ) {
                         return if current() { answer } else { fallback(Fallback::Stale) };
                     }
@@ -4128,8 +4172,11 @@ impl CreatorAttempt<'_> {
         };
         #[cfg(feature = "dev-harness")]
         if synthetic_trace() {
-            eprintln!("{}",json!({"stage":"generation","prompt_bytes":request.prompt.len(),
-                "max_tokens":request.max_tokens, "structured":request.schema.is_some()}));
+            eprintln!(
+                "{}",
+                json!({"stage":"generation","prompt_bytes":request.prompt.len(),
+                "max_tokens":request.max_tokens, "structured":request.schema.is_some()})
+            );
         }
         let started = Instant::now();
         let result = runtime.generate(request, || {
@@ -4297,8 +4344,13 @@ fn move_generation(proposal: &ConversationMove<'_>, context: &CreatorVoiceContex
         "If the player is declining, changing the subject, or making a personal remark, set lead to 0 and reply to them naturally instead."
     };
     if let Some(transfer) = context.new_handover() {
-        if let Some(index) = data["leads"].as_array()
-            .and_then(|leads| leads.iter().position(|lead| lead.as_str() == Some(transfer)))
+        if let Some(index) = data["leads"]
+            .as_array()
+            .and_then(|leads| {
+                leads
+                    .iter()
+                    .position(|lead| lead.as_str() == Some(transfer))
+            })
             .map(|n| n + 1)
         {
             return Generation {
@@ -4347,7 +4399,9 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
     // Never replay a scene description to a speaker without a source.
     let prompt = if context.missing_account() && !context.shared_audience() {
         let subject = context.missing_action_subject();
-        let focus = subject.map(|noun| format!(" Mention the visitor's {noun}.")).unwrap_or_default();
+        let focus = subject
+            .map(|noun| format!(" Mention the visitor's {noun}."))
+            .unwrap_or_default();
         format!("You are {}. A visitor asks {}. Speak directly to the visitor. Say in the first person what you did not see them do. Keep the object of the question. No explanation.{focus} Return JSON with one field named text.", context.speaker(), json!(context.player_words()))
     } else if let Some(subject) = context.missing_action_subject() {
         // The topic is a retrieval hint, never independent evidence. Keep
@@ -4371,7 +4425,10 @@ fn generation(context: &CreatorVoiceContext, direction: Option<&str>) -> Option<
         format!("Speak as the person answering this question: {data}. They have no firsthand answer. In one short, first-person sentence answer the question directly, starting with I don't know, I haven't, or I can't tell. Keep the uncertainty and the subject specific. No suggested new action or positive count. {focus} Return JSON with one field named text.")
     } else if let Some(motion) = context.witnessed_result().and_then(|r| r.witnessed_deed()) {
         format!("The visitor asks {}. They alone did the work and you watched them. Give one brief eyewitness account including the words {}. Report only the visitor’s action. Return JSON text.",json!(context.player_words()),json!(motion))
-    } else if let Some(result) = context.witnessed_result().filter(|result| result.player_account) {
+    } else if let Some(result) = context
+        .witnessed_result()
+        .filter(|result| result.player_account)
+    {
         let prompt = format!("You are {}. The visitor told you: {}. Now they ask: {}. Tell them what they said they did. Change I to you and my to your. Keep each object and its parts together. Use the past tense. No added details.", context.speaker(),json!(result.detail),json!(context.player_words()));
         return Some(Generation {
             role: Role::Narrator,

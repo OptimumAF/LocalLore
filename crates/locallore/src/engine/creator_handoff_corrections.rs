@@ -250,7 +250,7 @@ impl Changes {
         if revision_followup(text) {
             return true;
         }
-        if !h.focus.as_ref().is_some_and(|k| k.0 == "handoff")
+        if h.focus.as_ref().is_none_or(|k| k.0 != "handoff")
             || trail.items.len() != 1
             || trail.pending()
             || self.pending.is_some()
@@ -368,8 +368,7 @@ impl Changes {
         &self,
         trail: &mut Trail,
         h: &mut Accounts,
-        text: &str,
-        adjacent: bool,
+        (text, adjacent): (&str, bool),
         listener: &str,
         names: &[&str],
         replay: Option<(u64, &[u64])>,
@@ -764,7 +763,7 @@ impl Changes {
                     return unknown();
                 }
                 let matches = trail.prepare_edit(&selector, listener, names);
-                let reply = self.ask(trail, h, &selector, true, listener, names, replay)?;
+                let reply = self.ask(trail, h, (&selector, true), listener, names, replay)?;
                 self.pointed =
                     !reply.sources.is_empty() && !trail.pending() && trail.selected.is_some();
                 if !self.pointed {
@@ -789,7 +788,7 @@ impl Changes {
         };
         if correction.is_none() {
             let resolving = adjacent && trail.pending() && handoffs::followup(&q);
-            let reply = self.ask(trail, h, text, adjacent, listener, names, replay);
+            let reply = self.ask(trail, h, (text, adjacent), listener, names, replay);
             self.pointed = reply.as_ref().is_some_and(|r| !r.sources.is_empty())
                 && !trail.pending()
                 && trail.selected.is_some();
@@ -825,7 +824,7 @@ impl Changes {
         if !in_focus {
             if !matches!(edit.target, CorrectionTarget::Selected)
                 || !object_language::contrasts_recipient(&edit.words)
-                || !h.focus.as_ref().is_some_and(|key| key.0 == "handoff")
+                || h.focus.as_ref().is_none_or(|key| key.0 != "handoff")
             {
                 return None;
             }

@@ -695,7 +695,7 @@ fn counted_contact(sentence: &str) -> Option<String> {
 }
 
 fn positioned_parts(tokens: &[String]) -> Option<String> {
-    let [_, verb, rest @ ..] = &tokens[..] else {
+    let [_, verb, rest @ ..] = tokens else {
         return None;
     };
     let past = contact_verb(verb)?;
@@ -2421,4 +2421,31 @@ pub(super) fn find(
         }
     }
     found
+}
+
+#[cfg(test)]
+mod movement_reading_tests {
+    use super::{positioned_motion, positioned_parts};
+
+    #[test]
+    fn positioned_contact_requires_a_complete_relation_between_owned_parts() {
+        assert_eq!(
+            positioned_motion("i press my left palm against my chest").as_deref(),
+            Some("you pressed your left palm against your chest")
+        );
+        assert_eq!(positioned_parts(&[]), None);
+        for text in [
+            "i press",
+            "i press my palm against",
+            "i press my palm against her chest",
+            "i press my palm against the gate",
+            "i wave my palm against my chest",
+        ] {
+            let tokens = text
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            assert_eq!(positioned_parts(&tokens), None, "{text}");
+        }
+    }
 }

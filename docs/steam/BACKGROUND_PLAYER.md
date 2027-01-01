@@ -124,3 +124,29 @@ message omits the implicit pair. A named physical request still goes through
 the action preview. Compare the generation entries with the visible reply
 and the events returned by Send. A proposal or remembered statement does
 not establish that a task was performed.
+
+For a hearing check, send `I whisper, “Blue copper lantern.” What did you hear?`
+and repeat with a short alphanumeric cue on a fresh synthetic profile. Check
+that Send keeps the original audience and offers no unrelated invitation.
+Compare with `I whisper, “Stay close.” Could you join me?` to verify the
+separate request can still reach the listener. Record the reply source and
+any retry separately. Dialogue routing alone proves neither that someone
+heard the cue nor that the local model produced an accepted reply.
+
+For a short code such as `K9` with one listener, also check what the person
+actually says. In an otherwise uneventful exchange the local model can choose
+between two written questions about the letters and numbers. Neither question
+quotes the code, gives it a meaning or reports who else heard it. Record this
+as a locally selected clarification. Keep exact recall, open-ended generation
+and a story fallback separate. Use an invented code, never a real password
+or PIN. What you type can appear in saves and exported adventures even when
+the character doesn't repeat it.
+
+After a direct clarification, close the player and resume from Library.
+Immediately repeat the same whispered code and question to the same person.
+Check for a brief acknowledgment that doesn't quote the code. Then try an
+ordinary phrase and check that the listener responds to the new words.
+
+In a fresh conversation, whisper the same code to one person, then a second
+person, then the first again. Keep each exchange private. Check for a fresh
+clarification each time and verify who heard each exchange in the saved turn.

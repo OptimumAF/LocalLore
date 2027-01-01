@@ -60,4 +60,8 @@ To move your progress between devices or profiles, follow these steps.
 - **The game opens but local dialogue cannot start.** Check that the runtime folder is intact. Install or repair the Microsoft [Visual C++ x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) for Visual Studio 2022, including OpenMP. On a managed PC, ask your administrator to provide the missing runtime.
 - **Missing game files.** In Steam use **Properties → Installed Files → Verify integrity of game files**. For the standalone ZIP, close the game and extract the complete package to a new writable folder. Keep the original folder and your **Player Data** backup.
 
-For help, include the source commit from distribution-manifest.json (or build-manifest.json for an unbundled developer build), the visible error and the steps that led to it. Keep saves, private dialogue, complete reports and model files out of public issues. Ask for a private contact before sharing sensitive details.
+## Get help
+
+For player support, email **avery@optimumaf.com**. Describe what happened and the steps that led to it. Omit private details and send no attachments.
+
+If available, include the error message and the source commit from `distribution-manifest.json` (or `build-manifest.json` for an unbundled developer build). Remove personal details and file paths first. Keep saves, private dialogue, complete reports and model files out of public issues.

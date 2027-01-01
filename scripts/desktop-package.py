@@ -56,7 +56,18 @@ RELEASE_TITLES = {
     FEATURED: "93cdca07da98720e0ba9dcdcf3cf27c9e8a51e8f22dbed1a6d718c9abd093406",
     SHELF: "44d6ec469294615db3f4e5238ba6dcd20bcc97aee9334435aad4f46d9f7fb5eb",
 }
-RELEASE_INPUTS = [FEATURED, SHELF, "scripts/desktop-package.py", "scripts/assemble-free-windows.py",
+# Sources outside the workspace crates and desktop tree, including generated
+# evaluation data and the listing metadata injected by the frontend bundler.
+PLAYER_DATA = [
+    "content/stories/portable-artwork.json", "content/stories/windows-listings.json",
+    "fixtures/bracken_harbor.json", "fixtures/lantern_quay.json", "fixtures/eval/reference-v1.json",
+    "prompts/initial-world-v1.schema.json", "prompts/initial-world-v1.txt",
+    "licenses/model-delivery/Gemma-3-4B-Instruct-GGUF/Notice.txt",
+]
+QWEN_DOCS = {f"runtime/models/{name}": f"licenses/model-delivery/Qwen3-0.6B-GGUF/{name}"
+             for name in ("LICENSE-Qwen.txt", "Qwen-model-notice.txt")}
+RELEASE_INPUTS = [FEATURED, SHELF, *PLAYER_DATA, *QWEN_DOCS.values(),
+                  "scripts/desktop-package.py", "scripts/assemble-free-windows.py",
                   "scripts/stage-default-model.py", "scripts/stage-steam.py", "docs/steam/QUICK_START.md"]
 
 
@@ -194,16 +205,43 @@ def encode(value: object) -> bytes:
     return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
 
 
+def check_release_dist(path: Path) -> None:
+    # The bundler writes into dist without removing stale files. Never delete a
+    # previous build or let Tauri embed leftovers from a different checkout.
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if (not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400 or
+            any(path.iterdir())):
+        raise ValueError("Release requires an empty desktop dist directory")
+
+
 def source_inventory(*, release: bool = False) -> tuple[str, dict[str, str]]:
-    paths = SOURCE_PATHS + (RELEASE_INPUTS if release else [])
+    paths = SOURCE_PATHS + (RELEASE_INPUTS if release else PLAYER_DATA)
     dirty = run(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths])
     if dirty:
         raise ValueError("Build inputs must be committed and clean")
     commit = run(["git", "rev-parse", "HEAD"])
-    listed = subprocess.check_output(["git", "ls-files", "-z", "--", *paths],
-                                     cwd=ROOT).decode("utf-8")
-    files = {name: sha(ordinary(ROOT / name, 4 * 1024 * 1024))
-             for name in listed.split("\0") if name}
+    listed = subprocess.check_output(["git", "ls-tree", "-rz", commit, "--", *paths], cwd=ROOT)
+    files = {}
+    for row in listed.split(b"\0"):
+        if not row:
+            continue
+        meta, path = row.split(b"\t", 1)
+        name = path.decode("utf-8")
+        data = ordinary(ROOT / name, 4 * 1024 * 1024)
+        if release:
+            # Git status can skip assume-unchanged files and normalize line endings.
+            # Require the actual bytes hashed below to match the committed blob.
+            mode, kind, oid = meta.split()
+            blob = b"blob %d\0" % len(data) + data
+            if (mode not in (b"100644", b"100755") or kind != b"blob" or
+                    hashlib.sha1(blob, usedforsecurity=False).hexdigest() != oid.decode("ascii")):
+                raise ValueError(f"Release input differs from Git: {name}")
+        files[name] = sha(data)
+    if release and not set(RELEASE_INPUTS) <= files.keys():
+        raise ValueError("Missing committed release input")
     return commit, files
 
 
@@ -845,6 +883,8 @@ def build(args: argparse.Namespace) -> None:
     if release and (any(inputs.get(k) != digest for k, digest in RELEASE_TITLES.items()) or
                     featured_hash != inputs[FEATURED] or shelf_inputs != [inputs[SHELF]]):
         raise ValueError("Release requires the committed Saturn opening and River shelf title")
+    if release:
+        check_release_dist(ROOT / "apps/desktop/dist")
     run([str(args.node), str(args.npm_cli), "--prefix", "apps/desktop", "run", frontend_task], env=env)
     if shelf_inputs != shelf_hashes():
         raise ValueError("Bundled title changed during build")

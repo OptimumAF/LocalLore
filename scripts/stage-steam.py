@@ -96,6 +96,9 @@ def validate_release_archive(archive, build, names):
         "Stories/The Last Seat Under Saturn.locallore-title": build["featured_title_sha256"],
         "Stories/When the River Runs Backwards.locallore-title": build["shelf_title_sha256"][0],
     }
+    for name, source in package["QWEN_DOCS"].items():
+        if expected[name] != inputs[source]:
+            raise ValueError(f"Release input mismatch: {name}")
     if names != base | expected.keys() | {EDITION_MANIFEST}:
         raise ValueError("Unexpected release files")
     return expected

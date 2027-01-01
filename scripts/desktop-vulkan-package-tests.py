@@ -116,6 +116,27 @@ class VulkanPackageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "UnapprovedWorker"):
                 STAGING["validate_content"](archive, require_release=True)
 
+    def test_assemble_checks_copied_documents_against_the_release_base(self):
+        profile = runpy.run_path(str(SCRIPTS / "stage-default-model.py"))
+        profile.update(MODEL_BYTES=5, MODEL_HASH=SHA(b"model"))
+        model = self.root / "test.gguf"
+        model.write_bytes(b"model")
+        files = self.files(cpu_only=True)
+        build = json.loads(files["build-manifest.json"])
+        paths = {"Quick start.md": "docs/steam/QUICK_START.md", **PACKAGE["QWEN_DOCS"]}
+        hashes = {source: SHA((SCRIPTS.parent / source).read_bytes()) for source in paths.values()}
+        for source in [None, *hashes]:
+            inputs = hashes if source is None else hashes | {source: "0" * 64}
+            build.update(kind=PACKAGE["RELEASE_KIND"], source_inputs_sha256=inputs)
+            base = files | {"build-manifest.json": PACKAGE["encode"](build)}
+            validation = PACKAGE | {"read_archive": lambda *a, **kw: (None, base)}
+            with self.subTest(source=source), patch.object(runpy, "run_path", side_effect=[validation, profile]):
+                if source is None:
+                    ASSEMBLE(None, model, self.root / "good.zip")
+                else:
+                    with self.assertRaisesRegex(ValueError, "Release input mismatch"):
+                        ASSEMBLE(None, model, self.root / "bad.zip")
+
     def test_release_assembly_rechecks_pinned_extras_after_base_validation(self):
         # Isolate the assembly boundary. The native base has its own profile tests.
         path = self.standalone()
@@ -126,7 +147,8 @@ class VulkanPackageTests(unittest.TestCase):
         guide = "Quick start.md"
         build = json.loads(payload["build-manifest.json"])
         build.update(kind=PACKAGE["RELEASE_KIND"], source_inputs_sha256={
-            "docs/steam/QUICK_START.md": SHA(payload[guide])})
+            "docs/steam/QUICK_START.md": SHA(payload[guide]),
+            **{source: SHA(payload[name]) for name, source in PACKAGE["QWEN_DOCS"].items()}})
         payload["build-manifest.json"] = PACKAGE["encode"](build)
 
         def verify(members):
@@ -140,6 +162,10 @@ class VulkanPackageTests(unittest.TestCase):
                 STAGING["validate_content"](archive, require_release=True)
 
         verify(payload.copy())
+        for source in PACKAGE["QWEN_DOCS"].values():
+            changed = build | {"source_inputs_sha256": build["source_inputs_sha256"] | {source: "0" * 64}}
+            with self.subTest(source=source), self.assertRaisesRegex(ValueError, "Release input mismatch"):
+                verify(payload | {"build-manifest.json": PACKAGE["encode"](changed)})
         for name in (guide, STAGING["MODEL"], "runtime/models/LICENSE-Qwen.txt",
                      "runtime/models/Qwen-model-notice.txt"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Release input mismatch"):

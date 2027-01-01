@@ -392,6 +392,55 @@ class ReleasePackageTests(unittest.TestCase):
             "release_evidence": {"targets": self.targets(), "executable_sha256": package.sha(self.exe)},
         }
 
+    def test_release_requires_external_content_and_distribution_sources(self):
+        required = {
+            "content/stories/portable-artwork.json", "content/stories/windows-listings.json",
+            "fixtures/bracken_harbor.json", "fixtures/lantern_quay.json", "fixtures/eval/reference-v1.json",
+            "licenses/model-delivery/Gemma-3-4B-Instruct-GGUF/Notice.txt",
+            "prompts/initial-world-v1.txt", "prompts/initial-world-v1.schema.json",
+            "licenses/model-delivery/Qwen3-0.6B-GGUF/LICENSE-Qwen.txt",
+            "licenses/model-delivery/Qwen3-0.6B-GGUF/Qwen-model-notice.txt",
+        }
+        for path in sorted(required):
+            manifest = self.manifest()
+            del manifest["source_inputs_sha256"][path]
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "source or title"):
+                package.validate_package_profile(manifest, self.exe, True, require_release=True)
+
+    def test_release_measures_committed_bytes_even_if_git_reports_clean(self):
+        name = "fixtures/lantern_quay.json"
+        row = b"100644 blob ce013625030ba8dba906f756967f9e9ca394464a\tfixtures/lantern_quay.json\0"
+        with patch.object(package, "RELEASE_INPUTS", [name]), \
+                patch.object(package, "run", side_effect=["", "a" * 40] * 3 + ["dirty"]), \
+                patch.object(package.subprocess, "check_output") as tree, \
+                patch.object(package, "ordinary") as read:
+            tree.return_value = row
+            read.return_value = b"hello\n"
+            self.assertEqual(package.source_inventory(release=True)[1], {name: package.sha(b"hello\n")})
+            self.assertIn(name, tree.call_args.args[0])
+            read.return_value = b"hello\r\n"
+            with self.assertRaisesRegex(ValueError, "differs from Git"):
+                package.source_inventory(release=True)
+            tree.return_value = b""
+            with self.assertRaisesRegex(ValueError, "Missing committed"):
+                package.source_inventory(release=True)
+            with self.assertRaisesRegex(ValueError, "committed and clean"):
+                package.source_inventory(release=True)
+
+    def test_release_rejects_and_preserves_previous_frontend_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            dist = Path(root) / "dist"
+            package.check_release_dist(dist)
+            dist.mkdir()
+            package.check_release_dist(dist)
+            stale = dist / ".previous"
+            stale.write_bytes(b"keep")
+            with self.assertRaisesRegex(ValueError, "empty desktop dist"):
+                package.check_release_dist(dist)
+            with self.assertRaisesRegex(ValueError, "empty desktop dist"):
+                package.check_release_dist(stale)
+            self.assertEqual(stale.read_bytes(), b"keep")
+
     def test_release_checks_each_artifact_and_never_records_paths(self):
         targets = self.targets()
         self.assertEqual(set(targets), package.RELEASE_LIBS | {package.PLAYER_BIN})

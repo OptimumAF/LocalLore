@@ -72,6 +72,11 @@ def assemble(base, model, output, *, vulkan_worker_sha256=None, configurable_wor
             raise ValueError("The bundled model or publisher license differs from the reviewed revision.")
         if any(files[name]["sha256"] != expected for name, expected in title_hashes.items()):
             raise ValueError("A bundled title changed during packaging.")
+        if manifest.get("kind") == validation["RELEASE_KIND"]:
+            sources = {"Quick start.md": "docs/steam/QUICK_START.md", **validation["QWEN_DOCS"]}
+            for name, source in sources.items():
+                if files[name]["sha256"] != manifest["source_inputs_sha256"][source]:
+                    raise ValueError(f"Release input mismatch: {name}")
         receipt = {"edition": "standalone", "source_commit": manifest["source_commit"],
                    "model_weights_included": True, "files": files,
                    **configurable.manifest_fields(configurable_workers)}

@@ -4,7 +4,7 @@ Build the standalone player from the reviewed source, approved worker, reviewed 
 
 ## Build a production candidate
 
-Use a clean checkout at the intended commit. Follow the Windows recipe above to provision the locked dependencies. Supply the pinned Node and npm CLI paths, Python 3.14.9, the approved CPU worker and Qwen GGUF, and fresh output paths outside the checkout. Use a base output name without a file extension. Keep the build and credentials separate. The worker, model and both bundled story files must match the reviewed hashes.
+Use a clean checkout at the intended commit with an empty or absent `apps/desktop/dist` directory. Preserve earlier outputs in their original worktrees. Follow the Windows recipe above to provision the locked dependencies. Supply the pinned Node and npm CLI paths, Python 3.14.9, the approved CPU worker and Qwen GGUF, and fresh output paths outside the checkout. Use a base output name without a file extension. Keep the build and credentials separate. The worker, model and both bundled story files must match the reviewed hashes.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -27,7 +27,7 @@ Invoke-PackageStep scripts/stage-steam.py $zip --verify-standalone --require-rel
     --sha256 $sha --source-commit $commit
 ```
 
-Record the source commit, tree, ZIP hash and the build manifest. Retain the private MSVC linker map from the target directory’s `link-maps` folder beside the internal evidence. Do not include it in the depot. The release profile uses optimized Cargo artifacts with debug assertions disabled. Verification checks the application and WebView libraries for developer features and binds the recorded evidence to the executable digest. This check assumes a trusted build. It cannot authenticate the producer or confer distribution rights. The package is unsigned. Keep development packages separate for regression testing.
+Record the source commit, tree, ZIP hash and the build manifest. The packager checks release source bytes against Git before and after compilation. This includes embedded story seeds, listings, export artwork, authoring prompts, evaluation data and model notices. Assembly and Steam staging compare the copied Qwen documents and quick start with the base manifest. Inspect older evidence with its original tools. Rebuild any package missing these source hashes before qualifying it. Retain the private MSVC linker map from the target directory’s `link-maps` folder beside the internal evidence. Do not include it in the depot. The release profile uses optimized Cargo artifacts with debug assertions disabled. Verification checks the application and WebView libraries for developer features and binds the recorded evidence to the executable digest. This check assumes a trusted build. It cannot authenticate the producer or confer distribution rights. The package is unsigned. Keep development packages separate for regression testing.
 
 ## Stage the frozen ZIP
 

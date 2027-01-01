@@ -169,48 +169,54 @@ pub(super) fn firsthand(
     let direct = format!("A visitor asks {player} Answer with only what you saw them do: {motion}. Use the words of the observation and make it a short first-person reply to the visitor.");
     let observed = motion.strip_prefix("you ")?;
     let address = format!("A visitor says: {}. You watched this. In one brief sentence tell the visitor what you saw them do. Use I saw you. Keep the exact movement and nothing else.", json!(format!("I {observed}.")));
-    [prompt, retry, direct, address].into_iter().find_map(|request| {
-        let line = spoken_reply(speaker, player, request, generate)?;
-        let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
-        let (prefix, action) = lower.split_once("you ")?;
-        if !prefix.split_whitespace().all(|w| {
-            matches!(w, "i" | "saw" | "noticed" | "remember" | "that" | "watched")
-        }) {
-            return None;
-        }
-        if action != observed {
-            let (base, rest) = observed.split_once(' ')?;
-            let (verb, reported) = action.split_once(' ')?;
-            if rest != reported || !verb.chars().all(char::is_alphabetic) {
-                return None;
-            }
-            // The receipt can be a base verb even for an action in the
-            // past. Compare inflections only after the whole object/count
-            // has matched. No word outside the observed clause may change.
-            let regular_past = |past: &str, present: &str| {
-                past.strip_suffix("ed").is_some_and(|stem| {
-                    let doubled = present.chars().last().is_some_and(|c|
-                        c.is_ascii_alphabetic() && stem.strip_suffix(c) == Some(present));
-                    stem == present || stem == present.strip_suffix('e').unwrap_or(present) || doubled
-                })
-            };
-            // Perception takes a bare verb: “I saw you move” and “you
-            // moved” can describe exactly the same saved movement.
-            if regular_past(verb, base)
-                || (matches!(prefix, "i saw " | "i watched " | "i noticed ")
-                    && regular_past(base, verb))
+    [prompt, retry, direct, address]
+        .into_iter()
+        .find_map(|request| {
+            let line = spoken_reply(speaker, player, request, generate)?;
+            let lower = line.strip_suffix(['.', '!'])?.to_lowercase();
+            let (prefix, action) = lower.split_once("you ")?;
+            if !prefix
+                .split_whitespace()
+                .all(|w| matches!(w, "i" | "saw" | "noticed" | "remember" | "that" | "watched"))
             {
-                return Some(line);
-            }
-            let replay = format!("I {}", action.replace("your ", "my "));
-            let normalized = Engine::visible_player_action(&replay)
-                .or_else(|| Engine::proposed_player_pose(&replay))?;
-            if normalized != motion {
                 return None;
             }
-        }
-        Some(line)
-    })
+            if action != observed {
+                let (base, rest) = observed.split_once(' ')?;
+                let (verb, reported) = action.split_once(' ')?;
+                if rest != reported || !verb.chars().all(char::is_alphabetic) {
+                    return None;
+                }
+                // The receipt can be a base verb even for an action in the
+                // past. Compare inflections only after the whole object/count
+                // has matched. No word outside the observed clause may change.
+                let regular_past = |past: &str, present: &str| {
+                    past.strip_suffix("ed").is_some_and(|stem| {
+                        let doubled = present.chars().last().is_some_and(|c| {
+                            c.is_ascii_alphabetic() && stem.strip_suffix(c) == Some(present)
+                        });
+                        stem == present
+                            || stem == present.strip_suffix('e').unwrap_or(present)
+                            || doubled
+                    })
+                };
+                // Perception takes a bare verb: “I saw you move” and “you
+                // moved” can describe exactly the same saved movement.
+                if regular_past(verb, base)
+                    || (matches!(prefix, "i saw " | "i watched " | "i noticed ")
+                        && regular_past(base, verb))
+                {
+                    return Some(line);
+                }
+                let replay = format!("I {}", action.replace("your ", "my "));
+                let normalized = Engine::visible_player_action(&replay)
+                    .or_else(|| Engine::proposed_player_pose(&replay))?;
+                if normalized != motion {
+                    return None;
+                }
+            }
+            Some(line)
+        })
 }
 
 /// The player has ruled out help while they do their part. They can
@@ -223,7 +229,10 @@ pub(super) fn respect_boundary(
     let lower = draft.to_lowercase().replace('’', "'");
     let (lead, activity) = lower.trim_end_matches('.').split_once(" while i ")?;
     if !lead.starts_with("i don't want you to ") && !lead.starts_with("i do not want you to ")
-        || activity.is_empty() || lower.trim_end_matches('.').contains(['.', '?', ';', '!', '\n'])
+        || activity.is_empty()
+        || lower
+            .trim_end_matches('.')
+            .contains(['.', '?', ';', '!', '\n'])
     {
         return None;
     }
@@ -235,9 +244,11 @@ pub(super) fn respect_boundary(
     let response: Value = serde_json::from_str(&raw).ok()?;
     let line = response["question"].as_str()?.trim();
     let words = super::named_parties::tokens(line);
-    (question(line) && words.iter().any(|w| w == "you")
+    (question(line)
+        && words.iter().any(|w| w == "you")
         && !line.chars().any(char::is_control)
-        && scene.unsupported_object(draft, line).is_none()).then(|| line.into())
+        && scene.unsupported_object(draft, line).is_none())
+    .then(|| line.into())
 }
 
 pub(super) fn ask_which(
@@ -248,9 +259,15 @@ pub(super) fn ask_which(
     let prompt = format!("You are {speaker}. I just mentioned a {topic}. Ask me to clarify which {topic} I mean. Use you for me and include the word {topic}. No other person is here.");
     let line = single_question(prompt, generate)?;
     let words = super::named_parties::tokens(&line);
-    (words.iter().any(|w| w == topic) && words.iter().any(|w| w == "you")
-        && !words.iter().any(|w| matches!(w.as_str(), "saw"|"says"|"told"|"decided"|"heard"|"gave"|"agreed")))
-        .then_some(line)
+    (words.iter().any(|w| w == topic)
+        && words.iter().any(|w| w == "you")
+        && !words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "saw" | "says" | "told" | "decided" | "heard" | "gave" | "agreed"
+            )
+        }))
+    .then_some(line)
 }
 
 // A speaker's agenda can suggest future business, but must not turn a
@@ -260,15 +277,22 @@ pub(super) fn about_motion(question: &str, motion: &str) -> bool {
     let terms = super::named_parties::tokens(question);
     // Keep the observed predicate with its original actor. The helper
     // can ask how to respond, without claiming to have made the signal.
-    if evidence.windows(2).any(|p| p[0] == "you" && terms.windows(2)
-        .any(|w| matches!(w[0].as_str(), "i" | "to") && w[1] == p[1])) {
+    if evidence.windows(2).any(|p| {
+        p[0] == "you"
+            && terms
+                .windows(2)
+                .any(|w| matches!(w[0].as_str(), "i" | "to") && w[1] == p[1])
+    }) {
         return false;
     }
-    terms.iter().any(|w| matches!(w.as_str(), "gesture" | "signal" | "movement")
-        || w.len() > 3 && !matches!(w.as_str(), "that" | "with" | "your" | "what" | "when")
-            && evidence.contains(w))
-        || terms.windows(2).any(|w| matches!(w[0].as_str(), "see" | "notice" | "spot")
-            && matches!(w[1].as_str(), "it" | "that"))
+    terms.iter().any(|w| {
+        matches!(w.as_str(), "gesture" | "signal" | "movement")
+            || w.len() > 3
+                && !matches!(w.as_str(), "that" | "with" | "your" | "what" | "when")
+                && evidence.contains(w)
+    }) || terms.windows(2).any(|w| {
+        matches!(w[0].as_str(), "see" | "notice" | "spot") && matches!(w[1].as_str(), "it" | "that")
+    })
 }
 
 pub(super) fn gesture(
@@ -477,25 +501,34 @@ pub(super) fn personal_opinion(speaker: &str, draft: &str) -> bool {
     }
     let name = super::wayfinding::tokens(speaker);
     let input = super::wayfinding::tokens(draft);
-    let addressed = input.strip_prefix(name.as_slice()).or_else(|| {
-        name.first().and_then(|first| input.strip_prefix(std::slice::from_ref(first)))
-    }).unwrap_or(&input);
+    let addressed = input
+        .strip_prefix(name.as_slice())
+        .or_else(|| {
+            name.first()
+                .and_then(|first| input.strip_prefix(std::slice::from_ref(first)))
+        })
+        .unwrap_or(&input);
     let words = addressed.iter().map(String::as_str).collect::<Vec<_>>();
     let Some((start, rest)) = words.split_first_chunk::<2>() else {
         return false;
     };
     // Strip time and degree qualifiers, never a second job or action.
-    let mut predicate = rest.iter().copied().filter(|w| {
-        !matches!(*w, "still" | "really" | "now" | "yet" | "anymore")
-    });
+    let mut predicate = rest
+        .iter()
+        .copied()
+        .filter(|w| !matches!(*w, "still" | "really" | "now" | "yet" | "anymore"));
     let personal = match start {
-        ["do" | "can" | "could", "you"] =>
-            matches!(predicate.next(), Some("trust" | "believe")) && predicate.next() == Some("me"),
+        ["do" | "can" | "could", "you"] => {
+            matches!(predicate.next(), Some("trust" | "believe")) && predicate.next() == Some("me")
+        }
         ["are", "we"] => predicate.next() == Some("okay"),
         _ => false,
     };
-    personal && matches!(predicate.collect::<Vec<_>>().as_slice(),
-        [] | ["with" | "after", "that" | "this" | "it"])
+    personal
+        && matches!(
+            predicate.collect::<Vec<_>>().as_slice(),
+            [] | ["with" | "after", "that" | "this" | "it"]
+        )
 }
 
 pub(super) fn impression(
@@ -516,9 +549,18 @@ pub(super) fn impression(
     [direct, retry].into_iter().find_map(|prompt| {
         let line = spoken_reply(speaker, words, prompt, generate)?;
         let lower = line.to_lowercase().replace('’', "'");
-        (!["you can ", "you may ", "you kept", "you shared", "you told", "we've ", "i'll ", "i will "]
-            .iter()
-            .any(|claim| lower.contains(claim)))
+        (![
+            "you can ",
+            "you may ",
+            "you kept",
+            "you shared",
+            "you told",
+            "we've ",
+            "i'll ",
+            "i will ",
+        ]
+        .iter()
+        .any(|claim| lower.contains(claim)))
         .then_some(line)
     })
 }

@@ -151,12 +151,9 @@ pub(crate) fn set_dialogue_setup(path: &Path, setup: &str, cpu_only: bool) -> Re
 }
 
 fn set_local_model_preference(path: &Path, key: &str, value: &str) -> Result<(), String> {
-    write_native_model_preferences(
-        path,
-        Changes::from([(key.into(), Some(value.into()))]),
-    )
-    .map(|_| ())
-    .map_err(str::to_owned)
+    write_native_model_preferences(path, Changes::from([(key.into(), Some(value.into()))]))
+        .map(|_| ())
+        .map_err(str::to_owned)
 }
 
 pub(crate) fn require_write_generation(
@@ -176,7 +173,12 @@ fn exchange_with_generation(
     changes: Changes,
     expected_generation: Option<u32>,
 ) -> Result<(Snapshot, u32), &'static str> {
-    exchange_owned(path, seed, changes, GenerationAdmission::Expected(expected_generation))
+    exchange_owned(
+        path,
+        seed,
+        changes,
+        GenerationAdmission::Expected(expected_generation),
+    )
 }
 
 enum GenerationAdmission {
@@ -185,16 +187,27 @@ enum GenerationAdmission {
 }
 
 fn is_native_model_key(key: &str) -> bool {
-    matches!(key, ACCELERATION_KEY | BUNDLED_MODEL_KEY | DIALOGUE_SETUP_KEY)
+    matches!(
+        key,
+        ACCELERATION_KEY | BUNDLED_MODEL_KEY | DIALOGUE_SETUP_KEY
+    )
 }
 
-fn write_native_model_preferences(path: &Path, changes: Changes) -> Result<(Snapshot, u32), &'static str> {
+fn write_native_model_preferences(
+    path: &Path,
+    changes: Changes,
+) -> Result<(Snapshot, u32), &'static str> {
     // Only dedicated native commands write these device-local settings.
     // Their writes are independent of a retired or restored campaign.
     if changes.keys().any(|key| !is_native_model_key(key)) {
         return Err("InvalidInput");
     }
-    exchange_owned(path, Snapshot::new(), changes, GenerationAdmission::NativeModelSettings)
+    exchange_owned(
+        path,
+        Snapshot::new(),
+        changes,
+        GenerationAdmission::NativeModelSettings,
+    )
 }
 
 fn exchange_owned(
@@ -233,7 +246,9 @@ fn exchange_owned(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "Io")?;
     let generation = match admission {
-        GenerationAdmission::Expected(expected) => cleanup::require_generation(&transaction, expected)?,
+        GenerationAdmission::Expected(expected) => {
+            cleanup::require_generation(&transaction, expected)?
+        }
         GenerationAdmission::NativeModelSettings => cleanup::write_generation(&transaction)?,
     };
     transaction
@@ -329,8 +344,12 @@ pub(crate) async fn player_preferences_for_player(
     generation: Option<u32>,
     versioned: Option<bool>,
 ) -> Result<PreferenceReply, String> {
-    if changes.as_ref().is_some_and(|m| m.keys().any(|key| is_native_model_key(key)))
-        || seed.as_ref().is_some_and(|m| m.keys().any(|key| is_native_model_key(key)))
+    if changes
+        .as_ref()
+        .is_some_and(|m| m.keys().any(|key| is_native_model_key(key)))
+        || seed
+            .as_ref()
+            .is_some_and(|m| m.keys().any(|key| is_native_model_key(key)))
     {
         return Err("InvalidInput".into());
     }
@@ -380,16 +399,27 @@ mod tests {
         assert_eq!(local_model_preferences(&path), (true, true));
         assert_eq!(dialogue_setup(&path).as_deref(), Some("synthetic setup"));
         assert_eq!(
-            write_native_model_preferences(&path, Changes::from([(note.into(), Some("blocked".into()))])),
+            write_native_model_preferences(
+                &path,
+                Changes::from([(note.into(), Some("blocked".into()))])
+            ),
             Err("InvalidInput")
         );
         assert_eq!(
-            exchange(&path, Snapshot::new(), Changes::from([(note.into(), Some("stale".into()))])),
+            exchange(
+                &path,
+                Snapshot::new(),
+                Changes::from([(note.into(), Some("stale".into()))])
+            ),
             Err("StaleWriteGeneration")
         );
         let (values, generation) = exchange_with_generation(
-            &path, Snapshot::new(), Changes::from([(note.into(), Some("new".into()))]), Some(1),
-        ).unwrap();
+            &path,
+            Snapshot::new(),
+            Changes::from([(note.into(), Some("new".into()))]),
+            Some(1),
+        )
+        .unwrap();
         assert_eq!(generation, 1);
         assert_eq!(values[note], "new");
         assert_eq!(local_model_preferences(&path), (true, true));

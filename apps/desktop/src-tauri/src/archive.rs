@@ -295,7 +295,9 @@ impl ArchiveBroker {
         let pending = workspace.lease.dispatch(epoch, || {
             let state = self.state.lock().map_err(|_| "ArchiveInternal")?;
             Ok(state.tokens.get(token).is_some_and(|p| {
-                p.epoch == epoch && p.created.elapsed() < TTL && matches!(p.data, Data::Import { .. })
+                p.epoch == epoch
+                    && p.created.elapsed() < TTL
+                    && matches!(p.data, Data::Import { .. })
             }))
         })?;
         if pending
@@ -566,15 +568,25 @@ pub fn capture_edition(
             {
                 return Err(incompatible.into());
             }
-            let installed = store.stories().map_err(error)?.into_iter()
-                .find(|t| t.scope.story == target && target.starts_with("original-")
-                    && target != story && &t.title == name)
+            let installed = store
+                .stories()
+                .map_err(error)?
+                .into_iter()
+                .find(|t| {
+                    t.scope.story == target
+                        && target.starts_with("original-")
+                        && target != story
+                        && &t.title == name
+                })
                 .ok_or(incompatible)?;
             let next = store.load_seed(&installed.scope).map_err(error)?;
-            let revised = crate::portable_title::archive_title(&prefs, &next, name)
-                .ok_or(incompatible)?;
+            let revised =
+                crate::portable_title::archive_title(&prefs, &next, name).ok_or(incompatible)?;
             if !crate::portable_title::compatible_presentation(
-                original.as_deref().ok_or(incompatible)?, &revised, &seed, name,
+                original.as_deref().ok_or(incompatible)?,
+                &revised,
+                &seed,
+                name,
             ) {
                 return Err(incompatible.into());
             }

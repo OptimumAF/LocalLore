@@ -163,7 +163,9 @@ impl Session {
             .opened(epoch)?;
         Ok(Self {
             workspace,
-            evaluations: Arc::new(evaluation::EvaluationManager::new(dir.join("evaluation-runs-v1"))),
+            evaluations: Arc::new(evaluation::EvaluationManager::new(
+                dir.join("evaluation-runs-v1"),
+            )),
             model: Arc::new(models::ModelManager::desktop(
                 dir.join("models"),
                 runtime,
@@ -209,9 +211,9 @@ impl Session {
                     None
                 };
                 tauri::async_runtime::spawn_blocking(move || match request {
-                    Some((action, query)) => evaluation_commands::curated(
-                        manager, lease, epoch, models, action, query,
-                    ),
+                    Some((action, query)) => {
+                        evaluation_commands::curated(manager, lease, epoch, models, action, query)
+                    }
                     None => manager.catalog(&lease, epoch),
                 })
                 .await

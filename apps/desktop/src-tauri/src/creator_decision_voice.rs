@@ -328,23 +328,77 @@ fn grounded(text: &str, decision: &DecisionVoice) -> bool {
     }
     // These reactions address the other participant. An echoed stage
     // direction about a visitor is not a spoken response.
-    if matches!(decision, RespectSilence | AskInPrivate | HeardDisclosure | Confidence { .. })
-        && (has(&["the visitor", "speak directly", "a visitor"])
-            || !lower.split_whitespace().any(|word| {
-                matches!(word.trim_matches(|c: char| !c.is_alphabetic()),
-                    "you" | "your" | "i" | "we" | "i'm" | "us" | "thanks" | "me")
-            }))
+    if matches!(
+        decision,
+        RespectSilence | AskInPrivate | HeardDisclosure | Confidence { .. }
+    ) && (has(&["the visitor", "speak directly", "a visitor"])
+        || !lower.split_whitespace().any(|word| {
+            matches!(
+                word.trim_matches(|c: char| !c.is_alphabetic()),
+                "you" | "your" | "i" | "we" | "i'm" | "us" | "thanks" | "me"
+            )
+        }))
     {
         return false;
     }
     match decision {
-        AskInPrivate => has(&["private", "alone", "just us"]) && !has(&["promise", "agree", "them", "already", "you must"]),
-        RespectSilence => has(&["private", "privacy", "silence", "respect", "understand", "discretion", "boundar"]) && !has(&["i'll", "i will", "you shared", "for sharing", "willingness to share", "telling", "i promise"]),
-        HeardDisclosure => has(&["hear", "thank", "appreciate", "shar", "telling"]) && !has(&["i'll", "i will", "i promise", "agreement", "promise", "betray"]),
+        AskInPrivate => {
+            has(&["private", "alone", "just us"])
+                && !has(&["promise", "agree", "them", "already", "you must"])
+        }
+        RespectSilence => {
+            has(&[
+                "private",
+                "privacy",
+                "silence",
+                "respect",
+                "understand",
+                "discretion",
+                "boundar",
+            ]) && !has(&[
+                "i'll",
+                "i will",
+                "you shared",
+                "for sharing",
+                "willingness to share",
+                "telling",
+                "i promise",
+            ])
+        }
+        HeardDisclosure => {
+            has(&["hear", "thank", "appreciate", "shar", "telling"])
+                && !has(&[
+                    "i'll",
+                    "i will",
+                    "i promise",
+                    "agreement",
+                    "promise",
+                    "betray",
+                ])
+        }
         Confidence { subject } => {
             overlaps(&lower, subject)
-                && has(&["private", "confidential", "between us", "trust", "discretion", "secret", "quiet", "to yourself"])
-                && !has(&["already", "i'll", "i will", "i promise", "everyone", "let them", "go ahead", "you kept", "you've kept"])
+                && has(&[
+                    "private",
+                    "confidential",
+                    "between us",
+                    "trust",
+                    "discretion",
+                    "secret",
+                    "quiet",
+                    "to yourself",
+                ])
+                && !has(&[
+                    "already",
+                    "i'll",
+                    "i will",
+                    "i promise",
+                    "everyone",
+                    "let them",
+                    "go ahead",
+                    "you kept",
+                    "you've kept",
+                ])
         }
         Offer { tool, site } | Signed { tool, site } => {
             (if matches!(decision, Offer { .. }) {

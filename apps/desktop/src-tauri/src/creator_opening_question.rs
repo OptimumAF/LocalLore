@@ -45,8 +45,9 @@ pub(super) fn opening_sentences(place: &str) -> impl Iterator<Item = &str> {
             std::iter::once(first).chain(chunks.filter_map(|quote| {
                 quote.match_indices('’').find_map(|(i, _)| {
                     let after = &quote[i + '’'.len_utf8()..];
-                    (quote[..i].ends_with(['.', '?', '!']) && after.starts_with(char::is_whitespace))
-                        .then_some(after)
+                    (quote[..i].ends_with(['.', '?', '!'])
+                        && after.starts_with(char::is_whitespace))
+                    .then_some(after)
                 })
             }))
         })
@@ -974,7 +975,9 @@ impl OpeningAnswer<'_> {
             .any(|w| lower.contains(w))
                 || !tokens(&lower).any(|w| matches!(w, "who" | "sender" | "whose" | "source"))
                 || lower.contains([',', ';'])
-                || tokens(&lower).any(|word| matches!(word, "but" | "although" | "because" | "probably" | "maybe"))
+                || tokens(&lower).any(|word| {
+                    matches!(word, "but" | "although" | "because" | "probably" | "maybe")
+                })
                 || tokens(line).skip(1).any(|word| {
                     word.chars().next().is_some_and(char::is_uppercase)
                         && !tokens(visible).any(|seen| seen.eq_ignore_ascii_case(word))
@@ -988,7 +991,11 @@ impl OpeningAnswer<'_> {
             .is_some_and(|q| placement_and_evidence(&q.to_lowercase()).is_some())
         {
             if let Some(question) = super::free_voice::follow(
-                speaker, "", self.fact, "Ask what the visitor would like to test next. No results yet.", &mut generate
+                speaker,
+                "",
+                self.fact,
+                "Ask what the visitor would like to test next. No results yet.",
+                &mut generate,
             ) {
                 return Ok(format!("{} {question}", self.options[0]));
             }
@@ -1211,10 +1218,12 @@ fn before_offering(question: &str) -> Option<[String; 2]> {
         .find_map(|prefix| offer.strip_prefix(prefix))?;
     let simple = |phrase: &str| {
         (1..=5).contains(&phrase.split_whitespace().count())
-            && phrase.chars().all(|c| c.is_alphabetic() || c == ' ' || c == '-')
-            && !phrase.split_whitespace().any(|w| {
-                matches!(w, "and" | "or" | "unless" | "if" | "but" | "then" | "to")
-            })
+            && phrase
+                .chars()
+                .all(|c| c.is_alphabetic() || c == ' ' || c == '-')
+            && !phrase
+                .split_whitespace()
+                .any(|w| matches!(w, "and" | "or" | "unless" | "if" | "but" | "then" | "to"))
     };
     if !simple(recipient) || !simple(item) || item.len() > 48 {
         return None;
@@ -1234,7 +1243,10 @@ fn offer_question<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
     let (lead, question) = draft.trim().split_once('.')?;
     let plan = if let Some((name, rest)) = lead.split_once(',') {
         let short = speaker.split_whitespace().next()?;
-        if ![short, speaker].iter().any(|s| s.eq_ignore_ascii_case(name.trim())) {
+        if ![short, speaker]
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(name.trim()))
+        {
             return None;
         }
         rest.trim()
@@ -1244,7 +1256,9 @@ fn offer_question<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
     let plan = plan.to_lowercase();
     let words = plan.strip_prefix("i can ")?;
     if !words.chars().all(|c| c.is_alphabetic() || c == ' ')
-        || words.split_whitespace().any(|w| matches!(w, "and" | "but" | "then" | "if"))
+        || words
+            .split_whitespace()
+            .any(|w| matches!(w, "and" | "but" | "then" | "if"))
     {
         return None;
     }
@@ -1258,7 +1272,10 @@ pub(super) fn rehearse_offer(
 ) -> Option<String> {
     let question = offer_question(&scene.speaker, draft)?.to_lowercase();
     let options = before_offering(&question)?;
-    let answer = OpeningAnswer { fact: &scene.here, options };
+    let answer = OpeningAnswer {
+        fact: &scene.here,
+        options,
+    };
     let line = answer.speak(&scene.speaker, draft, generate).ok()?;
     let wire = json!({"act":"respond","original":draft,"line":line});
     Some(format!("Open scene: {wire}"))
@@ -1310,7 +1327,9 @@ pub(super) fn orientation<'a>(
             let (side, item) = viewed_surface(&question)?.split_once(" of ")?;
             let other = if side == "front" { "back" } else { "front" };
             // If both sides occur in the source, a failed match is ambiguous.
-            if tokens(opening).any(|w|w.eq_ignore_ascii_case(side)) { return None; }
+            if tokens(opening).any(|w| w.eq_ignore_ascii_case(side)) {
+                return None;
+            }
             let opposite = format!("what can you see on the {other} of {item}");
             let (fact, object) = opening_object(opening, &opposite)?;
             return Some(OpeningAnswer {
@@ -1421,39 +1440,61 @@ pub(super) fn pointed_possession(
         let original = question.trim().to_lowercase();
         let (target, repeated) = lower.split_once('.').unwrap_or((&lower, ""));
         let target = target.trim();
-        if bounded_location_target(target) && (repeated.trim().is_empty() || repeated.trim() == original) {
-            let (verb, place) = original.strip_prefix("who ")?.strip_suffix('?')?.split_once(" it ")?;
-            let mut sources = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|s| {
-                let (actor, past, _) = named_opening_placement(s.strip_suffix('.')?, target, Some(place))?;
-                (verb == past).then_some((actor, s))
-            });
+        if bounded_location_target(target)
+            && (repeated.trim().is_empty() || repeated.trim() == original)
+        {
+            let (verb, place) = original
+                .strip_prefix("who ")?
+                .strip_suffix('?')?
+                .split_once(" it ")?;
+            let mut sources =
+                opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|s| {
+                    let (actor, past, _) =
+                        named_opening_placement(s.strip_suffix('.')?, target, Some(place))?;
+                    (verb == past).then_some((actor, s))
+                });
             let (actor, source) = sources.next()?;
-            if sources.next().is_some() || placement_actor_matches(&scene.speaker, actor) { return None; }
-            let prompt = format!("Source: {}. Who {} {} {}? Reply with the name alone.",json!(source),verb,target,place);
+            if sources.next().is_some() || placement_actor_matches(&scene.speaker, actor) {
+                return None;
+            }
+            let prompt = format!(
+                "Source: {}. Who {} {} {}? Reply with the name alone.",
+                json!(source),
+                verb,
+                target,
+                place
+            );
             let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
             if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
-                return Some(format!("Open scene: {}",json!({"act":"respond","original":draft,"line":line})));
+                return Some(format!(
+                    "Open scene: {}",
+                    json!({"act":"respond","original":draft,"line":line})
+                ));
             }
             return None;
         }
     }
     // The last shared pointing action can also bind a subsequent "it".
     // Require its matching reply and a single matching opening placement.
-    if let Some((verb, location)) = lower.strip_prefix("who ")
-        .and_then(|q| q.strip_suffix('?')).and_then(|q| q.split_once(" it "))
+    if let Some((verb, location)) = lower
+        .strip_prefix("who ")
+        .and_then(|q| q.strip_suffix('?'))
+        .and_then(|q| q.split_once(" it "))
     {
         let (point, reply) = scene.shared_observation.as_ref()?;
         let phrase = point.split_once('.')?.0.to_lowercase();
-        let pointed = phrase.strip_prefix("i point ")?.split_once(' ')
-            .filter(|(word, _)| matches!(*word, "to" | "at"))?.1;
-        if !bounded_location_target(pointed)
-            || reply.is_empty()
-        {
+        let pointed = phrase
+            .strip_prefix("i point ")?
+            .split_once(' ')
+            .filter(|(word, _)| matches!(*word, "to" | "at"))?
+            .1;
+        if !bounded_location_target(pointed) || reply.is_empty() {
             return None;
         }
-        let mut candidates = opening_sentences(scene.opening_evidence.as_deref()?)
-            .filter_map(|line| {
-                let (actor, past, _) = named_opening_placement(line.strip_suffix('.')?, pointed, Some(location))?;
+        let mut candidates =
+            opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|line| {
+                let (actor, past, _) =
+                    named_opening_placement(line.strip_suffix('.')?, pointed, Some(location))?;
                 (past == verb).then_some((actor, line))
             });
         let (actor, source) = candidates.next()?;
@@ -1470,15 +1511,25 @@ pub(super) fn pointed_possession(
                 "type":"string","pattern":r"^(Which|What|Could|Can) [a-z ,']{6,73}[?]$"
             }},"required":["reply"],"additionalProperties":false});
             let raw = generate(Generation {
-                role: Role::Narrator, prompt, schema: Some(schema), max_tokens: 48,
-            }).ok()?;
+                role: Role::Narrator,
+                prompt,
+                schema: Some(schema),
+                max_tokens: 48,
+            })
+            .ok()?;
             let result = serde_json::from_str::<Value>(&raw).ok()?;
             let line = result["reply"].as_str()?.trim();
             let plain = line.to_lowercase();
-            if line.ends_with('?') && line.len() <= 100 && !line.contains(['.', '!', ':', ';'])
-                && tokens(&plain).any(|w| matches!(w, "mean" | "object" | "item" | "referring" | "one"))
+            if line.ends_with('?')
+                && line.len() <= 100
+                && !line.contains(['.', '!', ':', ';'])
+                && tokens(&plain)
+                    .any(|w| matches!(w, "mean" | "object" | "item" | "referring" | "one"))
             {
-                return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":line})));
+                return Some(format!(
+                    "Open scene: {}",
+                    json!({"act":"respond","original":draft,"line":line})
+                ));
             }
             return None;
         }
@@ -1486,56 +1537,92 @@ pub(super) fn pointed_possession(
         // that same name is independently established by this placement.
         let answer = reply.to_lowercase().replace('’', "'");
         if !answer.contains(without_determiner(pointed))
-            && !answer.trim_end_matches('.').trim_end_matches("'s").eq_ignore_ascii_case(actor)
+            && !answer
+                .trim_end_matches('.')
+                .trim_end_matches("'s")
+                .eq_ignore_ascii_case(actor)
         {
             return None;
         }
         // A possessive answer can identify the person, but only the
         // independent event above proves who actually placed the item.
-        let prompt = format!("Source: {}. Question: {}. Reply with the name alone.", json!(source),json!(draft));
+        let prompt = format!(
+            "Source: {}. Question: {}. Reply with the name alone.",
+            json!(source),
+            json!(draft)
+        );
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
-        let named = reply.split_once("'s ").or_else(|| reply.split_once("’s ")).map(|(name, _)| name);
+        let named = reply
+            .split_once("'s ")
+            .or_else(|| reply.split_once("’s "))
+            .map(|(name, _)| name);
         let answer = if line.trim_end_matches('.').eq_ignore_ascii_case(actor) {
             line.trim_end_matches('.')
         } else {
             named.filter(|name| name.eq_ignore_ascii_case(actor))?
         };
         if !answer.is_empty() {
-            return Some(format!("Open scene: {}", json!({"act":"respond","original":draft,"line":answer})));
-
+            return Some(format!(
+                "Open scene: {}",
+                json!({"act":"respond","original":draft,"line":answer})
+            ));
         }
         return None;
     }
     let (motion, question) = lower.strip_suffix('?')?.split_once('.')?;
-    let (_, target) = motion.strip_prefix("i point ")?.split_once(' ')
+    let (_, target) = motion
+        .strip_prefix("i point ")?
+        .split_once(' ')
         .filter(|(p, _)| matches!(*p, "at" | "to"))?;
     let object = without_determiner(target);
-    let item = object.split_whitespace()
+    let item = object
+        .split_whitespace()
         .take_while(|w| !PLACEMENT_RELATIONS.contains(w))
-        .collect::<Vec<_>>().join(" ");
+        .collect::<Vec<_>>()
+        .join(" ");
     let query = tokens(question).collect::<Vec<_>>();
-    if !matches!(query.as_slice(), ["is" | "was", "that" | "this" | "it", "yours" | "mine"])
-        || !bounded_location_target(target)
+    if !matches!(
+        query.as_slice(),
+        ["is" | "was", "that" | "this" | "it", "yours" | "mine"]
+    ) || !bounded_location_target(target)
         || item.is_empty()
-        || scene.report_reply.is_some() || scene.inquiry.is_some()
+        || scene.report_reply.is_some()
+        || scene.inquiry.is_some()
     {
         return None;
     }
     let place = scene.opening_evidence.as_deref()?;
     let topic = tokens(&item).collect::<Vec<_>>();
-    if topic.is_empty() { return None; }
+    if topic.is_empty() {
+        return None;
+    }
     let mut mentions = opening_sentences(place).filter(|s| {
-        tokens(&s.to_lowercase()).collect::<Vec<_>>().windows(topic.len()).any(|p| p == topic)
+        tokens(&s.to_lowercase())
+            .collect::<Vec<_>>()
+            .windows(topic.len())
+            .any(|p| p == topic)
     });
     let sentence = mentions.next()?;
-    if mentions.next().is_some() { return None; }
-    let placement = placement_parts(sentence.strip_suffix('.')?, Some(&item), None)
-        .filter(|(_, _, object, _)| matches!(object.split_whitespace().next(), Some("his" | "her" | "their")));
+    if mentions.next().is_some() {
+        return None;
+    }
+    let placement = placement_parts(sentence.strip_suffix('.')?, Some(&item), None).filter(
+        |(_, _, object, _)| {
+            matches!(
+                object.split_whitespace().next(),
+                Some("his" | "her" | "their")
+            )
+        },
+    );
     let association = placement.filter(|(name, ..)| !placement_actor_matches(&scene.speaker, name));
     if let Some((actor, _, description, _)) = association {
         let name = actor.to_lowercase();
         let object = description.split_once(' ')?.1.to_lowercase();
-        let prompt = format!("Source: {}. Whose {}? Reply with the possessive form of the name and the object.",json!(sentence),item);
+        let prompt = format!(
+            "Source: {}. Whose {}? Reply with the possessive form of the name and the object.",
+            json!(sentence),
+            item
+        );
         let reply = super::division::utter_with_minimum(prompt, 2, &mut generate)?;
         // Small narrators sometimes surround their actual answer with
         // an explanation. Keep only a complete phrase they generated.
@@ -1546,19 +1633,34 @@ pub(super) fn pointed_possession(
                 let generated = group.join(" ");
                 let line = generated.trim_matches(['"', '“', '”', '‘', '’', '\'', '.']);
                 if line.replace('’', "'").eq_ignore_ascii_case(&phrase) {
-                    return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
+                    return Some(format!(
+                        "Open scene: {}",
+                        json!({"act":"observe","original":draft,"basis":draft,"line":line})
+                    ));
                 }
             }
         }
-        let prompt = format!("Source: {}. Whose {}? Reply with the name alone.",json!(sentence),item);
+        let prompt = format!(
+            "Source: {}. Whose {}? Reply with the name alone.",
+            json!(sentence),
+            item
+        );
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
         let named = line.trim_end_matches('.').to_lowercase().replace('’', "'");
         if named.trim_end_matches("'s") == name {
-            return Some(format!("Open scene: {}",json!({"act":"observe","original":draft,"basis":draft,"line":line})));
+            return Some(format!(
+                "Open scene: {}",
+                json!({"act":"observe","original":draft,"basis":draft,"line":line})
+            ));
         }
         return None;
     }
-    if tokens(&sentence.to_lowercase()).any(|w| matches!(w, "own" | "owns" | "belongs" | "his" | "her" | "their" | "my" | "your")) {
+    if tokens(&sentence.to_lowercase()).any(|w| {
+        matches!(
+            w,
+            "own" | "owns" | "belongs" | "his" | "her" | "their" | "my" | "your"
+        )
+    }) {
         return None;
     }
     let prompt = format!("You are {}. A friend points at the {} and asks whose it is. You lack evidence of ownership. Briefly say you don't know who owns the {}. Mention the item. One short sentence.",scene.speaker,item,item);
@@ -1568,13 +1670,25 @@ pub(super) fn pointed_possession(
     let line = generated.split_inclusive('.').next()?.trim();
     let plain = line.to_lowercase().replace('’', "'");
     let said = tokens(&plain).collect::<Vec<_>>();
-    if !said.windows(topic.len()).any(|p|p == topic) || line.contains(['?', ';', ':', '!'])
+    if !said.windows(topic.len()).any(|p| p == topic)
+        || line.contains(['?', ';', ':', '!'])
         || scene.unsupported_object(draft, line).is_some()
-        || said.len() > 15 {
+        || said.len() > 15
+    {
         return None;
     }
-    if !["don't know", "cannot tell", "can't tell", "not sure", "unsure"]
-        .iter().any(|p| plain.contains(p)) || !said.iter().any(|w| matches!(*w, "owns" | "whose" | "belongs" | "owner"))
+    if ![
+        "don't know",
+        "cannot tell",
+        "can't tell",
+        "not sure",
+        "unsure",
+    ]
+    .iter()
+    .any(|p| plain.contains(p))
+        || !said
+            .iter()
+            .any(|w| matches!(*w, "owns" | "whose" | "belongs" | "owner"))
     {
         return None;
     }
@@ -1609,21 +1723,46 @@ pub(super) fn after_topic_change(draft: &str) -> Option<&str> {
     // Opting out of a fictional recast is an aside, not a request to
     // negotiate real jobs. Keep the full line in the player's receipt.
     let normalized = aside.replace('’', "'");
-    let declined_cast = ["i don't want ", "i do not want ", "i'd rather not ", "let's not ", "don't "]
-        .iter()
-        .find_map(|prefix| normalized.strip_prefix(prefix))
-        .is_some_and(|tail| {
-            let tail = tail.strip_prefix("them ").unwrap_or(tail);
-            let tail = tail.strip_prefix("to ").unwrap_or(tail);
-            let words = tail.split_whitespace().collect::<Vec<_>>();
-            matches!(words.as_slice(),
-                ["switch" | "swap" | "exchange" | "reverse" | "trade", "roles" | "parts"]
-                | ["switch" | "swap" | "exchange" | "reverse" | "trade", "the" | "their", "roles" | "parts"])
-        });
-    (declined_cast || matches!(aside.as_str(), "enough pretending" | "out of character" | "back to reality" | "seriously" | "new subject" | "in real life")
-        || (aside.starts_with("back to ") && aside.split_whitespace().count() <= 6
+    let declined_cast = [
+        "i don't want ",
+        "i do not want ",
+        "i'd rather not ",
+        "let's not ",
+        "don't ",
+    ]
+    .iter()
+    .find_map(|prefix| normalized.strip_prefix(prefix))
+    .is_some_and(|tail| {
+        let tail = tail.strip_prefix("them ").unwrap_or(tail);
+        let tail = tail.strip_prefix("to ").unwrap_or(tail);
+        let words = tail.split_whitespace().collect::<Vec<_>>();
+        matches!(
+            words.as_slice(),
+            [
+                "switch" | "swap" | "exchange" | "reverse" | "trade",
+                "roles" | "parts"
+            ] | [
+                "switch" | "swap" | "exchange" | "reverse" | "trade",
+                "the" | "their",
+                "roles" | "parts"
+            ]
+        )
+    });
+    (declined_cast
+        || matches!(
+            aside.as_str(),
+            "enough pretending"
+                | "out of character"
+                | "back to reality"
+                | "seriously"
+                | "new subject"
+                | "in real life"
+        )
+        || (aside.starts_with("back to ")
+            && aside.split_whitespace().count() <= 6
             && !aside.contains([',', ';', '?', '\n'])))
-        .then(|| question.trim()).filter(|q| q.ends_with('?'))
+    .then(|| question.trim())
+    .filter(|q| q.ends_with('?'))
 }
 
 /// Answer from a witnessed action, even if the same message ended
@@ -1646,10 +1785,11 @@ pub(super) fn observed_detail(
         || !scene.perception_limits.is_empty()
         || scene.report_reply.is_some()
         || scene.contact_report.is_some()
-        || scene
-            .reported_action
-            .as_ref()
-            .is_some_and(|source| player.split_once('.').is_none_or(|(clause, _)| clause.trim() != source.trim_end_matches('.').trim()))
+        || scene.reported_action.as_ref().is_some_and(|source| {
+            player
+                .split_once('.')
+                .is_none_or(|(clause, _)| clause.trim() != source.trim_end_matches('.').trim())
+        })
     {
         return None;
     }
@@ -1685,9 +1825,10 @@ pub(super) fn observed_detail(
     let addressed_rule = shared_requirement(scene, &tokens(&lower).collect::<Vec<_>>(), false)
         .is_some_and(|rule| {
             let lower = rule.to_lowercase();
-            witnessed.contains(&lower) || witnessed.ends_with('?')
-                && tokens(&witnessed).any(|w| w.len() > 3 && !connective(w)
-                    && tokens(&lower).any(|t| t == w))
+            witnessed.contains(&lower)
+                || witnessed.ends_with('?')
+                    && tokens(&witnessed)
+                        .any(|w| w.len() > 3 && !connective(w) && tokens(&lower).any(|t| t == w))
         });
     let evidence = tokens(&lower).collect::<Vec<_>>();
     let salient = |w: &str| {
@@ -1708,34 +1849,48 @@ pub(super) fn observed_detail(
     // in the next. Require the very same relation and destination. A
     // different verb or a different location cannot borrow this evidence.
     fn canonical(word: &str) -> &str {
-        match word { "beneath" | "underneath" => "under", w => w }
+        match word {
+            "beneath" | "underneath" => "under",
+            w => w,
+        }
     }
     let target = |w: &&str| !matches!(*w, "the" | "a" | "an");
     let placement = match words.as_slice() {
         ["what", "did", "i", verb, relation, rest @ ..]
-            if matches!(canonical(relation), "under" | "on" | "in" | "beside" | "behind" | "by" | "near")
-                && !rest.is_empty() =>
+            if matches!(
+                canonical(relation),
+                "under" | "on" | "in" | "beside" | "behind" | "by" | "near"
+            ) && !rest.is_empty() =>
         {
             let place = rest.iter().copied().filter(target).collect::<Vec<_>>();
-            !place.is_empty() && evidence.windows(2).enumerate().any(|(i, pair)| {
-                matches!(pair[0], "i" | "and") && pair[1] == *verb
-                    && evidence[i + 2..].split_first().is_some_and(|(_, tail)| {
-                        tail.iter().enumerate().any(|(at, w)| {
-                            canonical(w) == canonical(relation)
-                                && tail[at + 1..].iter().copied().filter(target).eq(place.iter().copied())
+            !place.is_empty()
+                && evidence.windows(2).enumerate().any(|(i, pair)| {
+                    matches!(pair[0], "i" | "and")
+                        && pair[1] == *verb
+                        && evidence[i + 2..].split_first().is_some_and(|(_, tail)| {
+                            tail.iter().enumerate().any(|(at, w)| {
+                                canonical(w) == canonical(relation)
+                                    && tail[at + 1..]
+                                        .iter()
+                                        .copied()
+                                        .filter(target)
+                                        .eq(place.iter().copied())
+                            })
                         })
-                    })
-            })
+                })
         }
         _ => false,
     };
-    if !(placement || words.iter().any(|w| matches!(*w, "use" | "using"))
+    if !(placement
+        || words.iter().any(|w| matches!(*w, "use" | "using"))
         || (matches!(words.last(), Some(&"with" | &"from"))
             && words.iter().any(|w| salient(w) && evidence.contains(w))))
     {
         return None;
     }
-    let purpose = words.windows(2).position(|p| matches!(p, ["use" | "using", "to" | "for"]));
+    let purpose = words
+        .windows(2)
+        .position(|p| matches!(p, ["use" | "using", "to" | "for"]));
     if let Some(index) = purpose {
         let related = |term: &str| {
             let root = term.trim_end_matches('s');
@@ -1764,13 +1919,15 @@ pub(super) fn observed_detail(
     // A placed piece and the raw material it came from are distinct.
     // For "I ... X from Y and ... them under Z", resolve the pronoun
     // against X. The answer may still include the source material.
-    let prepared = placement.then(|| {
-        let put = evidence.windows(3).position(|s| {
-            s[0] == "and" && s[1] == words[3] && matches!(s[2], "it" | "them")
-        })?;
-        let from = evidence[..put].iter().position(|w| *w == "from")?;
-        (from > 2).then(|| &evidence[2..from])
-    }).flatten();
+    let prepared = placement
+        .then(|| {
+            let put = evidence
+                .windows(3)
+                .position(|s| s[0] == "and" && s[1] == words[3] && matches!(s[2], "it" | "them"))?;
+            let from = evidence[..put].iter().position(|w| *w == "from")?;
+            (from > 2).then(|| &evidence[2..from])
+        })
+        .flatten();
     let question = if let Some(piece) = prepared {
         format!("Action: {}. Question: {}. The item placed was {}. Name that item first, then what it was made from. Use the original words in order. One brief sentence addressed to the visitor.", json!(action), json!(draft), json!(piece.join(" ")))
     } else {
@@ -1861,7 +2018,8 @@ fn shared_requirement<'a>(
     let anaphora = words
         .iter()
         .any(|w| matches!(*w, "it" | "this" | "them" | "that"))
-        && !scene.recent.is_empty() && allow_pronoun;
+        && !scene.recent.is_empty()
+        && allow_pronoun;
     let mut facts = scene
         .evidence
         .iter()
@@ -1879,10 +2037,11 @@ fn shared_requirement<'a>(
             }
             evidence.iter().any(|w| {
                 topic(w)
-                    && (words
-                        .iter()
-                        .any(|q| *q == *w || q.strip_suffix('s') == Some(*w) || w.strip_suffix('s') == Some(*q))
-                        || anaphora && tokens(&opening).any(|o| o == *w))
+                    && (words.iter().any(|q| {
+                        *q == *w
+                            || q.strip_suffix('s') == Some(*w)
+                            || w.strip_suffix('s') == Some(*q)
+                    }) || anaphora && tokens(&opening).any(|o| o == *w))
             })
         });
     let fact = facts.next()?;
@@ -1935,12 +2094,33 @@ fn method_check(
 ) -> Option<String> {
     let rule = fact.to_lowercase();
     let change = method.to_lowercase();
-    let important = |w: &str| w.len() > 3 && !connective(w)
-        && !matches!(w, "what" | "they" | "must" | "that" | "with" | "from"
-            | "before" | "after" | "each" | "every" | "when" | "this" | "their");
-    let topic = |w: &str| important(w) && !tokens(&rule).any(|r| r.trim_end_matches('s') == w.trim_end_matches('s'));
+    let important = |w: &str| {
+        w.len() > 3
+            && !connective(w)
+            && !matches!(
+                w,
+                "what"
+                    | "they"
+                    | "must"
+                    | "that"
+                    | "with"
+                    | "from"
+                    | "before"
+                    | "after"
+                    | "each"
+                    | "every"
+                    | "when"
+                    | "this"
+                    | "their"
+            )
+    };
+    let topic = |w: &str| {
+        important(w) && !tokens(&rule).any(|r| r.trim_end_matches('s') == w.trim_end_matches('s'))
+    };
     let details = tokens(&change).filter(|w| topic(w)).collect::<Vec<_>>();
-    if details.is_empty() { return None; }
+    if details.is_empty() {
+        return None;
+    }
     let setting = format!(
         "You are {}. Requirement: {}. My method: {}. I ask {}. Suggest one concrete check I can do next. Mention a detail of my method, not just the rule. No assurance or claim of permission.",
         scene.speaker, json!(fact), json!(method), json!(draft)
@@ -1997,9 +2177,31 @@ pub(super) fn assess_change(
     let (performed, question) = draft.trim().split_once(['.', '?'])?;
     let question = question.trim().strip_suffix('?')?.to_lowercase();
     let q = tokens(&question).collect::<Vec<_>>();
-    if !matches!(q.as_slice(), ["is" | "was" | "would" | "will" | "does", "that" | "it" | "this", _, ..])
-        || q.len() > 5 || question.contains(['?', '.', '!', ','])
-        || q.iter().any(|w| matches!(*w, "or" | "and" | "who" | "you" | "me" | "mine" | "yours" | "his" | "hers" | "ours" | "theirs"))
+    if !matches!(
+        q.as_slice(),
+        [
+            "is" | "was" | "would" | "will" | "does",
+            "that" | "it" | "this",
+            _,
+            ..
+        ]
+    ) || q.len() > 5
+        || question.contains(['?', '.', '!', ','])
+        || q.iter().any(|w| {
+            matches!(
+                *w,
+                "or" | "and"
+                    | "who"
+                    | "you"
+                    | "me"
+                    | "mine"
+                    | "yours"
+                    | "his"
+                    | "hers"
+                    | "ours"
+                    | "theirs"
+            )
+        })
     {
         return None;
     }
@@ -2041,17 +2243,25 @@ pub(super) fn assess_change(
                 "properties":{"reply":{"type":"string","pattern":r"^(How |Can |Will |What |Where |Have |Are )[^.!?:;\n]{10,145}[?]$"}},
                 "required":["reply"]})),
         };
-        let Some(line) = generate(request).ok()
+        let Some(line) = generate(request)
+            .ok()
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
             .and_then(|value| value["reply"].as_str().map(str::to_owned))
-        else { continue };
+        else {
+            continue;
+        };
         let reply = line.to_lowercase();
         let words = tokens(&reply).collect::<Vec<_>>();
-        let key = |w: &&str| w.len() > 3 && !connective(w)
-            && !matches!(*w, "before" | "after" | "when" | "with");
+        let key = |w: &&str| {
+            w.len() > 3 && !connective(w) && !matches!(*w, "before" | "after" | "when" | "with")
+        };
         if words.iter().any(|w| key(w) && condition.contains(w))
-            && !words.windows(2).any(|pair| pair[0].trim_end_matches('s') == pair[1].trim_end_matches('s'))
-            && !words.iter().any(|w| matches!(*w, "not" | "without" | "already" | "did"))
+            && !words
+                .windows(2)
+                .any(|pair| pair[0].trim_end_matches('s') == pair[1].trim_end_matches('s'))
+            && !words
+                .iter()
+                .any(|w| matches!(*w, "not" | "without" | "already" | "did"))
             && !scene.assigns_self_as_other(&line)
             && !super::spoken_question::echoes_player(draft, &line)
             && scene.unsupported_object(draft, &line).is_none()
@@ -2075,11 +2285,20 @@ pub(super) fn requirement(
     // Only the last turn shared by this audience can supply the missing
     // method for a follow-up. A change of listener must not reveal it.
     if matches!(words.first()?, &"what" | &"how" | &"which")
-        && words.contains(&"i") && words.iter().any(|w| matches!(*w, "check" | "test" | "verify"))
-        && !words.iter().any(|w| matches!(*w, "did" | "have" | "already" | "not" | "who"))
-        && scene.division.is_none() && scene.inquiry.is_none() && scene.report_reply.is_none()
+        && words.contains(&"i")
+        && words
+            .iter()
+            .any(|w| matches!(*w, "check" | "test" | "verify"))
+        && !words
+            .iter()
+            .any(|w| matches!(*w, "did" | "have" | "already" | "not" | "who"))
+        && scene.division.is_none()
+        && scene.inquiry.is_none()
+        && scene.report_reply.is_none()
     {
-        if let Some((method, assessment)) = scene.shared_cue_context.first()
+        if let Some((method, assessment)) = scene
+            .shared_cue_context
+            .first()
             .and_then(|s| s.split_once('.'))
             .filter(|(m, q)| m.starts_with("I ") && q.trim().ends_with('?'))
         {
@@ -2087,9 +2306,19 @@ pub(super) fn requirement(
             let method_terms = tokens(&lower).collect::<Vec<_>>();
             if let Some(fact) = shared_requirement(scene, &method_terms, false) {
                 let prompt = format!("Earlier: {} Now: {}. Does the new question request a way to verify this same method? Choose same or other.", json!((method, assessment)), json!(draft));
-                if super::division::ask_model(prompt, "topic", &["same", "other"], 14, &mut generate).as_deref() == Some("same") {
+                if super::division::ask_model(
+                    prompt,
+                    "topic",
+                    &["same", "other"],
+                    14,
+                    &mut generate,
+                )
+                .as_deref()
+                    == Some("same")
+                {
                     if let Some(line) = method_check(scene, draft, method, fact, &mut generate) {
-                        let wire = json!({"act":"respond","basis":fact,"original":draft,"line":line});
+                        let wire =
+                            json!({"act":"respond","basis":fact,"original":draft,"line":line});
                         return Some((format!("Open scene: {wire}"), "Suggest a check"));
                     }
                 }
@@ -2137,7 +2366,8 @@ pub(super) fn own_event(
     // A current handling question can be answered with a witnessed
     // action, but it is not evidence that custody has stayed unchanged.
     let holding = ["who is holding ", "who's holding ", "who’s holding "]
-        .iter().find_map(|p| question.strip_prefix(p));
+        .iter()
+        .find_map(|p| question.strip_prefix(p));
     let words: Vec<_> = tokens(&question).collect();
     let ["who", action, rest @ ..] = words.as_slice() else {
         return None;
@@ -2254,17 +2484,25 @@ pub(super) fn own_event(
         let handles = matches!(predicate, "holds" | "catches" | "lifts" | "carries");
         let relevant = match holding {
             Some(_) => handles,
-            None => predicate == "catches" && *action == "caught"
-                || predicate == "holds" && *action == "held"
-                || predicate.strip_suffix('s').zip(action.strip_suffix("ed"))
-                    .is_some_and(|(a, b)| a == b),
+            None => {
+                predicate == "catches" && *action == "caught"
+                    || predicate == "holds" && *action == "held"
+                    || predicate
+                        .strip_suffix('s')
+                        .zip(action.strip_suffix("ed"))
+                        .is_some_and(|(a, b)| a == b)
+            }
         };
-        let head = clause.take_while(|w| {
-            (!connective(w) || matches!(*w, "a" | "an" | "the"))
-                && !matches!(*w, "from" | "with" | "for" | "into" | "beside")
-        }).last();
+        let head = clause
+            .take_while(|w| {
+                (!connective(w) || matches!(*w, "a" | "an" | "the"))
+                    && !matches!(*w, "from" | "with" | "for" | "into" | "beside")
+            })
+            .last();
         let object_matches = head.is_some_and(|w| anchors.contains(w))
-            && rest.iter().filter(|w| key(w) && **w != "holding")
+            && rest
+                .iter()
+                .filter(|w| key(w) && **w != "holding")
                 .all(|w| anchors.contains(w));
         if holding.is_some() {
             relevant && object_matches
@@ -2640,38 +2878,60 @@ pub(super) fn unresolved_intent(
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let terms: Vec<_> = tokens(&question).collect();
     if !matches!(terms.first()?, &"where" | &"which")
-        || !terms.iter().any(|w| matches!(*w, "meant" | "supposed" | "intended"))
+        || !terms
+            .iter()
+            .any(|w| matches!(*w, "meant" | "supposed" | "intended"))
     {
         return None;
     }
     let opening = scene.opening_evidence.as_deref()?;
-    let mut unresolved = opening.split(['.', '!', '“', '”', '"', '\n'])
+    let mut unresolved = opening
+        .split(['.', '!', '“', '”', '"', '\n'])
         .flat_map(|s| s.split_inclusive('?'))
         .filter(|s| s.ends_with('?'))
         .filter_map(|s| {
             let lower = s.to_lowercase();
-            let mut shared = tokens(&lower).filter(|w| w.len() >= 3 && terms.contains(w)
-                && !connective(w) && !matches!(*w, "where" | "which" | "what" | "this" | "could" | "you" | "our"));
+            let mut shared = tokens(&lower).filter(|w| {
+                w.len() >= 3
+                    && terms.contains(w)
+                    && !connective(w)
+                    && !matches!(
+                        *w,
+                        "where" | "which" | "what" | "this" | "could" | "you" | "our"
+                    )
+            });
             let first = shared.next()?;
             let other = shared.find(|w| *w != first)?;
-            let topic = shared.chain([other, first]).find(|w| !matches!(*w,
-                "meant" | "intended" | "supposed" | "time"))?;
+            let topic = shared
+                .chain([other, first])
+                .find(|w| !matches!(*w, "meant" | "intended" | "supposed" | "time"))?;
             Some((s.trim(), topic.to_owned()))
         });
     let (open, topic) = unresolved.next()?;
-    if unresolved.next().is_some() { return None; }
+    if unresolved.next().is_some() {
+        return None;
+    }
     let before = opening.split_once(open)?.0;
     let name = scene.speaker.split_whitespace().next()?;
     let beat = opening_sentences(before).last()?;
     // A visible action by the speaker supplies a possible prop, never
     // permission to move it or a reason to claim a result.
-    let mut words = beat.strip_prefix(name)?.strip_prefix(' ')?.split_whitespace();
-    if !words.next()?.ends_with('s') { return None; }
-    let object = words.take_while(|w| !matches!(*w, "in" | "on" | "by" | "under" | "with" | "from" | "at"))
-        .collect::<Vec<_>>().join(" ");
+    let mut words = beat
+        .strip_prefix(name)?
+        .strip_prefix(' ')?
+        .split_whitespace();
+    if !words.next()?.ends_with('s') {
+        return None;
+    }
+    let object = words
+        .take_while(|w| !matches!(*w, "in" | "on" | "by" | "under" | "with" | "from" | "at"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let material = object.to_lowercase();
     let anchor = tokens(&material).last()?.trim_end_matches('s');
-    if anchor.len() < 3 || connective(anchor) { return None; }
+    if anchor.len() < 3 || connective(anchor) {
+        return None;
+    }
     let line = [
         "Pick one side or position to try.",
         "Suggest a physical test using the material.",
@@ -2705,10 +2965,14 @@ pub(super) fn nearby_actor(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-    if question.contains([',', ':', '"', '“', '”']) { return None; }
+    if question.contains([',', ':', '"', '“', '”']) {
+        return None;
+    }
     let words: Vec<_> = tokens(&question).collect();
-    let ["who", "is" | "was", "by" | "at" | "near" | "beside", place @ ..] =
-        words.as_slice() else { return None; };
+    let ["who", "is" | "was", "by" | "at" | "near" | "beside", place @ ..] = words.as_slice()
+    else {
+        return None;
+    };
     let place = place.strip_prefix(&["the"]).unwrap_or(place);
     if !(1..=4).contains(&place.len()) || place.iter().any(|w| connective(w)) {
         return None;
@@ -2717,7 +2981,11 @@ pub(super) fn nearby_actor(
     let anchor = *place.last()?;
     // A new account of this spot takes priority over the opening. An
     // unrelated conversation should not displace the shared evidence.
-    if scene.recent.iter().any(|s| tokens(&s.to_lowercase()).any(|w| w == anchor)) {
+    if scene
+        .recent
+        .iter()
+        .any(|s| tokens(&s.to_lowercase()).any(|w| w == anchor))
+    {
         return None;
     }
     let mut matches = opening_sentences(opening).filter(|fact| {
@@ -2726,17 +2994,27 @@ pub(super) fn nearby_actor(
         terms.ends_with(place)
     });
     let fact = matches.next()?;
-    if matches.next().is_some() || tokens(fact).any(|word|
-        matches!(word, "not" | "never" | "away" | "from" | "left" | "if" | "might" | "or"))
+    if matches.next().is_some()
+        || tokens(fact).any(|word| {
+            matches!(
+                word,
+                "not" | "never" | "away" | "from" | "left" | "if" | "might" | "or"
+            )
+        })
     {
         return None;
     }
-    let mut cast = scene.present_helpers.iter().chain(std::iter::once(&scene.speaker))
+    let mut cast = scene
+        .present_helpers
+        .iter()
+        .chain(std::iter::once(&scene.speaker))
         .filter_map(|name| name.split_whitespace().next())
         .filter(|name| tokens(fact).any(|word| word == *name));
     let name = cast.next();
-    if cast.next().is_some() || name.is_some_and(|n| Some(n) != tokens(fact).next()
-        || scene.speaker.split_whitespace().next() == Some(n))
+    if cast.next().is_some()
+        || name.is_some_and(|n| {
+            Some(n) != tokens(fact).next() || scene.speaker.split_whitespace().next() == Some(n)
+        })
     {
         return None;
     }
@@ -2748,19 +3026,27 @@ pub(super) fn nearby_actor(
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     let lower = line.to_lowercase();
     let reply: Vec<_> = tokens(&lower).collect();
-    if !reply.contains(&anchor) || scene.assigns_self_as_other(&line)
-        || super::spoken_question::names_another_place(scene, draft, &line) {
+    if !reply.contains(&anchor)
+        || scene.assigns_self_as_other(&line)
+        || super::spoken_question::names_another_place(scene, draft, &line)
+    {
         return None;
     }
     if let Some(name) = name {
         if !tokens(&line).any(|w| w == name)
-            || reply.iter().any(|w| matches!(*w, "now" | "currently" | "still" | "is" | "will"))
+            || reply
+                .iter()
+                .any(|w| matches!(*w, "now" | "currently" | "still" | "is" | "will"))
         {
             return None;
         }
-    } else if scene.present_helpers.iter().any(|n| n.split_whitespace().next()
-        .is_some_and(|name| tokens(&line).any(|word| word == name)))
-        || !reply.iter().any(|w| matches!(*w, "not" | "no" | "unsure" | "uncertain"))
+    } else if scene.present_helpers.iter().any(|n| {
+        n.split_whitespace()
+            .next()
+            .is_some_and(|name| tokens(&line).any(|word| word == name))
+    }) || !reply
+        .iter()
+        .any(|w| matches!(*w, "not" | "no" | "unsure" | "uncertain"))
         && !reply.windows(2).any(|p| matches!(p, ["don" | "can", "t"]))
     {
         return None;
@@ -2780,8 +3066,11 @@ pub(super) fn review_answer(
     let ask = &subject.question;
     let reply = &subject.answer;
     let known = match subject.interpretation.as_str() {
-        "Recall the posted time" if opening_sentences(scene.opening_evidence.as_deref()?)
-            .any(|fact| fact == reply) => "schedule",
+        "Recall the posted time"
+            if opening_sentences(scene.opening_evidence.as_deref()?).any(|fact| fact == reply) =>
+        {
+            "schedule"
+        }
         "Recall a spoken claim" => "reported",
         "Recall a time estimate" => "estimate",
         "Ask about time remaining" => "unknown",
@@ -2790,28 +3079,45 @@ pub(super) fn review_answer(
     let text = draft.trim().trim_end_matches(['.', '!', '?']);
     let lower = text.to_lowercase();
     let words: Vec<_> = tokens(&lower).collect();
-    if words.is_empty() || words.len() > 10 || text.contains([',',';', '.', '?', '"','\n'])
-        || words.iter().any(|w| matches!(*w,"and" | "instead" | "then" | "not" | "if" | "while"))
-        || words.windows(2).any(|w| w == ["don","t"])
-    { return None; }
+    if words.is_empty()
+        || words.len() > 10
+        || text.contains([',', ';', '.', '?', '"', '\n'])
+        || words
+            .iter()
+            .any(|w| matches!(*w, "and" | "instead" | "then" | "not" | "if" | "while"))
+        || words.windows(2).any(|w| w == ["don", "t"])
+    {
+        return None;
+    }
 
     let context = super::wayfinding::conversation(scene, draft);
     let request = words.strip_suffix(&["for", "me"]).unwrap_or(&words);
     if let Some(pos) = request.iter().position(|w| *w == "check") {
-        if !request[..pos].iter().all(|w| matches!(*w,
-            "could" | "would" | "can" | "will" | "you" | "please" | "double"))
-            || !locallore::engine::Engine::missing_inspection_target(&request[pos..].join(" "))
-        { return None; }
+        if !request[..pos].iter().all(|w| {
+            matches!(
+                *w,
+                "could" | "would" | "can" | "will" | "you" | "please" | "double"
+            )
+        }) || !locallore::engine::Engine::missing_inspection_target(&request[pos..].join(" "))
+        {
+            return None;
+        }
     } else {
         // Give a named object, fresh question or new action its normal route.
-        if !draft.trim_end().ends_with('?') || words.iter().any(|w| matches!(*w,
-            "a" | "an" | "the" | "your" | "my" | "we" | "i" | "they"))
+        if !draft.trim_end().ends_with('?')
+            || words
+                .iter()
+                .any(|w| matches!(*w, "a" | "an" | "the" | "your" | "my" | "we" | "i" | "they"))
             || locallore::engine::Engine::individual_inspection(draft).is_some()
-        { return None; }
+        {
+            return None;
+        }
         let tag = super::division::ask_model(format!(
             "{context} Your last answer: {:?}. Decide what the visitor means by {}. source: asking how you know, what is still needed, or whether you are certain about that answer. other: changing the topic or giving a new direction.",
             scene.shared_previous_reply, json!(draft)), "intent", &["other", "source"], 18, &mut generate)?;
-        if tag != "source" { return None; }
+        if tag != "source" {
+            return None;
+        }
     }
     if known == "reported" {
         return spoken_source(scene, ask, draft, &mut generate).map(|(text, _)| text);
@@ -2820,16 +3126,25 @@ pub(super) fn review_answer(
     let followup = subject.distance > 0;
     let (direction, anchor) = match known {
         "schedule" => (
-            if followup { "Explain how you know: it is the scheduled opening time. Use first person and cite the schedule." }
-            else { "Remind the visitor of the scheduled time. Mention the schedule." },
+            if followup {
+                "Explain how you know: it is the scheduled opening time. Use first person and cite the schedule."
+            } else {
+                "Remind the visitor of the scheduled time. Mention the schedule."
+            },
             reply.trim_end_matches('.').rsplit_once(" at ")?.1,
         ),
         "estimate" => (
-            if followup { "You need the current time to update your estimate. Tell the visitor why in a statement." }
-            else { "Ask the visitor what time it is now so you can update your estimate." },
+            if followup {
+                "You need the current time to update your estimate. Tell the visitor why in a statement."
+            } else {
+                "Ask the visitor what time it is now so you can update your estimate."
+            },
             "time",
         ),
-        _ => ("Ask who knows the start time. You have no confirmed time.", "start time"),
+        _ => (
+            "Ask who knows the start time. You have no confirmed time.",
+            "start time",
+        ),
     };
     let prompts = [
         if known == "estimate" && !followup {
@@ -2841,63 +3156,183 @@ pub(super) fn review_answer(
         } else if known == "schedule" {
             format!("The schedule says: {}. {} Answer in one sentence. Use the word schedule and the time {}.",json!(reply),direction,json!(anchor))
         } else {
-            format!("You are {}. The visitor asks {}. {} Include {}. One short sentence.",scene.speaker,json!(draft),direction,json!(anchor))
+            format!(
+                "You are {}. The visitor asks {}. {} Include {}. One short sentence.",
+                scene.speaker,
+                json!(draft),
+                direction,
+                json!(anchor)
+            )
         },
         if known == "estimate" && subject.distance > 1 {
             format!("You are {}. You need the time to update your estimate. Tell the visitor what you need in one short sentence. Start with I. No numbers.",scene.speaker)
-        } else {        format!("{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",scene.speaker,scene.disposition,json!(draft),direction,json!(anchor)) },
-        format!("{} Fact: {}. {} Reply in ten words or fewer. Include {}.",scene.speaker,json!(reply),direction,json!(anchor)),
-        format!("{} Use your own words and include {}. Answer in one short sentence.",direction,json!(anchor)),
-        format!("{}: {}. {} Only a spoken line. Include the {}.",scene.speaker,json!(reply),direction,if known == "schedule" { "scheduled time" } else { "missing information" }),
+        } else {
+            format!(
+                "{context} You are {}. {} The visitor says {}. {} Use one short sentence with {}.",
+                scene.speaker,
+                scene.disposition,
+                json!(draft),
+                direction,
+                json!(anchor)
+            )
+        },
+        format!(
+            "{} Fact: {}. {} Reply in ten words or fewer. Include {}.",
+            scene.speaker,
+            json!(reply),
+            direction,
+            json!(anchor)
+        ),
+        format!(
+            "{} Use your own words and include {}. Answer in one short sentence.",
+            direction,
+            json!(anchor)
+        ),
+        format!(
+            "{}: {}. {} Only a spoken line. Include the {}.",
+            scene.speaker,
+            json!(reply),
+            direction,
+            if known == "schedule" {
+                "scheduled time"
+            } else {
+                "missing information"
+            }
+        ),
     ];
     let mut repeated = None;
     for prompt in prompts {
-        let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {continue};
+        let Some(line) = super::division::utter_with_minimum(prompt, 3, &mut generate) else {
+            continue;
+        };
         // Keep a complete answer if the narrator then starts proposing
         // extra work. Never splice clauses or materialize the suggestion.
         let line = line.trim();
-        let end = line.find(". ").or_else(|| line.find("? ")).or_else(|| line.find("! "));
+        let end = line
+            .find(". ")
+            .or_else(|| line.find("? "))
+            .or_else(|| line.find("! "));
         let line = end.map_or(line, |pos| &line[..=pos]);
         let low = line.to_lowercase();
         let terms: Vec<_> = tokens(&low).collect();
-        if line.eq_ignore_ascii_case(ask) || terms.len() > 21
+        if line.eq_ignore_ascii_case(ask)
+            || terms.len() > 21
             || scene.assigns_self_as_other(line)
             || super::spoken_question::names_another_place(scene, draft, line)
             || scene.unsupported_object(draft, line).is_some()
-            || terms.iter().any(|w|matches!(*w,"timeline"|"confirmed"|"checked"|"ll"|"promised"|"sign"|"posted"|"read"|"seen"|"saw"))
-        {continue;}
+            || terms.iter().any(|w| {
+                matches!(
+                    *w,
+                    "timeline"
+                        | "confirmed"
+                        | "checked"
+                        | "ll"
+                        | "promised"
+                        | "sign"
+                        | "posted"
+                        | "read"
+                        | "seen"
+                        | "saw"
+                )
+            })
+        {
+            continue;
+        }
         // Future tense is appropriate for a schedule, but never make
         // the speaker or someone else promise to carry out an action.
         if terms.contains(&"will") {
-            let Some((event, _)) = reply.rsplit_once(" at ") else { continue };
+            let Some((event, _)) = reply.rsplit_once(" at ") else {
+                continue;
+            };
             let lower_event = event.to_lowercase();
             let name: Vec<_> = tokens(&lower_event).filter(|w| !connective(w)).collect();
-            if known != "schedule" || name.len() < 2
-                || !name[..name.len()-1].iter().all(|word| terms.contains(word))
-                || !terms.windows(2).any(|p| p[0] == "will"
-                    && name.last().unwrap().trim_end_matches('s') == p[1]) { continue; }
+            if known != "schedule"
+                || name.len() < 2
+                || !name[..name.len() - 1]
+                    .iter()
+                    .all(|word| terms.contains(word))
+                || !terms
+                    .windows(2)
+                    .any(|p| p[0] == "will" && name.last().unwrap().trim_end_matches('s') == p[1])
+            {
+                continue;
+            }
         }
         // A second request can never improve an estimate by itself.
-        let numbers = |w: &str| w.chars().any(char::is_numeric)
-            || matches!(w,"one"|"two"|"three"|"four"|"five"|"six"|"seven"|"eight"|"nine"|"ten"|"eleven"|"twelve"|"noon"|"midnight");
+        let numbers = |w: &str| {
+            w.chars().any(char::is_numeric)
+                || matches!(
+                    w,
+                    "one"
+                        | "two"
+                        | "three"
+                        | "four"
+                        | "five"
+                        | "six"
+                        | "seven"
+                        | "eight"
+                        | "nine"
+                        | "ten"
+                        | "eleven"
+                        | "twelve"
+                        | "noon"
+                        | "midnight"
+                )
+        };
         let relevant = if known == "schedule" {
-            terms.iter().any(|w|matches!(*w,"schedule"|"scheduled"))
-                && !line.ends_with('?') && !low.contains("check") && {
+            terms.iter().any(|w| matches!(*w, "schedule" | "scheduled"))
+                && !line.ends_with('?')
+                && !low.contains("check")
+                && {
                     let parts: Vec<_> = tokens(anchor).collect();
                     !parts.is_empty() && terms.windows(parts.len()).any(|s| s == parts)
                 }
-                && !terms.iter().any(|w| matches!(*w,"not"|"unknown"|"unsure"|"t"|"no"|"pm"|"am"|"morning"|"evening")
-                    || numbers(w) && !tokens(anchor).any(|source| source == *w))
+                && !terms.iter().any(|w| {
+                    matches!(
+                        *w,
+                        "not"
+                            | "unknown"
+                            | "unsure"
+                            | "t"
+                            | "no"
+                            | "pm"
+                            | "am"
+                            | "morning"
+                            | "evening"
+                    ) || numbers(w) && !tokens(anchor).any(|source| source == *w)
+                })
         } else {
             (!followup || !line.ends_with('?'))
-                && !terms.iter().any(|w|numbers(w))
-                && terms.iter().any(|w|matches!(*w,"time"|"timing"|"estimate"|"estimated"|"clock"|"when"))
-                && (line.ends_with('?') || terms.iter().any(|w|matches!(*w,"need"|"cannot"|"unsure"|"without"|"not"|"t"|"missing"|"require"|"unknown"|"only")))
+                && !terms.iter().any(|w| numbers(w))
+                && terms.iter().any(|w| {
+                    matches!(
+                        *w,
+                        "time" | "timing" | "estimate" | "estimated" | "clock" | "when"
+                    )
+                })
+                && (line.ends_with('?')
+                    || terms.iter().any(|w| {
+                        matches!(
+                            *w,
+                            "need"
+                                | "cannot"
+                                | "unsure"
+                                | "without"
+                                | "not"
+                                | "t"
+                                | "missing"
+                                | "require"
+                                | "unknown"
+                                | "only"
+                        )
+                    }))
         };
         if relevant {
             let wire = json!({"act":"respond","original":draft,"line":line});
             let response = format!("Open scene: {wire}");
-            if !previous.eq_ignore_ascii_case(line) { return Some(response); }
+            if !previous.eq_ignore_ascii_case(line) {
+                return Some(response);
+            }
             // A repeated question can warrant the same verified answer.
             // Prefer a fresh rendering if available, never an unrelated one.
             repeated = Some(response);
@@ -2926,17 +3361,26 @@ pub(super) fn interval_question(
     // authored name. The model can connect the question to a shared
     // notice, never supply a clock value or a permission on its own.
     let asks_when = (words.first() == Some(&"when") || words.starts_with(&["what", "time"]))
-        && !words.iter().any(|w| matches!(*w, "if" | "and" | "or" | "instead" | "should" | "would"))
+        && !words
+            .iter()
+            .any(|w| matches!(*w, "if" | "and" | "or" | "instead" | "should" | "would"))
         && !question.contains([',', ':', '"']);
     let mut relevant = |note: &str| -> Option<bool> {
         // The same event may have two distinct boundaries. Shared nouns
         // don't make the opening time evidence for the closing time.
-        let edge = |s: &str| tokens(s).find_map(|w| match w {
-            "open" | "opens" | "opening" | "start" | "starts" | "begin" | "begins" => Some(true),
-            "close" | "closes" | "end" | "ends" | "finish" | "finishes" => Some(false),
-            _ => None,
-        });
-        if edge(&question).zip(edge(&note.to_lowercase())).is_some_and(|(a,b)| a != b) {
+        let edge = |s: &str| {
+            tokens(s).find_map(|w| match w {
+                "open" | "opens" | "opening" | "start" | "starts" | "begin" | "begins" => {
+                    Some(true)
+                }
+                "close" | "closes" | "end" | "ends" | "finish" | "finishes" => Some(false),
+                _ => None,
+            })
+        };
+        if edge(&question)
+            .zip(edge(&note.to_lowercase()))
+            .is_some_and(|(a, b)| a != b)
+        {
             return Some(false);
         }
         // For opening notices classify the question on its own. Showing
@@ -2952,8 +3396,10 @@ pub(super) fn interval_question(
             }).ok()?;
             let parsed = serde_json::from_str::<Value>(&raw).ok()?;
             let activity = parsed["activity"].as_str()?;
-            let opening = tokens(&note.to_lowercase()).any(|w| matches!(w, "opens" | "open" | "opening"));
-            if opening && activity != "access"
+            let opening =
+                tokens(&note.to_lowercase()).any(|w| matches!(w, "opens" | "open" | "opening"));
+            if opening
+                && activity != "access"
                 && matches!(words.last().copied(), Some("in" | "inside"))
             {
                 // An arrival can be described from the visitor's side rather
@@ -2986,7 +3432,9 @@ pub(super) fn interval_question(
     let mut related_boundary = None;
     if asks_when {
         let mut notices = opening_sentences(scene.opening_evidence.as_deref()?).filter(|fact| {
-            let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else { return false; };
+            let Some((event, time)) = fact.trim_end_matches('.').rsplit_once(" at ") else {
+                return false;
+            };
             // Recognize the clock component without dropping its day. The
             // entire source sentence, including the qualifier, remains bound.
             let time = match time.split_once(' ') {
@@ -2994,12 +3442,31 @@ pub(super) fn interval_question(
                 Some((clock, "today" | "tonight" | "tomorrow")) => clock,
                 Some(_) => return false,
             };
-            event.split_whitespace().count() >= 2 && !fact.contains([',', ';'])
-                && !tokens(&event.to_lowercase()).any(|w| matches!(w, "if" | "not" | "may" | "might"))
-                && (matches!(time, "one" | "two" | "three" | "four" | "five" | "six" | "seven"
-                    | "eight" | "nine" | "ten" | "eleven" | "twelve" | "noon" | "midnight")
-                    || time.split_once(':').is_some_and(|(h,m)| h.parse::<u8>().is_ok_and(|n| n < 24)
-                        && m.len() == 2 && m.parse::<u8>().is_ok_and(|n| n < 60)))
+            event.split_whitespace().count() >= 2
+                && !fact.contains([',', ';'])
+                && !tokens(&event.to_lowercase())
+                    .any(|w| matches!(w, "if" | "not" | "may" | "might"))
+                && (matches!(
+                    time,
+                    "one"
+                        | "two"
+                        | "three"
+                        | "four"
+                        | "five"
+                        | "six"
+                        | "seven"
+                        | "eight"
+                        | "nine"
+                        | "ten"
+                        | "eleven"
+                        | "twelve"
+                        | "noon"
+                        | "midnight"
+                ) || time.split_once(':').is_some_and(|(h, m)| {
+                    h.parse::<u8>().is_ok_and(|n| n < 24)
+                        && m.len() == 2
+                        && m.parse::<u8>().is_ok_and(|n| n < 60)
+                }))
         });
         if let Some(note) = notices.next() {
             if notices.next().is_some() {
@@ -3017,10 +3484,15 @@ pub(super) fn interval_question(
             // Keep a named event as context for the speaker's uncertainty,
             // never as a clock value for the missing boundary.
             let event = note.split_once(" at ")?.0.to_lowercase();
-            if tokens(&event).any(|term| term.len() > 3 && !connective(term)
-                && words.contains(&term)
-                && !matches!(term, "open" | "opens" | "opening" | "begins" | "starts" | "closes" | "ends"))
-            {
+            if tokens(&event).any(|term| {
+                term.len() > 3
+                    && !connective(term)
+                    && words.contains(&term)
+                    && !matches!(
+                        term,
+                        "open" | "opens" | "opening" | "begins" | "starts" | "closes" | "ends"
+                    )
+            }) {
                 related_boundary = Some(note);
             }
         }
@@ -3034,14 +3506,18 @@ pub(super) fn interval_question(
     let schedule = match words.as_slice() {
         ["what", "time", "is" | "are", event @ ..]
             if event.iter().any(|w| w.len() > 2 && !connective(w))
-                && !event.iter().any(|w| unit(w) || w.chars().any(char::is_numeric)) =>
+                && !event
+                    .iter()
+                    .any(|w| unit(w) || w.chars().any(char::is_numeric)) =>
         {
             Some(event.join(" "))
         }
         _ => None,
     };
-    let interval = duration && words.iter()
-        .any(|w| matches!(*w, "before" | "until" | "till" | "left" | "remaining"));
+    let interval = duration
+        && words
+            .iter()
+            .any(|w| matches!(*w, "before" | "until" | "till" | "left" | "remaining"));
     if !(asks_when || interval || schedule.is_some())
         || question.contains([',', ':'])
         || words
@@ -3073,17 +3549,22 @@ pub(super) fn interval_question(
             let event = event.iter().copied().filter(|w| *w!="will").collect::<Vec<_>>().join(" ");
             Some((event, amount, scale, anchor))
         });
-    let cue = cues.next().filter(|_| cues.next().is_none())
-        .filter(|(event, amount, scale, subject)| interval || words.contains(&subject.to_lowercase().as_str())
-            || asks_when && {
-                let timing = if event.ends_with(" open") {
-                    format!("The opening for visitors to enter is in {amount} {scale}")
-                } else {
-                    format!("{event} in {amount} {scale}")
-                };
-                let answer = relevant(&timing);
-                unrelated_notice |= answer == Some(false);
-                answer == Some(true)
+    let cue =
+        cues.next()
+            .filter(|_| cues.next().is_none())
+            .filter(|(event, amount, scale, subject)| {
+                interval
+                    || words.contains(&subject.to_lowercase().as_str())
+                    || asks_when && {
+                        let timing = if event.ends_with(" open") {
+                            format!("The opening for visitors to enter is in {amount} {scale}")
+                        } else {
+                            format!("{event} in {amount} {scale}")
+                        };
+                        let answer = relevant(&timing);
+                        unrelated_notice |= answer == Some(false);
+                        answer == Some(true)
+                    }
             });
     if let Some((event, amount, scale, _)) = cue.as_ref().filter(|_| asks_when) {
         // Generate a short retrospective clause separately. A free
@@ -3093,7 +3574,8 @@ pub(super) fn interval_question(
             let prompt = format!("You are {}. Use we as the subject and the past tense of have to report this old estimate: {}. One sentence.",scene.speaker,json!(estimate));
             let pattern = format!(r"^(We|There|It|The estimate) (was|were|had) {estimate}[.]$");
             if let Ok(raw) = generate(Generation {
-                role: Role::Narrator, prompt,
+                role: Role::Narrator,
+                prompt,
                 schema: Some(json!({"type":"object","additionalProperties":false,
                     "properties":{"text":{"type":"string","pattern":pattern}},"required":["text"]})),
                 max_tokens: 58,
@@ -3101,21 +3583,48 @@ pub(super) fn interval_question(
                 let value: Value = serde_json::from_str(&raw).ok()?;
                 let line = value["text"].as_str()?;
                 let prefix = line.strip_suffix('.')?.strip_suffix(&estimate)?;
-                if matches!(prefix, "We had " | "There were " | "It was " | "The estimate was ")
-                    && !scene.assigns_self_as_other(line) && scene.unsupported_object(draft, line).is_none() {
+                if matches!(
+                    prefix,
+                    "We had " | "There were " | "It was " | "The estimate was "
+                ) && !scene.assigns_self_as_other(line)
+                    && scene.unsupported_object(draft, line).is_none()
+                {
                     let wire = json!({"act":"respond","original":draft,"line":line});
                     return Some((format!("Open scene: {wire}"), "Recall a time estimate"));
                 }
             }
         }
     }
-    let topic: Vec<_> = words.iter().copied().filter(|w| {
-        w.len() > 2 && !connective(w) && !unit(w)
-            && !matches!(*w, "when" | "what" | "time" | "can" | "will" | "does"
-                | "this" | "that" | "they" | "you" | "our" | "your" | "there" | "here")
-    }).collect();
-    let schedule = schedule.or_else(|| (asks_when && words.first()==Some(&"when")
-        && !topic.is_empty()).then(|| words[1..].join(" ")));
+    let topic: Vec<_> = words
+        .iter()
+        .copied()
+        .filter(|w| {
+            w.len() > 2
+                && !connective(w)
+                && !unit(w)
+                && !matches!(
+                    *w,
+                    "when"
+                        | "what"
+                        | "time"
+                        | "can"
+                        | "will"
+                        | "does"
+                        | "this"
+                        | "that"
+                        | "they"
+                        | "you"
+                        | "our"
+                        | "your"
+                        | "there"
+                        | "here"
+                )
+        })
+        .collect();
+    let schedule = schedule.or_else(|| {
+        (asks_when && words.first() == Some(&"when") && !topic.is_empty())
+            .then(|| words[1..].join(" "))
+    });
     let prompt = if let Some((event, amount, scale, _)) = &cue {
         let note = format!("{amount} {scale} until {}", event.to_lowercase());
         if asks_when {
@@ -3126,10 +3635,16 @@ pub(super) fn interval_question(
     } else if let Some(event) = &schedule {
         // Leave clock references which could answer this question for
         // grounded recall. An unrelated opening notice is not one.
-        let clock = |s: &str| s.chars().any(char::is_numeric)
-            || tokens(&s.to_lowercase()).any(|w| matches!(w, "noon" | "midnight" | "clock"));
-        if topic.is_empty() || clock(&question)
-            || scene.recent.iter().any(|s| clock(s) && tokens(&s.to_lowercase()).any(|w| topic.contains(&w)))
+        let clock = |s: &str| {
+            s.chars().any(char::is_numeric)
+                || tokens(&s.to_lowercase()).any(|w| matches!(w, "noon" | "midnight" | "clock"))
+        };
+        if topic.is_empty()
+            || clock(&question)
+            || scene
+                .recent
+                .iter()
+                .any(|s| clock(s) && tokens(&s.to_lowercase()).any(|w| topic.contains(&w)))
             || !unrelated_notice && scene.opening_evidence.as_deref().is_some_and(clock)
         {
             return None;
@@ -3173,11 +3688,20 @@ pub(super) fn interval_question(
             {
                 return None;
             }
-        } else if schedule.is_some() && (unrelated_notice && related_boundary.is_none() && !reply.iter().any(|w| topic.contains(w))
-            || line.contains(['—', '–'])
-            || reply.iter().any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
-            || reply.windows(2).any(|w| w[0] == "at" && !words.contains(&w[1])))
-            || reply.iter().any(|w| unit(w) || w.chars().any(char::is_numeric))
+        } else if schedule.is_some()
+            && (unrelated_notice
+                && related_boundary.is_none()
+                && !reply.iter().any(|w| topic.contains(w))
+                || line.contains(['—', '–'])
+                || reply
+                    .iter()
+                    .any(|w| matches!(*w, "noon" | "midnight" | "oclock" | "tonight" | "tomorrow"))
+                || reply
+                    .windows(2)
+                    .any(|w| w[0] == "at" && !words.contains(&w[1])))
+            || reply
+                .iter()
+                .any(|w| unit(w) || w.chars().any(char::is_numeric))
             || !reply
                 .iter()
                 .any(|w| matches!(*w, "not" | "unsure" | "unknown" | "uncertain" | "no"))
@@ -3210,7 +3734,10 @@ pub(super) fn interval_question(
 }
 
 pub(super) fn question_for_speaker<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
-    let question = after_topic_change(draft).unwrap_or(draft).trim().strip_suffix('?')?;
+    let question = after_topic_change(draft)
+        .unwrap_or(draft)
+        .trim()
+        .strip_suffix('?')?;
     if question.contains(['?', '!', '.', ';', '\n']) {
         return None;
     }
@@ -3597,7 +4124,8 @@ enum PlacementQuestionKind<'a> {
 }
 
 fn placement_question(question: &str) -> Option<(&str, Option<&str>, PlacementQuestionKind<'_>)> {
-    let (phrase, kind) = if let Some(phrase) = question.strip_prefix("who ")
+    let (phrase, kind) = if let Some(phrase) = question
+        .strip_prefix("who ")
         .or_else(|| question.strip_prefix("whose hand "))
         .or_else(|| question.strip_prefix("whose hands "))
     {
@@ -3712,15 +4240,23 @@ pub(super) fn method_followup(
     let asked = scene.shared_cue_context.first()?;
     let answered = scene.shared_previous_reply.as_deref()?;
     let question = draft.trim().strip_suffix('?')?.to_lowercase();
-    if !asked.ends_with('?') || answered.ends_with('?') || !scene.perception_limits.is_empty()
-        || question.contains(['?', '.', '!', ';', '\n', '"']) {
+    if !asked.ends_with('?')
+        || answered.ends_with('?')
+        || !scene.perception_limits.is_empty()
+        || question.contains(['?', '.', '!', ';', '\n', '"'])
+    {
         return None;
     }
     let words: Vec<_> = tokens(&question).collect();
-    let method = matches!(words.as_slice(),
-        ["what", "about" | "if", ..] | ["how", "could" | "would" | "can", "i" | "we", ..])
-        || matches!(words.as_slice(), ["would" | "could", action, ..] if action.ends_with("ing"));
-    if !method || !words.iter().any(|w| matches!(*w, "it" | "them" | "that" | "these" | "those")) {
+    let method = matches!(
+        words.as_slice(),
+        ["what", "about" | "if", ..] | ["how", "could" | "would" | "can", "i" | "we", ..]
+    ) || matches!(words.as_slice(), ["would" | "could", action, ..] if action.ends_with("ing"));
+    if !method
+        || !words
+            .iter()
+            .any(|w| matches!(*w, "it" | "them" | "that" | "these" | "those"))
+    {
         return None;
     }
     let who = scene.speaker.split_whitespace().next()?;
@@ -3733,9 +4269,17 @@ pub(super) fn method_followup(
     }).ok()?;
     let line = super::spoken_question::spoken_reply(&raw, draft, &scene.speaker)?;
     let lower = line.to_lowercase();
-    let concrete = words.iter().filter(|w| w.len() >= 4 && !connective(w)
-        && !matches!(**w, "what" | "about" | "would" | "could" | "that" | "them" | "those" | "these"));
-    if !concrete.into_iter().any(|w| tokens(&lower).any(|t| t == *w))
+    let concrete = words.iter().filter(|w| {
+        w.len() >= 4
+            && !connective(w)
+            && !matches!(
+                **w,
+                "what" | "about" | "would" | "could" | "that" | "them" | "those" | "these"
+            )
+    });
+    if !concrete
+        .into_iter()
+        .any(|w| tokens(&lower).any(|t| t == *w))
         || !tokens(&lower).any(|w| matches!(w, "might" | "could" | "would"))
         || super::spoken_question::names_another_place(scene, draft, &line)
     {
@@ -3812,7 +4356,10 @@ fn described_material<'a>(opening: &'a str, question: &str) -> Option<OpeningAns
     }
     let mut observed = before.split_whitespace();
     if !material_term(observed.next_back()?)
-        || !matches!(observed.next(), None | Some("curved" | "straight" | "small" | "large" | "old" | "new"))
+        || !matches!(
+            observed.next(),
+            None | Some("curved" | "straight" | "small" | "large" | "old" | "new")
+        )
         || observed.next().is_some()
     {
         return None;
@@ -3853,9 +4400,13 @@ fn described_colour(
     use locallore::host::creator_voice::colour_term;
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let words: Vec<_> = tokens(&question).collect();
-    if !words.iter().any(|w| matches!(*w, "color" | "colour" | "hue"))
+    if !words
+        .iter()
+        .any(|w| matches!(*w, "color" | "colour" | "hue"))
         || !words.iter().any(|w| matches!(*w, "what" | "which"))
-        || words.iter().any(|w| matches!(*w, "or" | "and" | "should" | "would" | "if" | "could"))
+        || words
+            .iter()
+            .any(|w| matches!(*w, "or" | "and" | "should" | "would" | "if" | "could"))
         || !scene.perception_limits.is_empty()
     {
         return None;
@@ -3863,34 +4414,58 @@ fn described_colour(
     let mut found = None;
     for fact in opening_sentences(scene.opening_evidence.as_deref()?) {
         let terms: Vec<_> = tokens(fact).collect();
-        if terms.iter().filter(|t| colour_term(t)).count() != 1 { continue; }
+        if terms.iter().filter(|t| colour_term(t)).count() != 1 {
+            continue;
+        }
         for (i, &hue) in terms.iter().enumerate().filter(|(_, t)| colour_term(t)) {
-            let mut description = terms[i + 1..].iter().copied().take(2)
-                .take_while(|w| !connective(w) && !colour_term(w) && !matches!(*w, "and" | "or"));
-            let Some(object) = description.find(|w| words.iter().any(|t| {
-                t.len() > 2 && !connective(t)
-                    && t.trim_end_matches('s').eq_ignore_ascii_case(w.trim_end_matches('s'))
-            })) else { continue };
-            if found.replace((fact, hue, object)).is_some() { return None; }
+            let mut description =
+                terms[i + 1..].iter().copied().take(2).take_while(|w| {
+                    !connective(w) && !colour_term(w) && !matches!(*w, "and" | "or")
+                });
+            let Some(object) = description.find(|w| {
+                words.iter().any(|t| {
+                    t.len() > 2
+                        && !connective(t)
+                        && t.trim_end_matches('s')
+                            .eq_ignore_ascii_case(w.trim_end_matches('s'))
+                })
+            }) else {
+                continue;
+            };
+            if found.replace((fact, hue, object)).is_some() {
+                return None;
+            }
         }
     }
     let (basis, hue, object) = found?;
-    if super::spoken_question::names_another_place(scene, draft, basis) { return None; }
+    if super::spoken_question::names_another_place(scene, draft, basis) {
+        return None;
+    }
     let prompt = format!(
         "As {}, answer the visitor from this observation: {}. Visitor: {}. Answer in a short, complete spoken sentence about the color of the {}. If the question is about a change, a different object, or a decision instead, return an empty reply.",
         scene.speaker, json!(basis), json!(draft), object
     );
     let raw = generate(Generation {
-        role: Role::Narrator, prompt, max_tokens: 55,
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":100}},
-            "required":["reply"],"additionalProperties":false})),
-    }).ok()?;
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 55,
+        schema: Some(
+            json!({"type":"object","properties":{"reply":{"type":"string","maxLength":100}},
+            "required":["reply"],"additionalProperties":false}),
+        ),
+    })
+    .ok()?;
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
     if !tokens(line).any(|w| hue.eq_ignore_ascii_case(w))
-        || tokens(line).any(|w| !connective(&w.to_lowercase())
-            && !matches!(w.to_lowercase().as_str(), "it" | "s" | "they" | "re" | "color" | "colour")
-            && !tokens(basis).any(|t| t.eq_ignore_ascii_case(w)))
+        || tokens(line).any(|w| {
+            !connective(&w.to_lowercase())
+                && !matches!(
+                    w.to_lowercase().as_str(),
+                    "it" | "s" | "they" | "re" | "color" | "colour"
+                )
+                && !tokens(basis).any(|t| t.eq_ignore_ascii_case(w))
+        })
         || line.contains(['?', '\n'])
     {
         return None;
@@ -3921,11 +4496,15 @@ pub(super) fn perception(
     if !touch && !text.contains('?') {
         if let Some(answer) = question_for_speaker(&scene.speaker, draft)
             .and_then(|q| described_material(scene.opening_evidence.as_deref()?, &q.to_lowercase()))
-            .filter(|answer| !super::spoken_question::names_another_place(scene, draft, answer.fact))
+            .filter(|answer| {
+                !super::spoken_question::names_another_place(scene, draft, answer.fact)
+            })
         {
             return line_for(answer, scene, draft, generate);
         }
-        if let Some(answer) = described_colour(scene, draft, &mut generate) { return Some(answer); }
+        if let Some(answer) = described_colour(scene, draft, &mut generate) {
+            return Some(answer);
+        }
     }
     let paired = text.split_once('?').is_some_and(|(first, other)| {
         tokens(first).any(|w| matches!(w, "colour" | "color"))
@@ -3933,23 +4512,31 @@ pub(super) fn perception(
             && tokens(other).any(|w| matches!(w, "feel" | "tell" | "texture"))
             && !tokens(other).any(|w| matches!(w, "will" | "should" | "may" | "borrow"))
     }) && touch;
-    let about_hue = !text.contains('?') && has("feel")
+    let about_hue = !text.contains('?')
+        && has("feel")
         && matches!(words.first().copied()?, "is" | "can" | "could")
         && words.iter().any(|word| colour_term(word))
-        && !words.windows(2).any(|pair| pair[0] == "feel" && colour_term(pair[1]) && !has("something"));
+        && !words
+            .windows(2)
+            .any(|pair| pair[0] == "feel" && colour_term(pair[1]) && !has("something"));
     let test = locallore::host::creator_voice::tactile_comparison(draft);
     let (basis, prompt, label) = if paired || about_hue {
-        let mut observed = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
-            let mut terms = tokens(fact);
-            let hue = terms.find(|word| colour_term(word))?;
-            let named = terms.take(3).any(|next| {
-                words.iter().any(|t| {
-                    t.len() > 2 && !connective(t)
-                        && next.trim_end_matches('s').eq_ignore_ascii_case(t.trim_end_matches('s'))
-                })
+        let mut observed =
+            opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
+                let mut terms = tokens(fact);
+                let hue = terms.find(|word| colour_term(word))?;
+                let named = terms.take(3).any(|next| {
+                    words.iter().any(|t| {
+                        t.len() > 2
+                            && !connective(t)
+                            && next
+                                .trim_end_matches('s')
+                                .eq_ignore_ascii_case(t.trim_end_matches('s'))
+                    })
+                });
+                (paired && named || about_hue && words.iter().any(|w| hue.eq_ignore_ascii_case(w)))
+                    .then_some((fact, hue))
             });
-            (paired && named || about_hue && words.iter().any(|w| hue.eq_ignore_ascii_case(w))).then_some((fact, hue))
-        });
         let (fact, hue) = observed.next()?;
         if observed.next().is_some() || tokens(fact).any(texture_term) {
             return None;
@@ -3961,9 +4548,14 @@ pub(super) fn perception(
         };
         (fact, prompt, "Ask about the evidence")
     } else if test {
-        let fact = scene.advice_context.as_deref()?.split_inclusive('.')
-            .find(|s| tokens(s).any(texture_term))?.trim();
-        if fact.len() > 180 || fact.contains(['“', '”', '"'])
+        let fact = scene
+            .advice_context
+            .as_deref()?
+            .split_inclusive('.')
+            .find(|s| tokens(s).any(texture_term))?
+            .trim();
+        if fact.len() > 180
+            || fact.contains(['“', '”', '"'])
             || super::spoken_question::names_another_place(scene, draft, fact)
         {
             return None;
@@ -3974,10 +4566,15 @@ pub(super) fn perception(
         return None;
     };
     let raw = generate(Generation {
-        role: Role::Narrator, prompt, max_tokens: 82,
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":170}},
-            "required":["reply"],"additionalProperties":false})),
-    }).ok()?;
+        role: Role::Narrator,
+        prompt,
+        max_tokens: 82,
+        schema: Some(
+            json!({"type":"object","properties":{"reply":{"type":"string","maxLength":170}},
+            "required":["reply"],"additionalProperties":false}),
+        ),
+    })
+    .ok()?;
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
     let lower = line.to_lowercase().replace('’', "'");
@@ -3986,7 +4583,11 @@ pub(super) fn perception(
         return None;
     }
     if paired || about_hue {
-        if !tokens(line).any(colour_term) || !["can't", "don't", "cannot", " not ", "unable"].iter().any(|w| lower.contains(w)) {
+        if !tokens(line).any(colour_term)
+            || !["can't", "don't", "cannot", " not ", "unable"]
+                .iter()
+                .any(|w| lower.contains(w))
+        {
             return None;
         }
     } else if !lower.starts_with("try ") || !tokens(line).any(texture_term) {
@@ -4010,7 +4611,10 @@ pub(super) fn paired_detail(
     // Resolve the pronoun before parsing. Keep the common target
     // parser strict for callers without access to witnessed history.
     let prior = if rest.trim().is_empty() {
-        let line = scene.shared_previous_reply.as_deref()?.trim_end_matches('.');
+        let line = scene
+            .shared_previous_reply
+            .as_deref()?
+            .trim_end_matches('.');
         let prior = placement_parts(line, None, None)?;
         let (_, object) = first.split_once(' ')?;
         let (_, reference) = object.split_once(' ')?;
@@ -4022,7 +4626,9 @@ pub(super) fn paired_detail(
         None
     };
     let resolved = prior.map(|(_, _, object, _)| first.replacen(" it", &format!(" {object}"), 1));
-    let (target, place, PlacementQuestionKind::Actor) = placement_question(resolved.as_deref().unwrap_or(&first))? else {
+    let (target, place, PlacementQuestionKind::Actor) =
+        placement_question(resolved.as_deref().unwrap_or(&first))?
+    else {
         return None;
     };
     if prior.is_none() {
@@ -4031,7 +4637,12 @@ pub(super) fn paired_detail(
         // through whole-turn interpretation.
         if !matches!(tokens(&second).next()?, "what" | "which" | "how")
             || !tokens(&second).any(|w| w == "it" || w == "its")
-            || tokens(&second).any(|w| matches!(w, "you" | "i" | "we" | "would" | "can" | "could" | "should" | "if"))
+            || tokens(&second).any(|w| {
+                matches!(
+                    w,
+                    "you" | "i" | "we" | "would" | "can" | "could" | "should" | "if"
+                )
+            })
         {
             return None;
         }
@@ -4062,7 +4673,10 @@ pub(super) fn paired_detail(
         return None;
     }
     let direction = if prior.is_some() {
-        format!("{} Who put it there? Reply only with the person’s name.", json!(fact))
+        format!(
+            "{} Who put it there? Reply only with the person’s name.",
+            json!(fact)
+        )
     } else {
         format!("Tell someone what happened. Use the past tense of {} Start with the same name, keep every detail.", json!(fact))
     };
@@ -4070,9 +4684,12 @@ pub(super) fn paired_detail(
         role: Role::Narrator,
         prompt: direction,
         max_tokens: 68,
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":160}},
-            "required":["reply"],"additionalProperties":false})),
-    }).ok()?;
+        schema: Some(
+            json!({"type":"object","properties":{"reply":{"type":"string","maxLength":160}},
+            "required":["reply"],"additionalProperties":false}),
+        ),
+    })
+    .ok()?;
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
     let claim = line.trim_end_matches(['.', '!']);
@@ -4095,16 +4712,22 @@ pub(super) fn placed_detail(
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
     let (who, what, place) = if let Some(rest) = question.strip_prefix("what did ") {
         let (actor, action) = named_placement_clause(rest, placement_infinitive)?;
-        (Some(actor), None, bounded_placement(action.split_once(' ')?.1)?)
+        (
+            Some(actor),
+            None,
+            bounded_placement(action.split_once(' ')?.1)?,
+        )
     } else {
-        let (object, Some(place), PlacementQuestionKind::Actor) = placement_question(&question)? else {
+        let (object, Some(place), PlacementQuestionKind::Actor) = placement_question(&question)?
+        else {
             return None;
         };
         (None, Some(object), place)
     };
     let mut candidates = opening_sentences(scene.opening_evidence.as_deref()?).filter_map(|fact| {
         let (actor, past, object, _) = placement_parts(fact.strip_suffix('.')?, None, Some(place))?;
-        if !bounded_location_target(without_determiner(object)) || object.contains([':', ';', ',']) {
+        if !bounded_location_target(without_determiner(object)) || object.contains([':', ';', ','])
+        {
             return None;
         }
         if let Some(target) = what {
@@ -4123,7 +4746,9 @@ pub(super) fn placed_detail(
         Some((fact, actor, past, object))
     });
     let (fact, actor, past, object) = candidates.next()?;
-    if candidates.next().is_some() || what.is_some_and(|target| placement_phrase_matches(object, target)) {
+    if candidates.next().is_some()
+        || what.is_some_and(|target| placement_phrase_matches(object, target))
+    {
         return None;
     }
 
@@ -4138,9 +4763,12 @@ pub(super) fn placed_detail(
         role: Role::Narrator,
         prompt: format!("You observed this: {}. {direction}", json!(fact)),
         max_tokens: 62,
-        schema: Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":145}},
-            "required":["reply"],"additionalProperties":false})),
-    }).ok()?;
+        schema: Some(
+            json!({"type":"object","properties":{"reply":{"type":"string","maxLength":145}},
+            "required":["reply"],"additionalProperties":false}),
+        ),
+    })
+    .ok()?;
     let data = serde_json::from_str::<Value>(&raw).ok()?;
     let line = data["reply"].as_str()?.trim();
     let statement = line.trim_end_matches('.');
@@ -4150,7 +4778,8 @@ pub(super) fn placed_detail(
         // Reuse the placement parser on the reply. Word overlap alone
         // cannot check reversed roles, a different relation or lost detail.
         placement_parts(statement, None, Some(place)).is_some_and(|(name, verb, item, location)| {
-            name == actor && (verb == past || verb == "put")
+            name == actor
+                && (verb == past || verb == "put")
                 && without_determiner(item) == without_determiner(object)
                 && fact.trim_end_matches('.').ends_with(location)
         })
@@ -4168,7 +4797,11 @@ fn placement_matches(known: &str, asked: &str) -> bool {
     };
     // Both relations describe adjacency. Keep containment, height and
     // direction distinct, and still require one unique matching source.
-    (relation == asked_relation || matches!((relation, asked_relation), ("by", "beside") | ("beside", "by")))
+    (relation == asked_relation
+        || matches!(
+            (relation, asked_relation),
+            ("by", "beside") | ("beside", "by")
+        ))
         && placement_phrase_matches(known, asked)
 }
 
@@ -4185,9 +4818,13 @@ fn witness_placement_verb(verb: &str) -> bool {
 }
 
 fn witness_location_target(question: &str) -> Option<(&str, &str)> {
-    let phrase = ["where did you see ", "where did you watch ", "where did you notice "]
-        .iter()
-        .find_map(|prefix| question.strip_prefix(prefix))?;
+    let phrase = [
+        "where did you see ",
+        "where did you watch ",
+        "where did you notice ",
+    ]
+    .iter()
+    .find_map(|prefix| question.strip_prefix(prefix))?;
     let (actor, clause) = named_placement_clause(phrase, witness_placement_verb)?;
     let target = without_determiner(clause.split_once(' ')?.1);
     bounded_location_target(target).then_some((actor, target))
@@ -4205,7 +4842,9 @@ fn witnessed_place(placement: &str, pointed: Option<&str>) -> Option<String> {
         .find_map(|(split, _)| {
             let tail = &shown[split + 1..];
             let next = tail.split_once(' ')?.0;
-            PLACEMENT_RELATIONS.contains(&next).then_some(&shown[..split])
+            PLACEMENT_RELATIONS
+                .contains(&next)
+                .then_some(&shown[..split])
         })
         .unwrap_or(shown);
     if !placement_phrase_matches(shown, asked) {
@@ -4441,7 +5080,10 @@ fn placement_and_evidence(question: &str) -> Option<&str> {
     let mut words = second.split_whitespace();
     if !matches!(words.next()?, "can" | "does" | "could" | "would")
         || !matches!(words.next()?, "it" | "that" | "this")
-        || !matches!(words.next()?, "prove" | "establish" | "show" | "demonstrate")
+        || !matches!(
+            words.next()?,
+            "prove" | "establish" | "show" | "demonstrate"
+        )
         || words.next().is_some()
     {
         return None;
@@ -4643,8 +5285,8 @@ fn preceding_actor<'a>(previous: &'a str, speaker: &str) -> Option<(&'a str, &'a
     if !actor.chars().next()?.is_uppercase()
         || !actor.chars().all(char::is_alphabetic)
         || [
-            "I", "He", "She", "They", "It", "You", "We", "The", "A", "An", "Someone",
-            "Nobody", "Everyone",
+            "I", "He", "She", "They", "It", "You", "We", "The", "A", "An", "Someone", "Nobody",
+            "Everyone",
         ]
         .contains(&actor)
         || speaker.split_whitespace().next() == Some(actor)
@@ -4690,8 +5332,15 @@ fn spoken_source(
     let who = question.strip_prefix("who ")?;
     let who = who.strip_prefix("said they ").unwrap_or(who);
     let terms = tokens(who).collect::<Vec<_>>();
-    if terms.len() < 2 || terms.len() > 10 || terms.iter().any(|w| matches!(*w,
-        "not" | "never" | "if" | "would" | "you" | "my" | "your" | "could" | "should")) {
+    if terms.len() < 2
+        || terms.len() > 10
+        || terms.iter().any(|w| {
+            matches!(
+                *w,
+                "not" | "never" | "if" | "would" | "you" | "my" | "your" | "could" | "should"
+            )
+        })
+    {
         return None;
     }
     let opening = scene.opening_evidence.as_deref()?;
@@ -4701,7 +5350,10 @@ fn spoken_source(
     while let Some(quote) = parts.next() {
         let following = parts.next()?;
         let first = quote.split_once('.').map_or("", |(s, _)| s.trim());
-        if first.strip_prefix("I ").is_some_and(|said| tokens(&said.to_lowercase()).eq(terms.iter().copied())) {
+        if first
+            .strip_prefix("I ")
+            .is_some_and(|said| tokens(&said.to_lowercase()).eq(terms.iter().copied()))
+        {
             if source.is_some() || following.trim_start().starts_with(char::is_lowercase) {
                 return None;
             }
@@ -4717,7 +5369,9 @@ fn spoken_source(
         None => {
             let (_, actor, request) = request_source(opening, &question, &scene.speaker)?;
             let previous = scene.shared_previous_reply.as_deref()?;
-            if !tokens(previous).any(|w| w == actor) { return None; }
+            if !tokens(previous).any(|w| w == actor) {
+                return None;
+            }
             (actor, request)
         }
     };
@@ -4728,7 +5382,8 @@ fn spoken_source(
         // Short attribution avoids assigning the request to its listener.
         let prompt = format!(
             "You heard {} ask for permission. Someone wants to know who asked. \
-             Reply with just the person's name, no explanation.", actor
+             Reply with just the person's name, no explanation.",
+            actor
         );
         let line = super::division::utter_with_minimum(prompt, 1, &mut generate)?;
         if !tokens(&line.to_lowercase()).eq([name.as_str()]) || line.contains('?') {
@@ -4739,21 +5394,33 @@ fn spoken_source(
     }
     let prompt = if subject != draft {
         format!("You heard {} say {}. Answer {} in the first person. Start with I heard {} say and quote the exact words. Do not suggest you saw it.", actor,json!(claim),json!(draft),actor)
-    } else { format!(
-        "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
+    } else {
+        format!(
+            "You are {}. A visitor asks {}. You heard {} say {}. You did not see the act. \
          Report what {} said in one short sentence. Use their name. No other facts.",
-        scene.speaker, json!(draft), actor, json!(claim), actor
-    ) };
+            scene.speaker,
+            json!(draft),
+            actor,
+            json!(claim),
+            actor
+        )
+    };
     let line = super::division::utter_with_minimum(prompt, 4, &mut generate)?;
     // A model may append the visitor's question after quoting a witness.
     // Drop only a verbatim trailing echo separated from a complete answer.
     // Keep the entire attribution subject to the checks below.
-    let line = line.strip_suffix(draft.trim()).and_then(|prefix| {
-        let body = prefix.trim_end();
-        (prefix.len() > body.len() && draft.trim_end().ends_with('?')
-            && body.trim_end_matches(['\x27', '"', '”', '’']).ends_with(['.', '!']))
+    let line = line
+        .strip_suffix(draft.trim())
+        .and_then(|prefix| {
+            let body = prefix.trim_end();
+            (prefix.len() > body.len()
+                && draft.trim_end().ends_with('?')
+                && body
+                    .trim_end_matches(['\x27', '"', '”', '’'])
+                    .ends_with(['.', '!']))
             .then_some(body)
-    }).unwrap_or(&line);
+        })
+        .unwrap_or(&line);
     let lower = line.to_lowercase();
     let mut words = tokens(&lower);
     let speech = lower.split_once(&name)?.1;
@@ -4764,15 +5431,33 @@ fn spoken_source(
     {
         return None;
     }
-    if line.contains('?') || !words.any(|w| w == name)
+    if line.contains('?')
+        || !words.any(|w| w == name)
         || !match words.next()? {
             "say" | "saying" => lower.starts_with("i heard "),
             "said" | "says" | "claimed" | "told" => true,
             _ => false,
         }
         || !terms.iter().all(|term| words.any(|w| w == *term))
-        || tokens(&lower).any(|w| w != name && !terms.contains(&w)
-            && !matches!(w, "i" | "heard" | "say" | "saying" | "that" | "he" | "she" | "they" | "me" | "said" | "says" | "claimed" | "told"))
+        || tokens(&lower).any(|w| {
+            w != name
+                && !terms.contains(&w)
+                && !matches!(
+                    w,
+                    "i" | "heard"
+                        | "say"
+                        | "saying"
+                        | "that"
+                        | "he"
+                        | "she"
+                        | "they"
+                        | "me"
+                        | "said"
+                        | "says"
+                        | "claimed"
+                        | "told"
+                )
+        })
     {
         return None;
     }
@@ -4873,7 +5558,9 @@ fn request_source<'a>(
             let mut words = tokens(action);
             // Keep the order of timing and object qualifiers. Words in
             // another sentence cannot supply missing evidence.
-            anchors.iter().all(|anchor| words.any(|word| word == *anchor))
+            anchors
+                .iter()
+                .all(|anchor| words.any(|word| word == *anchor))
         });
         let Some(request) = request else {
             previous = following;
@@ -4910,20 +5597,22 @@ fn asks_for_view(view: &str) -> Option<bool> {
     ]
     .iter()
     .find_map(|prefix| view.strip_prefix(prefix))?;
-    Some(view.is_empty()
-        || [
-            " from here",
-            " from there",
-            " from your end",
-            " from where you are",
-            " on your side",
-            " from your side",
-            " at your end",
-            " to you",
-            " from your spot",
-            " right now",
-        ]
-        .contains(&view))
+    Some(
+        view.is_empty()
+            || [
+                " from here",
+                " from there",
+                " from your end",
+                " from where you are",
+                " on your side",
+                " from your side",
+                " at your end",
+                " to you",
+                " from your spot",
+                " right now",
+            ]
+            .contains(&view),
+    )
 }
 
 fn public_detail(opening: &str) -> Option<&str> {
@@ -4964,7 +5653,9 @@ pub(super) fn immediate_view(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let question = question_for_speaker(speaker, draft)?.to_lowercase();
-    if !asks_for_view(&question)? { return None; }
+    if !asks_for_view(&question)? {
+        return None;
+    }
     let detail = public_detail(opening)?;
     let lower = detail.to_lowercase();
     let source = tokens(&lower).collect::<Vec<_>>();
@@ -5134,7 +5825,9 @@ pub(super) fn choices<'a>(
         return Some(answer);
     }
     if let Some(answer) = at_opening
-        .then(|| opening_arrival(opening, normalized).or_else(||attributed_arrival(opening,normalized)))
+        .then(|| {
+            opening_arrival(opening, normalized).or_else(|| attributed_arrival(opening, normalized))
+        })
         .flatten()
     {
         return Some(answer);
@@ -5222,9 +5915,12 @@ mod tests {
 
     #[test]
     fn offer_rehearsal_suggests_a_question_without_answering_for_the_recipient() {
-        let advice = super::before_offering("what should i ask them before i offer them the spare key")
-            .unwrap();
-        assert!(advice.iter().all(|line| line.contains("the spare key") && line.contains('?')));
+        let advice =
+            super::before_offering("what should i ask them before i offer them the spare key")
+                .unwrap();
+        assert!(advice
+            .iter()
+            .all(|line| line.contains("the spare key") && line.contains('?')));
         for other in [
             "i offer them the spare key",
             "what should i ask them before i offer them the key or the map",
@@ -5243,7 +5939,12 @@ mod tests {
                 .and_then(|line| super::before_offering(&line.to_lowercase()))
         };
         assert!(request(&format!("Cleo, I can leave the ticket here.\n{q}")).is_some());
-        for lead in ["I leave the ticket here.", "Bo, I can leave it here.", "I can help and I take it.", "Cleo said."] {
+        for lead in [
+            "I leave the ticket here.",
+            "Bo, I can leave it here.",
+            "I can help and I take it.",
+            "Cleo said.",
+        ] {
             assert!(request(&format!("{lead} {q}")).is_none());
         }
     }
@@ -5263,7 +5964,10 @@ mod tests {
             // Neither speaker owns this shared opening. Attribution comes
             // from the named cue and the speaker's exact name.
             let answer = choices(FERRY_OPENING, "Inez", question, false, false).unwrap();
-            assert_eq!(answer.fact, "I watched Orrin slide the ninth tag under that clip.");
+            assert_eq!(
+                answer.fact,
+                "I watched Orrin slide the ninth tag under that clip."
+            );
             assert_eq!(
                 answer.grounded_line(),
                 "I saw Orrin slide it under the brass clip at the start."

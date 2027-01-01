@@ -381,7 +381,8 @@ fn creative_cue(draft: &str, ongoing: bool) -> bool {
     .iter()
     .any(|p| lower.contains(p));
     (form && prompt)
-        || (has(&["line", "lines"]) && (has(&["write", "compose", "improvise", "invent"]) || lower.contains("make up")))
+        || (has(&["line", "lines"])
+            && (has(&["write", "compose", "improvise", "invent"]) || lower.contains("make up")))
         || (ongoing
             && (has(&["rewrite", "improvise", "compose", "sing"])
                 || [
@@ -753,28 +754,61 @@ fn explained_cue(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let question=named_parties::tokens(draft.trim().strip_suffix('?')?);
-    if !question.iter().any(|w| matches!(w.as_str(),"mean"|"meant"|"means"|"meaning"|"stand")) ||
-        draft.contains(['.',';','!']) {return None;}
+    let question = named_parties::tokens(draft.trim().strip_suffix('?')?);
+    if !question
+        .iter()
+        .any(|w| matches!(w.as_str(), "mean" | "meant" | "means" | "meaning" | "stand"))
+        || draft.contains(['.', ';', '!'])
+    {
+        return None;
+    }
     for shared in &scene.shared_cue_context {
-        let Some((setup,_))=shared.split_once(['.', '!', ';','\n']) else {continue};
-        let parts=named_parties::tokens(setup);
-        let Some(at)=parts.iter().position(|w|matches!(w.as_str(),"mean"|"means")) else {continue;};
-        let (name, definition)=parts.split_at(at);
-        if name.is_empty() || name.len()>6 || !name.iter().all(|w|question.contains(w)) {continue}
-        if parts.iter().any(|w|matches!(w.as_str(),"not"|"never"|"doesn"|"don"|"if")) {return None;}
+        let Some((setup, _)) = shared.split_once(['.', '!', ';', '\n']) else {
+            continue;
+        };
+        let parts = named_parties::tokens(setup);
+        let Some(at) = parts
+            .iter()
+            .position(|w| matches!(w.as_str(), "mean" | "means"))
+        else {
+            continue;
+        };
+        let (name, definition) = parts.split_at(at);
+        if name.is_empty() || name.len() > 6 || !name.iter().all(|w| question.contains(w)) {
+            continue;
+        }
+        if parts
+            .iter()
+            .any(|w| matches!(w.as_str(), "not" | "never" | "doesn" | "don" | "if"))
+        {
+            return None;
+        }
         let raw=generate(Generation{
             role:Role::Narrator,max_tokens:72,
             prompt:format!("You heard your friend say {}. Later they ask {}. Answer using their explanation, in one plain sentence. No questions or extra instructions.",json!(setup),json!(draft)),
             schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":200}},"required":["reply"],"additionalProperties":false})),
         }).ok()?;
-        let line=spoken_line_in_context(&raw,draft,scene,setup)?;
-        let answer=named_parties::tokens(&line);
-        if !line.ends_with('?') && name.iter().all(|word|answer.contains(word))
-            && definition.iter().skip(1).filter(|word|word.len()>3 && !matches!(word.as_str(),"some"|"need"|"needs"|"that")).all(|word|answer.contains(word))
-            && !answer.iter().any(|w|matches!(w.as_str(),"promised"|"agreed"|"will"|"already"|"never"|"not"))
-            && !scene.assigns_self_as_other(&line) && scene.unsupported_object(setup,&line).is_none() {
-            return wire(draft,&line);
+        let line = spoken_line_in_context(&raw, draft, scene, setup)?;
+        let answer = named_parties::tokens(&line);
+        if !line.ends_with('?')
+            && name.iter().all(|word| answer.contains(word))
+            && definition
+                .iter()
+                .skip(1)
+                .filter(|word| {
+                    word.len() > 3 && !matches!(word.as_str(), "some" | "need" | "needs" | "that")
+                })
+                .all(|word| answer.contains(word))
+            && !answer.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "promised" | "agreed" | "will" | "already" | "never" | "not"
+                )
+            })
+            && !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(setup, &line).is_none()
+        {
+            return wire(draft, &line);
         }
         return None;
     }
@@ -788,33 +822,76 @@ pub(in super::super) fn response_to_plan(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    if let Some(answer) = explained_cue(scene,draft,&mut generate) {return Some(answer)}
+    if let Some(answer) = explained_cue(scene, draft, &mut generate) {
+        return Some(answer);
+    }
     // Wrapping the question in the composer must not turn the punctuation
     // before it into part of the subject. Keep the original bytes for wire().
-    let (before, tail) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
-    let setup = before.trim_end_matches(|c:char| c.is_whitespace() || matches!(c,'.'|'!'|';')).trim_start();
+    let (before, tail) = draft
+        .trim()
+        .strip_suffix('?')?
+        .rsplit_once(['.', '!', ';', '\n'])?;
+    let setup = before
+        .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ';'))
+        .trim_start();
     let question = tail.trim();
-    if setup.is_empty() || setup.contains(['?', '"', '“']) {return None;}
+    if setup.is_empty() || setup.contains(['?', '"', '“']) {
+        return None;
+    }
     let ask = named_parties::tokens(question);
-    if !ask.first().is_some_and(|s| matches!(s.as_str(), "what"|"how"|"where"|"which"))
-        || !ask.windows(2).any(|w| matches!(w[0].as_str(),"would"|"could"|"might") && w[1]=="you")
-    {return None;}
+    if !ask
+        .first()
+        .is_some_and(|s| matches!(s.as_str(), "what" | "how" | "where" | "which"))
+        || !ask
+            .windows(2)
+            .any(|w| matches!(w[0].as_str(), "would" | "could" | "might") && w[1] == "you")
+    {
+        return None;
+    }
     let request = format!("{setup}. {question}?");
     let decision=generate(Generation {
         role:Role::Director,max_tokens:20,
         prompt:format!("Read the whole message {}. Choose response when the visitor gives a situation or explains a plan and asks what YOU might do in that situation. Choose other for memory, a separate question, an action taken now, instructions to perform work or a decision between options.",json!(request)),
         schema:Some(json!({"type":"object","properties":{"intent":{"enum":["response","other"]}},"additionalProperties":false,"required":["intent"]})),
     }).ok()?;
-    if serde_json::from_str::<Value>(&decision).ok()?["intent"]!="response" {return None}
+    if serde_json::from_str::<Value>(&decision).ok()?["intent"] != "response" {
+        return None;
+    }
     // The topic of a question can be different from the visitor's offer.
     // Ask for a suggestion about that topic from the other side of the plan.
     let roles = locallore::engine::Engine::divided_offer(draft);
     if let Some((visitor, speaker)) = roles {
         let job = speaker.split_once(' ')?.1;
-        let offered = visitor.split_whitespace().nth(if visitor.starts_with("I ") || visitor.starts_with("i ") { 2 } else { 1 })?;
+        let offered = visitor.split_whitespace().nth(
+            if visitor.starts_with("I ") || visitor.starts_with("i ") {
+                2
+            } else {
+                1
+            },
+        )?;
         let context = named_parties::tokens(job);
-        let anchors = ask.iter().chain(&context).filter(|w| w.len() > 3 && !matches!(w.as_str(),
-            "what" | "would" | "could" | "might" | "which" | "where" | "that" | "then" | "with" | "your" | "from" | "about")).collect::<Vec<_>>();
+        let anchors = ask
+            .iter()
+            .chain(&context)
+            .filter(|w| {
+                w.len() > 3
+                    && !matches!(
+                        w.as_str(),
+                        "what"
+                            | "would"
+                            | "could"
+                            | "might"
+                            | "which"
+                            | "where"
+                            | "that"
+                            | "then"
+                            | "with"
+                            | "your"
+                            | "from"
+                            | "about"
+                    )
+            })
+            .collect::<Vec<_>>();
         if !anchors.is_empty() {
             let method = ask[0] == "how";
             let perspective = match job.split_once(' ') {
@@ -850,12 +927,23 @@ pub(in super::super) fn response_to_plan(
     }
     // When the player defines a relationship, focus the repair on the
     // consequence. An earlier signal is not necessarily the desired action.
-    let meaning = setup.split_whitespace().position(|w| matches!(w.to_ascii_lowercase().as_str(), "means" | "mean"))
-        .map(|at| setup.split_whitespace().skip(at+1).collect::<Vec<_>>().join(" "))
+    let meaning = setup
+        .split_whitespace()
+        .position(|w| matches!(w.to_ascii_lowercase().as_str(), "means" | "mean"))
+        .map(|at| {
+            setup
+                .split_whitespace()
+                .skip(at + 1)
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .filter(|s| !s.is_empty());
-    let subject=meaning.as_deref().or(roles.map(|(_, job)| job)).unwrap_or(setup);
-    let details=named_parties::tokens(subject);
-    let cue=meaning.is_some();
+    let subject = meaning
+        .as_deref()
+        .or(roles.map(|(_, job)| job))
+        .unwrap_or(setup);
+    let details = named_parties::tokens(subject);
+    let cue = meaning.is_some();
     for prompt in [
         format!("As {}, {} A friend explains: {}. They ask: {}? Give one concrete action you might take in that situation. Refer to the person or object they named. One short sentence in your own voice.",scene.speaker,scene.own_persona,setup,question),
         if !cue {format!("Your friend asks: {request} Suggest your own answer, respecting the restriction. Say only what you could do personally.")} else {format!("A friend gives you a signal. What it means: {subject}. How would you respond? Say one practical thing you could do. Mention whom you're helping. Start with I would.")},
@@ -887,11 +975,16 @@ fn changed_plan(
     draft: &str,
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (setup, question) = draft.trim().strip_suffix('?')?.rsplit_once(['.', '!', ';', '\n'])?;
-    if setup.contains(['?', '"', '“']) || question.trim().is_empty()
+    let (setup, question) = draft
+        .trim()
+        .strip_suffix('?')?
+        .rsplit_once(['.', '!', ';', '\n'])?;
+    if setup.contains(['?', '"', '“'])
+        || question.trim().is_empty()
         || scene.shared_previous_reply.is_none()
         || creative_cue(draft, !scene.shared_improv.is_empty())
-        || played_as(draft).is_some() {
+        || played_as(draft).is_some()
+    {
         return None;
     }
     let kind = generate(Generation {
@@ -910,20 +1003,41 @@ fn changed_plan(
             "properties":{"intent":{"enum":["alternative","facts"]}},"required":["intent"]})),
     }).ok()?;
     let proposal = serde_json::from_str::<Value>(&kind).ok()?["intent"] == "alternative";
-    let known = scene.opening_evidence.as_deref().filter(|_| scene.opening_belongs_to_speaker)
+    let known = scene
+        .opening_evidence
+        .as_deref()
+        .filter(|_| scene.opening_belongs_to_speaker)
         .or_else(|| scene.evidence.first().map(String::as_str));
     // Resolve references to another participant or to the last idea
     // against the complete revision, using only the shared exchange.
-    let refers_back = question.split(|c: char| !c.is_alphabetic()).any(|word|
-        matches!(word.to_ascii_lowercase().as_str(), "it" | "this" | "that" | "they" | "them" | "their" | "she" | "he" | "him" | "her" | "those" | "these"));
+    let refers_back = question.split(|c: char| !c.is_alphabetic()).any(|word| {
+        matches!(
+            word.to_ascii_lowercase().as_str(),
+            "it" | "this"
+                | "that"
+                | "they"
+                | "them"
+                | "their"
+                | "she"
+                | "he"
+                | "him"
+                | "her"
+                | "those"
+                | "these"
+        )
+    });
     // Pull forward the prior shared action only when the revised
     // plan still names something from it. A new topic must stand alone.
-    let previous = scene.shared_cue_context.first()
-        .filter(|draft| scene.shared_attempts.iter().any(|(act,_)| act == *draft))
+    let previous = scene
+        .shared_cue_context
+        .first()
+        .filter(|draft| scene.shared_attempts.iter().any(|(act, _)| act == *draft))
         .and_then(|s| s.split(['.', '!', '?']).next())
-        .filter(|s| named_parties::tokens(setup).iter().any(|w| {
-            w.len() > 3 && named_parties::tokens(s).contains(w)
-        }));
+        .filter(|s| {
+            named_parties::tokens(setup)
+                .iter()
+                .any(|w| w.len() > 3 && named_parties::tokens(s).contains(w))
+        });
     // A suggestion can use the setup heard in that attempt. This is
     // grounding for speech only, never a new object or an accepted task.
     let context = match previous.filter(|_| proposal && refers_back) {
@@ -951,14 +1065,27 @@ fn changed_plan(
         } else {
             format!("What you know: {}. In one sentence say what you personally know in answer to {}. Use first person.", json!(known),json!(question.trim()))
         };
-        let raw = generate(Generation {role:Role::Narrator,prompt,max_tokens:74,
-            schema:Some(json!({"type":"object","properties":{"reply":{"type":"string","maxLength":185}},
-                "required":["reply"],"additionalProperties":false}))}).ok()?;
-        let Some(line) = spoken_line(&raw, draft, scene) else {continue};
-        if !scene.assigns_self_as_other(&line) && scene.unsupported_object(&context, &line).is_none()
+        let raw = generate(Generation {
+            role: Role::Narrator,
+            prompt,
+            max_tokens: 74,
+            schema: Some(
+                json!({"type":"object","properties":{"reply":{"type":"string","maxLength":185}},
+                "required":["reply"],"additionalProperties":false}),
+            ),
+        })
+        .ok()?;
+        let Some(line) = spoken_line(&raw, draft, scene) else {
+            continue;
+        };
+        if !scene.assigns_self_as_other(&line)
+            && scene.unsupported_object(&context, &line).is_none()
             && !line.ends_with('?')
-            && !scene.speaker.split_whitespace().next().is_some_and(|first|
-                line.split_whitespace().any(|w| w == first))
+            && !scene
+                .speaker
+                .split_whitespace()
+                .next()
+                .is_some_and(|first| line.split_whitespace().any(|w| w == first))
         {
             return wire(draft, &line);
         }
@@ -975,9 +1102,14 @@ pub(in super::super) fn musical_request(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let words = named_parties::tokens(draft);
-    if !words.iter().any(|w| matches!(w.as_str(), "line" | "song" | "verse" | "chorus" | "lullaby"))
-        || words.iter().any(|w| matches!(w.as_str(), "if" | "never" | "not" | "won" | "did"))
-        || draft.contains(['“', '"']) || chooses_time_passage(draft)
+    if !words
+        .iter()
+        .any(|w| matches!(w.as_str(), "line" | "song" | "verse" | "chorus" | "lullaby"))
+        || words
+            .iter()
+            .any(|w| matches!(w.as_str(), "if" | "never" | "not" | "won" | "did"))
+        || draft.contains(['“', '"'])
+        || chooses_time_passage(draft)
     {
         return None;
     }
@@ -989,20 +1121,28 @@ pub(in super::super) fn musical_request(
             schema:Some(json!({"type":"object","additionalProperties":false,
                 "properties":{"action":{"enum":["creative","other"]}},"required":["action"]})),
         }).ok()?;
-        if serde_json::from_str::<Value>(&raw).ok()?["action"] != "creative" {return None;}
+        if serde_json::from_str::<Value>(&raw).ok()?["action"] != "creative" {
+            return None;
+        }
         None
     } else {
         Some(generate(wayfinding::meaning(draft)).ok()?.to_lowercase())
     };
-    if intent.as_deref().is_some_and(|intent| !named_parties::tokens(intent).iter().any(|w|
-        matches!(w.as_str(), "sing" | "song" | "melody" | "chorus" | "verse" | "poetic" | "poem" | "lullaby")))
-    {
+    if intent.as_deref().is_some_and(|intent| {
+        !named_parties::tokens(intent).iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "sing" | "song" | "melody" | "chorus" | "verse" | "poetic" | "poem" | "lullaby"
+            )
+        })
+    }) {
         return None;
     }
     // Only a literal span of the player's own text may be used as
     // their subject. Don't adopt the director's invented name.
-    let identify = |text: &str, generate: &mut dyn FnMut(Generation) -> Result<String, Fallback>| {
-        let raw = generate(Generation {
+    let identify =
+        |text: &str, generate: &mut dyn FnMut(Generation) -> Result<String, Fallback>| {
+            let raw = generate(Generation {
             role: Role::Director,
             prompt: format!("Request: {}. What is the title of the requested song? Just the title, no verbs or pronouns.", json!(text)),
             schema: Some(json!({"type":"object","additionalProperties":false,
@@ -1010,21 +1150,33 @@ pub(in super::super) fn musical_request(
                 "required":["subject"]})),
             max_tokens: 39,
         }).ok()?;
-        let parsed: Value = serde_json::from_str(&raw).ok()?;
-        let title = parsed["subject"].as_str()?.trim();
-        let name = named_parties::tokens(title);
-        (name.len() <= 5 && name.iter().any(|w| w.len() > 2)
-            && named_parties::tokens(text).windows(name.len()).any(|span| span == name)
-            && !matches!(title.to_lowercase().as_str(), "first line" | "the first line" | "song" | "line"))
+            let parsed: Value = serde_json::from_str(&raw).ok()?;
+            let title = parsed["subject"].as_str()?.trim();
+            let name = named_parties::tokens(title);
+            (name.len() <= 5
+                && name.iter().any(|w| w.len() > 2)
+                && named_parties::tokens(text)
+                    .windows(name.len())
+                    .any(|span| span == name)
+                && !matches!(
+                    title.to_lowercase().as_str(),
+                    "first line" | "the first line" | "song" | "line"
+                ))
             .then(|| title.to_owned())
-    };
-    let title = subject.map(|(_, name)| name.to_owned()).or_else(|| identify(draft, generate)).or_else(|| {
-        // Short follow-ups can come after an interruption. Look back only
-        // through consecutive utterances shared with the current audience.
-        let earlier = scene.shared_cue_context.iter().take(3)
-            .find(|turn| creative_cue(turn, true))?;
-        identify(earlier, generate)
-    })?;
+        };
+    let title = subject
+        .map(|(_, name)| name.to_owned())
+        .or_else(|| identify(draft, generate))
+        .or_else(|| {
+            // Short follow-ups can come after an interruption. Look back only
+            // through consecutive utterances shared with the current audience.
+            let earlier = scene
+                .shared_cue_context
+                .iter()
+                .take(3)
+                .find(|turn| creative_cue(turn, true))?;
+            identify(earlier, generate)
+        })?;
     for prompt in [
         format!("Compose a song about {title}. Give the very first line only. Use the title in a short lyrical image."),
         format!("Write one line of poetry beginning with {title}. No introduction. Ten words."),
@@ -1111,7 +1263,7 @@ pub(in super::super) fn answer(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<(String, &'static str)> {
     if let Some(line) = plan_reply(scene, draft, &mut generate) {
-        return Some((wire(draft,&line)?, "Improvise together"));
+        return Some((wire(draft, &line)?, "Improvise together"));
     }
     if asks_for_feedback(scene, draft) {
         return impression(scene, draft, &mut generate)
@@ -1138,9 +1290,14 @@ pub(super) fn played_as(setup: &str) -> Option<&str> {
 }
 
 fn imagined_part(casting: &str) -> Option<&str> {
-    played_as(casting).or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
-        .filter(|role| (1..=6).contains(&role.split_whitespace().count())
-            && role.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\'')))
+    played_as(casting)
+        .or_else(|| casting.rsplit_once(" is ").map(|(_, role)| role))
+        .filter(|role| {
+            (1..=6).contains(&role.split_whitespace().count())
+                && role
+                    .chars()
+                    .all(|c| c.is_alphabetic() || matches!(c, ' ' | '-' | '’' | '\''))
+        })
 }
 
 // Recognize the subject of a previous performance, including a change
@@ -1153,14 +1310,19 @@ fn casting_record<'a>(turn: &'a str, speech: &str) -> Option<(&'a str, &'a str)>
     }
     let part = speech.strip_prefix("As ")?.split_once(": “")?.0;
     let (prop, _) = turn.rsplit_once(part)?;
-    Some((prop, turn.get(prop.len()..prop.len()+part.len())?))
+    Some((prop, turn.get(prop.len()..prop.len() + part.len())?))
 }
 
 fn shared_prop<'a>(scene: &'a WayfindingScene, words: &[String]) -> Option<(String, &'a str)> {
-    scene.shared_improv.iter().filter_map(|(turn, speech)|
-        casting_record(turn, speech)).find_map(|(prefix, role)| {
-            let subject = named_parties::tokens(prefix).into_iter().rev().find(|s|
-                s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
+    scene
+        .shared_improv
+        .iter()
+        .filter_map(|(turn, speech)| casting_record(turn, speech))
+        .find_map(|(prefix, role)| {
+            let subject = named_parties::tokens(prefix)
+                .into_iter()
+                .rev()
+                .find(|s| s.len() > 2 && !matches!(s.as_str(), "the" | "into" | "our" | "for"))?;
             words.contains(&subject).then_some((subject, role))
         })
 }
@@ -1187,7 +1349,9 @@ pub(super) fn continue_part(
         schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"topic":{"enum":["story","other"]}},"required":["topic"]})),
         max_tokens: 16,
     }).ok()?;
-    if serde_json::from_str::<Value>(&result).ok()?["topic"] != "story" { return None; }
+    if serde_json::from_str::<Value>(&result).ok()?["topic"] != "story" {
+        return None;
+    }
     let name = named_parties::tokens(role).pop()?;
     let ask = format!("Improvise the next beat for {role} in our little play. My action: {}. My question: {}? Answer with a specific new action by {role}, in third person, present tense. Name the character. Leave my next move to me. Under 22 words.", json!(lead), question.trim());
     for prompt in [ask, format!("Story about {role}. {}. {}? Describe what the {name} does next in one short third-person sentence. Focus only on the {name}.", lead, question.trim())] {
@@ -1215,22 +1379,37 @@ pub(in super::super) fn discuss_prop(
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let question = draft.trim().strip_suffix('?')?;
-    if question.contains(['?', '.', '!', ';', '\n']) { return None; }
+    if question.contains(['?', '.', '!', ';', '\n']) {
+        return None;
+    }
     let words = named_parties::tokens(question);
-    if !words.iter().take(3).any(|w| w == "i") { return None; }
+    if !words.iter().take(3).any(|w| w == "i") {
+        return None;
+    }
     let (prop, _) = shared_prop(scene, &words)?;
     // Constrain the small model's noun choices to a spatial complement.
     // A recipient or new imaginary role isn't a storage location.
     let tail = words.get(words.iter().position(|w| w == &prop)? + 1..)?;
     let (relation, objects) = tail.split_first()?;
-    if !matches!(relation.as_str(), "in" | "on" | "inside" | "under" | "behind" | "beside" | "near" | "by" | "above" | "below")
-        || words.iter().any(|w| matches!(w.as_str(), "and" | "or" | "while")) {
+    if !matches!(
+        relation.as_str(),
+        "in" | "on" | "inside" | "under" | "behind" | "beside" | "near" | "by" | "above" | "below"
+    ) || words
+        .iter()
+        .any(|w| matches!(w.as_str(), "and" | "or" | "while"))
+    {
         return None;
     }
     let mut places = vec![String::from("none")];
-    places.extend(objects.iter()
-        .filter(|w| w.len() > 2 && w.as_str() != "the").cloned());
-    if !(2..=14).contains(&places.len()) { return None; }
+    places.extend(
+        objects
+            .iter()
+            .filter(|w| w.len() > 2 && w.as_str() != "the")
+            .cloned(),
+    );
+    if !(2..=14).contains(&places.len()) {
+        return None;
+    }
     let decision = generate(Generation {
         role: Role::Director,
         prompt: format!("The player asks {}. Which physical place do they propose for the {prop}? Extract the place noun. Pick none for a transaction, performance or no proposed place.", json!(draft)),
@@ -1239,7 +1418,9 @@ pub(in super::super) fn discuss_prop(
     }).ok()?;
     let choice: Value = serde_json::from_str(&decision).ok()?;
     let place = choice.get("place")?.as_str()?;
-    if place == "none" || !places.iter().any(|p| p == place) { return None; }
+    if place == "none" || !places.iter().any(|p| p == place) {
+        return None;
+    }
     let raw = generate(Generation {
         role: Role::Narrator,
         prompt: format!("Your friend asks {}. Give practical advice to them about keeping the {prop} {relation} the {place}. Mention the {place} and how to prevent damage in under 17 words.", json!(draft)),
@@ -1247,7 +1428,9 @@ pub(in super::super) fn discuss_prop(
         max_tokens: 85,
     }).ok()?;
     let reply = spoken_line(&raw, draft, scene)?;
-    if !named_parties::tokens(&reply).iter().any(|w| w == place) { return None; }
+    if !named_parties::tokens(&reply).iter().any(|w| w == place) {
+        return None;
+    }
     wire(draft, &reply)
 }
 
@@ -1256,11 +1439,20 @@ pub(in super::super) fn change_part(
     draft: &str,
     mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
-    let (line, after) = draft.trim().split_once(['.', '!', '?']).unwrap_or((draft, ""));
-    if line.contains([';', '"', '“', '\n']) { return None; }
+    let (line, after) = draft
+        .trim()
+        .split_once(['.', '!', '?'])
+        .unwrap_or((draft, ""));
+    if line.contains([';', '"', '“', '\n']) {
+        return None;
+    }
     let words = named_parties::tokens(line);
-    let negated = words.iter().any(|w| matches!(w.as_str(), "not" | "never" | "don"));
-    if !after.trim().is_empty() && !negated { return None; }
+    let negated = words
+        .iter()
+        .any(|w| matches!(w.as_str(), "not" | "never" | "don"));
+    if !after.trim().is_empty() && !negated {
+        return None;
+    }
     let (prop, previous) = shared_prop(scene, &words)?;
     // Only present contiguous alternatives the player actually named. The
     // model decides if any is a recast, rather than a literal new task.
@@ -1268,19 +1460,34 @@ pub(in super::super) fn change_part(
     let start = lower.rfind(&prop)? + prop.len();
     let tail = line.get(start..)?.trim();
     let tail = tail.strip_suffix(" instead").unwrap_or(tail);
-    let choices = tail.split_whitespace().enumerate().filter_map(|(index, word)| {
-        if !matches!(word, "a" | "an" | "the") { return None; }
-        // Only a grammatical role complement can be cast. A prop in a
-        // container or next to scenery is still the original prop.
-        let join = tail.split_whitespace().take(index).collect::<Vec<_>>();
-        if !matches!(join.as_slice(), [] | ["be" | "as" | "into" | "is" | "become"]) {
-            return None;
-        }
-        let rest = tail.split_whitespace().skip(index).collect::<Vec<_>>();
-        ((2..=6).contains(&rest.len()) && rest.iter().all(|w|
-            w.chars().all(|c| c.is_alphabetic() || c == '-'))).then(|| rest.join(" "))
-    }).filter(|s| draft.contains(s)).collect::<Vec<_>>();
-    if choices.is_empty() { return None; }
+    let choices = tail
+        .split_whitespace()
+        .enumerate()
+        .filter_map(|(index, word)| {
+            if !matches!(word, "a" | "an" | "the") {
+                return None;
+            }
+            // Only a grammatical role complement can be cast. A prop in a
+            // container or next to scenery is still the original prop.
+            let join = tail.split_whitespace().take(index).collect::<Vec<_>>();
+            if !matches!(
+                join.as_slice(),
+                [] | ["be" | "as" | "into" | "is" | "become"]
+            ) {
+                return None;
+            }
+            let rest = tail.split_whitespace().skip(index).collect::<Vec<_>>();
+            ((2..=6).contains(&rest.len())
+                && rest
+                    .iter()
+                    .all(|w| w.chars().all(|c| c.is_alphabetic() || c == '-')))
+            .then(|| rest.join(" "))
+        })
+        .filter(|s| draft.contains(s))
+        .collect::<Vec<_>>();
+    if choices.is_empty() {
+        return None;
+    }
     if negated {
         let raw = generate(Generation {
             role: Role::Director,
@@ -1288,7 +1495,9 @@ pub(in super::super) fn change_part(
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"choice":{"enum":["keep","other"]}},"required":["choice"]})),
             max_tokens: 16,
         }).ok()?;
-        if serde_json::from_str::<Value>(&raw).ok()?["choice"] != "keep" { return None; }
+        if serde_json::from_str::<Value>(&raw).ok()?["choice"] != "keep" {
+            return None;
+        }
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!("The {prop} is still {previous} in our play. In one brief spoken sentence agree to keep that role. Include the role's name."),
@@ -1296,7 +1505,12 @@ pub(in super::super) fn change_part(
             max_tokens: 55,
         }).ok()?;
         let reply = spoken_line(&raw, draft, scene)?;
-        if !reply.to_lowercase().contains(&previous.split_whitespace().last()?.to_lowercase()) { return None; }
+        if !reply
+            .to_lowercase()
+            .contains(&previous.split_whitespace().last()?.to_lowercase())
+        {
+            return None;
+        }
         return wire(draft, &reply);
     }
     let mut options = vec!["other".to_string()];
@@ -1309,7 +1523,9 @@ pub(in super::super) fn change_part(
     }).ok()?;
     let choice: Value = serde_json::from_str(&raw).ok()?;
     let part = choice["character"].as_str()?;
-    if part == "other" || !options.iter().skip(1).any(|s| s == part) {return None;}
+    if part == "other" || !options.iter().skip(1).any(|s| s == part) {
+        return None;
+    }
     for prompt in [
         format!("You are {part} in our make-believe scene. Your prop is a {prop}. Tell us in one sentence about a funny mishap with this prop. In first person."),
         format!("In a play, you are {part}. How did you get tangled up with a {prop}? Speak as yourself in one funny, vivid line."),
@@ -1336,7 +1552,10 @@ fn recall_beat(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let terms = named_parties::tokens(question);
-    if !terms.iter().any(|t| matches!(t.as_str(), "did" | "was" | "were" | "remember" | "happened")) {
+    if !terms
+        .iter()
+        .any(|t| matches!(t.as_str(), "did" | "was" | "were" | "remember" | "happened"))
+    {
         return None;
     }
     let (name, account) = scene.shared_attempts.iter().find_map(|(action, account)| {
@@ -1356,7 +1575,10 @@ fn recall_beat(
     }).ok()?;
     let reply = spoken_line(&raw, draft, scene)?;
     let answer = named_parties::tokens(&reply);
-    if !named_parties::tokens(account).iter().any(|w| w.len() > 3 && *w != name && answer.contains(w)) {
+    if !named_parties::tokens(account)
+        .iter()
+        .any(|w| w.len() > 3 && *w != name && answer.contains(w))
+    {
         return None;
     }
     wire(draft, &reply)
@@ -1370,15 +1592,26 @@ fn recall_cast(
     generate: &mut impl FnMut(Generation) -> Result<String, Fallback>,
 ) -> Option<String> {
     let terms = named_parties::tokens(question);
-    if !terms.iter().any(|s| matches!(s.as_str(), "did" | "was" | "were" | "remember" | "played")) {
+    if !terms
+        .iter()
+        .any(|s| matches!(s.as_str(), "did" | "was" | "were" | "remember" | "played"))
+    {
         return None;
     }
     for (turn, speech) in &scene.shared_improv {
-        let Some((prop, part)) = casting_record(turn, speech) else { continue; };
+        let Some((prop, part)) = casting_record(turn, speech) else {
+            continue;
+        };
         let Some(subject) = named_parties::tokens(prop).into_iter().rev().find(|word| {
-            word.len() > 2 && !matches!(word.as_str(), "the" | "our" | "play" | "pretend" | "imagine" | "into" | "for")
+            word.len() > 2
+                && !matches!(
+                    word.as_str(),
+                    "the" | "our" | "play" | "pretend" | "imagine" | "into" | "for"
+                )
                 && terms.contains(word)
-        }) else { continue; };
+        }) else {
+            continue;
+        };
         // A revised direction is a question or request. Give the small
         // model its settled casting, not a question to repeat.
         let setup = if speech.starts_with(OFFER) {
@@ -1392,7 +1625,9 @@ fn recall_cast(
             schema: Some(json!({"type":"object","additionalProperties":false,"properties":{"kind":{"enum":["role","other"]}},"required":["kind"]})),
             max_tokens: 16,
         }).ok()?;
-        if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "role" {return None;}
+        if serde_json::from_str::<Value>(&raw).ok()?["kind"] != "role" {
+            return None;
+        }
         let raw = generate(Generation {
             role: Role::Narrator,
             prompt: format!("Your partner said {}. The imaginary part was {}. Answer {} with one brief sentence in past tense. Name the part exactly, as pretend play. Do not invent a result.", json!(setup), json!(part), json!(question)),
@@ -1402,11 +1637,17 @@ fn recall_cast(
         let line = spoken_line(&raw, draft, scene)?;
         // Allow "the" in a recollection of "a" role, but keep the
         // identifying description and never strengthen it into a new act.
-        let description = part.split_once(' ').filter(|(article, _)| {
-            matches!(article.to_ascii_lowercase().as_str(), "a" | "an" | "the")
-        }).map_or(part, |(_, rest)| rest);
+        let description = part
+            .split_once(' ')
+            .filter(|(article, _)| {
+                matches!(article.to_ascii_lowercase().as_str(), "a" | "an" | "the")
+            })
+            .map_or(part, |(_, rest)| rest);
         let lower = line.to_lowercase();
-        if !lower.contains(&description.to_lowercase()) || lower.contains(" not ") || scene.assigns_self_as_other(&line) {
+        if !lower.contains(&description.to_lowercase())
+            || lower.contains(" not ")
+            || scene.assigns_self_as_other(&line)
+        {
             return None;
         }
         let mut letters = line.chars();
@@ -1577,14 +1818,29 @@ fn improvise(
     // including a speaker's name on either side of the first question.
     let paired_questions = draft.trim_end().ends_with('?')
         && draft.split_once('?').is_some_and(|(first, rest)| {
-            !first.contains(['!', ';']) && rest.trim().len() > 1
+            !first.contains(['!', ';'])
+                && rest.trim().len() > 1
                 && first.split(|c: char| !c.is_alphabetic()).any(|word| {
-                    matches!(word.to_ascii_lowercase().as_str(),
-                        "what" | "where" | "when" | "who" | "why" | "how" | "which"
-                        | "can" | "could" | "would" | "should" | "do" | "did")
+                    matches!(
+                        word.to_ascii_lowercase().as_str(),
+                        "what"
+                            | "where"
+                            | "when"
+                            | "who"
+                            | "why"
+                            | "how"
+                            | "which"
+                            | "can"
+                            | "could"
+                            | "would"
+                            | "should"
+                            | "do"
+                            | "did"
+                    )
                 })
         });
-    let real_question = shared_question || (paired_questions && quoted_line(draft).is_none())
+    let real_question = shared_question
+        || (paired_questions && quoted_line(draft).is_none())
         || [
             "can you ",
             "would you ",
@@ -1619,7 +1875,10 @@ fn improvise(
     // A second sentence does not itself create a performance. In a
     // practical exchange the speaker can answer, including a playful
     // proposal, without having to invent a line of fictional dialogue.
-    if !explicit && !playful && !revision && suggestion.is_none()
+    if !explicit
+        && !playful
+        && !revision
+        && suggestion.is_none()
         && (!mixed || real_question || prior.is_none() && quoted_line(draft).is_none())
     {
         return None;
@@ -1755,14 +2014,20 @@ fn improvise(
     // Keep a pronoun's antecedent in the same model request. Classification
     // already established that the player wants a contribution to the fiction.
     let staged = mixed && playful && excerpt.is_none() && draft.trim_end().ends_with('?');
-    let casting = draft.trim_end().strip_suffix('?').and_then(|turn| turn.strip_suffix(request))
-        .unwrap_or(draft).trim_end_matches([' ', '.', '!', '\n']);
+    let casting = draft
+        .trim_end()
+        .strip_suffix('?')
+        .and_then(|turn| turn.strip_suffix(request))
+        .unwrap_or(draft)
+        .trim_end_matches([' ', '.', '!', '\n']);
     let part = staged.then(|| imagined_part(casting)).flatten();
     // Determine whether the player wants any line, or gave the performer
     // further directions. Keep the complete cue if classification is uncertain.
     // An explicit addressee can change the meaning even when the
     // director thinks the content of the line is up to the actor.
-    let addressed_line = request.split_whitespace().any(|word| word.eq_ignore_ascii_case("to"));
+    let addressed_line = request
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case("to"));
     let free_line = part.is_some() && !addressed_line && generate(Generation {
         role: Role::Director,
         prompt: format!("This is a cue for an imaginary speaker: {}. Choose free if asked for any line in character. Choose specific if given a topic, an addressee, a question to answer or something to accomplish.", json!(request)),
@@ -1771,7 +2036,8 @@ fn improvise(
         max_tokens: 20,
     }).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .is_some_and(|v| v["cue"] == "free");
-    let giving_voice = staged || question.is_some()
+    let giving_voice = staged
+        || question.is_some()
         || (request.to_ascii_lowercase().starts_with("if ") && draft.trim_end().ends_with('?'));
     // A direction assigning a part to someone else benefits from a narrator.
     // Keep ordinary additions (a destination, a new line) in the performer’s voice.
@@ -2043,10 +2309,17 @@ pub(in super::super) fn discuss_terms(
     // player the old question again. Focus on their proposed change.
     let prior = named_parties::tokens(terms);
     let words = named_parties::tokens(draft);
-    let added = words.iter().filter(|w| {
-        w.len() >= 3 && !prior.contains(w)
-            && !matches!(w.as_str(), "for" | "that" | "the" | "can" | "will" | "take" | "with" | "and" | "you")
-    }).collect::<Vec<_>>();
+    let added = words
+        .iter()
+        .filter(|w| {
+            w.len() >= 3
+                && !prior.contains(w)
+                && !matches!(
+                    w.as_str(),
+                    "for" | "that" | "the" | "can" | "will" | "take" | "with" | "and" | "you"
+                )
+        })
+        .collect::<Vec<_>>();
     let (prompt, pattern) = if advice {
         (format!("Your priorities: {}. A pupil asks: {}. Speak as their teacher. Give one short reason for your advice and let them choose. One sentence under fifteen words.", scene.disposition, json!(draft)),
             "^(You|If|Try|Consider|It|One|Only|Take|Think|There|We|Your|Before|Have|Ask|Finish|Let|Keep)[a-zA-Z ,’'—-]{8,154}[.!]$")

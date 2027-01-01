@@ -227,8 +227,11 @@ fn offered_to<'a>(draft: &'a str, name: &str) -> Option<&'a str> {
     if turn.ends_with('?') {
         let (offer, question) = turn.split_once('.')?;
         let words = tokens(question);
-        if question.contains(['.', '!', ',', ';']) || words.len() > 10
-            || !words.iter().any(|s| matches!(s.as_str(), "turn" | "try" | "go"))
+        if question.contains(['.', '!', ',', ';'])
+            || words.len() > 10
+            || !words
+                .iter()
+                .any(|s| matches!(s.as_str(), "turn" | "try" | "go"))
         {
             return None;
         }
@@ -242,7 +245,10 @@ fn offered_to<'a>(draft: &'a str, name: &str) -> Option<&'a str> {
         return None;
     }
     let (verb, rest) = rest.split_once(' ')?;
-    if !matches!(verb.to_ascii_lowercase().as_str(), "pass" | "offer" | "hand" | "hold" | "give") {
+    if !matches!(
+        verb.to_ascii_lowercase().as_str(),
+        "pass" | "offer" | "hand" | "hold" | "give"
+    ) {
         return None;
     }
     let first = name.split_whitespace().next()?;
@@ -279,8 +285,11 @@ pub(super) fn offered_prop(
         !subject.is_empty() && (subject == ["it"] || tokens(item).ends_with(subject))
     });
     let item = matches.next()?;
-    if matches.next().is_some() || scene.present_helpers.iter()
-        .any(|other| other != &scene.speaker && offered_to(draft, other).is_some())
+    if matches.next().is_some()
+        || scene
+            .present_helpers
+            .iter()
+            .any(|other| other != &scene.speaker && offered_to(draft, other).is_some())
     {
         return None;
     }
@@ -542,7 +551,13 @@ pub(crate) async fn creator_named_parties_for_player(
                         // Requests for clarification or missing evidence have no sources.
                         .is_some_and(|account| !account.sources.is_empty())
                 };
-                return Some(correction_parties(&selected.id, &people, request, target, can_relay));
+                return Some(correction_parties(
+                    &selected.id,
+                    &people,
+                    request,
+                    target,
+                    can_relay,
+                ));
             }
             let words = tokens(&draft);
             // A past-tense question can name a person without inviting
@@ -601,16 +616,24 @@ pub(crate) async fn creator_named_parties_for_player(
             let selected = people.iter().find(|p| p.id == speaker)?;
             // The player, not the model, decides whether another person hears
             // this request. No listener is granted by the preview itself.
-            if !indirect && listeners.is_empty()
+            if !indirect
+                && listeners.is_empty()
                 && (super::visit_question::indirect_topic(&selected.name, &draft).is_some()
                     || (vocative.is_none_or(|person| person.id == selected.id)
                         && people.iter().any(|person| {
                             person.id != selected.id
-                                && super::visit_question::suggestion_topic(&person.name, &draft).is_some()
-                                && host.creator_wayfinding_scene(
-                                    &session, &scope, revision, &speaker, &draft,
-                                    std::slice::from_ref(&person.id),
-                                ).is_ok_and(|scene| scene.visit_listeners.contains(&person.name))
+                                && super::visit_question::suggestion_topic(&person.name, &draft)
+                                    .is_some()
+                                && host
+                                    .creator_wayfinding_scene(
+                                        &session,
+                                        &scope,
+                                        revision,
+                                        &speaker,
+                                        &draft,
+                                        std::slice::from_ref(&person.id),
+                                    )
+                                    .is_ok_and(|scene| scene.visit_listeners.contains(&person.name))
                         })))
             {
                 return Some(Parties {
@@ -622,16 +645,21 @@ pub(crate) async fn creator_named_parties_for_player(
                 });
             }
             if !indirect && vocative.is_none() {
-                let mut targets = people.iter().filter(|p| offered_to(&draft, &p.name).is_some());
+                let mut targets = people
+                    .iter()
+                    .filter(|p| offered_to(&draft, &p.name).is_some());
                 if let Some(target) = targets.next().filter(|_| targets.next().is_none()) {
                     // Restrict this to the player's existing group, even if
                     // another person happens to be in the room.
                     if let Some(slot) = listeners.iter().position(|id| id == &target.id) {
                         let mut group = listeners.clone();
                         group[slot] = selected.id.clone();
-                        if host.creator_wayfinding_scene(
-                            &session, &scope, revision, &target.id, &draft, &group,
-                        ).is_ok_and(|s| offered_prop(&draft, &s, revision).is_some()) {
+                        if host
+                            .creator_wayfinding_scene(
+                                &session, &scope, revision, &target.id, &draft, &group,
+                            )
+                            .is_ok_and(|s| offered_prop(&draft, &s, revision).is_some())
+                        {
                             return Some(Parties {
                                 speaker: target.id.clone(),
                                 listeners: group,

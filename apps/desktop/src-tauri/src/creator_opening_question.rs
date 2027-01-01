@@ -1143,6 +1143,88 @@ pub(super) fn line_for(
     Some((format!("Open scene: {wire}"), "Ask about the opening"))
 }
 
+// Only use the cast the reader can see. A person named in a proposal or a
+// relayed story may be reachable without having joined the conversation.
+fn visible_presence(
+    question: &str,
+    speaker: &str,
+    here: &[String],
+    exits: &[(String, Vec<String>)],
+) -> Option<[String; 2]> {
+    let ask = question.strip_prefix("is ")?;
+    let target = [
+        " here with us",
+        " here",
+        " with us",
+        " in the room",
+        " around",
+    ]
+    .into_iter()
+    .find_map(|suffix| ask.strip_suffix(suffix))?
+    .trim_end_matches(" still")
+    .trim_end_matches(" already");
+    let matches = |name: &str| {
+        name.to_lowercase() == target
+            || name
+                .split_whitespace()
+                .next()
+                .is_some_and(|first| first.to_lowercase() == target)
+    };
+    // A full helper list can be truncated, leaving a namesake out of view.
+    if here.len() >= 6 || target.is_empty() || matches(speaker) {
+        return None;
+    }
+    let mut people = here
+        .iter()
+        .map(|name| (name, true))
+        .chain(
+            exits
+                .iter()
+                .flat_map(|(_, names)| names.iter().map(|name| (name, false))),
+        )
+        .filter(|(name, _)| matches(name));
+    let (name, present) = people.next()?;
+    if people.next().is_some() {
+        return None;
+    }
+    Some(if present {
+        [
+            format!("Yes, {name} is here."),
+            format!("{name} is here with us."),
+        ]
+    } else {
+        [
+            format!("I don’t see {name} here."),
+            format!("No, {name} isn’t here with us."),
+        ]
+    })
+}
+
+// Rehearsing an offer doesn't deliver it or assume it is wanted.
+fn before_offering(question: &str) -> Option<[String; 2]> {
+    let rest = question
+        .strip_prefix("what should i ask ")
+        .or_else(|| question.strip_prefix("what could i ask "))?;
+    let (recipient, offer) = rest.split_once(" before i offer ")?;
+    let item = ["them the ", "him the ", "her the "]
+        .into_iter()
+        .find_map(|prefix| offer.strip_prefix(prefix))?;
+    let simple = |phrase: &str| {
+        (1..=5).contains(&phrase.split_whitespace().count())
+            && phrase.chars().all(|c| c.is_alphabetic() || c == ' ' || c == '-')
+            && !phrase.split_whitespace().any(|w| {
+                matches!(w, "and" | "or" | "unless" | "if" | "but" | "then" | "to")
+            })
+    };
+    if !simple(recipient) || !simple(item) || item.len() > 48 {
+        return None;
+    }
+    Some([
+        format!("I’d ask, “Would the {item} work for you, or would you prefer something else?”"),
+        format!("Try asking, “What would you need for the {item} to work for you?”"),
+    ])
+}
+
 // Direct orientation questions can arrive in the middle of a rehearsal.
 // Answer from the current room or a single count in its shared opening,
 // never by treating a previous motion as the answer or claiming inventory.
@@ -1151,9 +1233,23 @@ pub(super) fn orientation<'a>(
     draft: &str,
 ) -> Option<OpeningAnswer<'a>> {
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
+    if let Some(options) = before_offering(&question) {
+        return Some(OpeningAnswer {
+            fact: &scene.here,
+            options,
+        });
+    }
     let place = question
         .trim_end_matches(" right now")
         .trim_end_matches(" now");
+    if let Some(options) =
+        visible_presence(place, &scene.speaker, &scene.present_helpers, &scene.exits)
+    {
+        return Some(OpeningAnswer {
+            fact: &scene.here,
+            options,
+        });
+    }
     if matches!(
         place,
         "where are we" | "where am i" | "what room are we in" | "where are we standing"
@@ -5057,6 +5153,54 @@ pub(super) fn choices<'a>(
 #[cfg(test)]
 mod tests {
     use super::{choices, opening_object};
+
+    #[test]
+    fn visible_presence_uses_the_room_never_a_suggestion_or_an_earlier_report() {
+        let present = ["Bo Wren".to_owned()];
+        let exits = [("Booth".to_owned(), vec!["Pip Arden".to_owned()])];
+        let answer = |question| super::visible_presence(question, "Fern Vale", &present, &exits);
+        assert!(answer("is pip here with us")
+            .unwrap()
+            .iter()
+            .all(|s| s.contains("Pip Arden") && !s.contains("Booth")));
+        assert_eq!(
+            answer("is bo wren still here").unwrap()[0],
+            "Yes, Bo Wren is here."
+        );
+        for q in [
+            "is pip listening",
+            "is pip or bo here",
+            "is fern here",
+            "is ari here",
+            "could pip be here",
+            "is pip here if we ask",
+        ] {
+            assert!(answer(q).is_none(), "{q}");
+        }
+        let moved = ["Pip Arden".to_owned()];
+        assert_eq!(
+            super::visible_presence("is pip here", "Fern", &moved, &[]).unwrap()[0],
+            "Yes, Pip Arden is here."
+        );
+        assert!(
+            super::visible_presence("is pip here", "Fern", &["Pip Kerr".into()], &exits).is_none()
+        );
+    }
+
+    #[test]
+    fn offer_rehearsal_suggests_a_question_without_answering_for_the_recipient() {
+        let advice = super::before_offering("what should i ask them before i offer them the spare key")
+            .unwrap();
+        assert!(advice.iter().all(|line| line.contains("the spare key") && line.contains('?')));
+        for other in [
+            "i offer them the spare key",
+            "what should i ask them before i offer them the key or the map",
+            "what should i ask them before i offer them the key if i get it",
+            "what should i ask them before i offer them the key. give it to jo",
+        ] {
+            assert!(super::before_offering(other).is_none());
+        }
+    }
 
     const FERRY_OPENING: &str = concat!(
         "At the water gate landing, Inez points to a brass clip beside the ferry ledger. ",

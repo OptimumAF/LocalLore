@@ -836,8 +836,10 @@ pub(super) fn resolve(
     let mut prior_speaker = None;
     let mut recent_topic = false;
     let mut preference = None;
+    let mut timeline_prompt = None;
     let follow_up = corrections::needs_recent_message(&text);
     for turn in engine.receipts() {
+        let previous_prompt = timeline_prompt.take();
         let previous_topic = recent_topic;
         recent_topic = keep_topic(
             recent_topic,
@@ -913,6 +915,21 @@ pub(super) fn resolve(
         };
         let group = turn.events()[0].witnesses().len() > 2;
         changes.heard(id, turn.events()[0].witnesses());
+        if !group
+            && respondent == speaker
+            && last.title == CONTRAST
+            && last.kind == CreatorGameplayKind::Lead
+            && last.detail.ends_with("Whose timeline do you trust?")
+            && matches!(turn.events().get(2).map(|e| e.outcome()),Some(Effect::Said(answer)) if answer.text==last.detail)
+        {
+            timeline_prompt = Some(
+                change
+                    .gameplay
+                    .iter()
+                    .filter_map(|g| g.agreement)
+                    .collect::<Vec<_>>(),
+            );
+        }
         if let Some(topic) = corrections::topic_return(words) {
             if !matches!(last.title.as_str(), REPORT | CONTRAST) {
                 continue;
@@ -999,6 +1016,12 @@ pub(super) fn resolve(
                 .iter()
                 .filter_map(|g| g.agreement)
                 .collect::<Vec<_>>();
+            let choice = if !group && respondent == speaker && last.title == REPORT {
+                changes.short_timeline_choice(&h, previous_prompt.as_deref(), words, names)
+            } else {
+                None
+            };
+            let words = choice.as_deref().unwrap_or(words);
             // An unheard aside cannot break an exchange for the other
             // witnesses. discuss still checks the exact links and audience.
             let continuing = adjacent
@@ -1118,6 +1141,8 @@ pub(super) fn resolve(
             return answer(&h, listener, intent, Some(choice), false, false);
         }
     }
+    let choice = changes.short_timeline_choice(&h, timeline_prompt.as_deref(), draft, names);
+    let draft = choice.as_deref().unwrap_or(draft);
     let continuing = adjacent || (recent_topic && changes.resumes_revision(&trail, &h, draft));
     if let Some(reply) = changes.discuss(
         &mut trail,
@@ -1471,6 +1496,82 @@ mod object_account_tests {
                     .iter()
                     .all(|s| s.contains("Eli told me") && s.contains("withdrawn")));
             }
+        }
+
+        #[test]
+        fn a_private_timeline_choice_survives_a_topic_change_and_replay_without_being_sent() {
+            let mut scene = Conversation::opening(true);
+            let (bo, cleo, eli) = (scene.bo.clone(), scene.cleo.clone(), scene.eli.clone());
+            let pair = BTreeSet::from([cleo.clone(), eli.clone()]);
+            scene.privately(bo.clone(), "No, I meant Bo, not Eli.");
+            scene.privately(bo.clone(), "Undo that correction.");
+            scene.privately(bo.clone(), "I stand by my correction again.");
+            scene.together("Tell Cleo which came first.");
+            let via = scene.say(cleo.clone(), pair.clone(), "Tell Eli which came first.");
+            scene.privately(bo.clone(), "Undo that correction.");
+            let direct = scene.say(
+                bo.clone(),
+                BTreeSet::from([bo, eli.clone()]),
+                "Tell Eli which came first.",
+            );
+            let personal = BTreeSet::from([eli.clone()]);
+            assert!(scene
+                .engine
+                .account_comparison(&eli, &personal, "I trust Bo.")
+                .is_none_or(|r| !r.lines[0].contains("Bo’s timeline.")));
+            scene.privately(eli.clone(), "Compare their timelines.");
+            for short in ["Bo.", "I trust Bo.", "Cleo."] {
+                let answer = scene
+                    .engine
+                    .account_comparison(&eli, &BTreeSet::from([eli.clone()]), short)
+                    .unwrap();
+                assert_eq!(answer.sources, [via, direct]);
+                assert!(answer.lines[0].starts_with("You trust "));
+            }
+            scene.privately(eli.clone(), "What order did Cleo give you?");
+            assert!(scene
+                .engine
+                .account_comparison(&eli, &personal, "Bo.")
+                .is_none_or(|r| !r.lines[0].contains("Bo’s timeline.")));
+            scene.privately(eli.clone(), "Compare their timelines.");
+            let choice = scene.privately(eli.clone(), "I trust Bo.");
+            scene.privately(eli.clone(), "Bo says he owns the map.");
+            scene.engine =
+                Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+            let resume = "Back to the drawing, which version stands now?";
+            let answer = scene
+                .engine
+                .account_comparison(&eli, &BTreeSet::from([eli.clone()]), resume)
+                .unwrap();
+            assert_eq!(answer.sources, [via, direct, choice]);
+            assert!(answer
+                .lines
+                .iter()
+                .all(|line| line.starts_with("You trust Bo’s timeline.")));
+            scene.privately(eli.clone(), resume);
+            let public = scene.say(eli, pair, "Tell Cleo which came first.");
+            scene.engine =
+                Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+            let forwarded = scene.ask_cleo("What order did Eli give you?");
+            assert_eq!(forwarded.sources, [public]);
+            assert!(forwarded
+                .lines
+                .iter()
+                .all(|s| s.contains("They heard it from Bo.") && !s.contains("trust")));
+            scene.privately(scene.eli.clone(), "I don’t trust either timeline.");
+            scene.engine =
+                Engine::replay(scene.engine.seed.clone(), scene.engine.receipts()).unwrap();
+            let reopened = scene
+                .engine
+                .account_comparison(&scene.eli, &personal, "Which version stands now?")
+                .unwrap();
+            assert_eq!(reopened.title, CONTRAST);
+            assert_eq!(reopened.sources, [via, direct]);
+            let short = scene
+                .engine
+                .account_comparison(&scene.eli, &personal, "Cleo.")
+                .unwrap();
+            assert!(short.lines[0].starts_with("You trust Cleo’s timeline."));
         }
 
         #[test]

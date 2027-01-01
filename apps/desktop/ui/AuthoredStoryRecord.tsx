@@ -405,20 +405,48 @@ function knownListeners(history: CreatorHistory, relay: CreatorExchange, present
             (effect.source !== origin && effect.source !== report.eventIds[1]) ||
             !effect.event_witness_ids || effect.event_witness_ids.includes(id));
     if (!shared(history.actor.id)) return [];
+    return present
+        .filter(person => person.id !== history.actor.id && shared(person.id))
+        .flatMap(person => messageAddress(person, cast) ?? []);
+}
+
+function messageAddress(person: ConversationPartner, cast: ConversationPartner[]) {
     const key = (name: string) => name.toLowerCase().replace(/’/gu, "'");
-    const targets = [];
-    for (const person of present) {
-        if (person.id === history.actor.id || !shared(person.id)) continue;
-        const name = person.name.trim();
-        if (!/^[\p{L}’'-]+(?: [\p{L}’'-]+){0,3}$/u.test(name)) continue;
-        const first = name.split(" ")[0];
-        const others = cast.filter(other => other.id !== person.id);
-        if (others.some(other => key(other.name) === key(name))) continue;
-        const ambiguous = others.some(other => key(other.name.split(/\s+/u)[0]) === key(first));
-        if (ambiguous && !name.includes(" ")) continue;
-        targets.push({name, address: ambiguous ? name : first});
-    }
-    return targets;
+    const name = person.name.trim();
+    if (!/^[\p{L}’'-]+(?: [\p{L}’'-]+){0,3}$/u.test(name)) return;
+    const first = name.split(" ")[0];
+    const others = cast.filter(other => other.id !== person.id);
+    if (others.some(other => key(other.name) === key(name))) return;
+    const ambiguous = others.some(other => key(other.name.split(/\s+/u)[0]) === key(first));
+    if (ambiguous && !name.includes(" ")) return;
+    return {name, address: ambiguous ? name : first};
+}
+
+// A messenger can repeat another person's story. Only the speakers of the
+// two cited deliveries are candidates for a judgment about their timelines.
+function rivalTimelines(accounts: ReturnType<typeof accountExchanges>, listener: CreatorActor, cast: ConversationPartner[]) {
+    const choice = accounts[2];
+    if (choice && (choice.turn.actor.id !== listener.id || choice.turn.listenerIds?.length !== 1 ||
+        choice.turn.eventIds[0] !== choice.event || choice.turn.creator?.gameplay?.length !== 2 ||
+        !choice.turn.response?.startsWith("You trust ") ||
+        !accounts.slice(0, 2).every(({event}) => choice.turn.creator?.gameplay?.some(lead =>
+            lead.kind === "lead" && lead.agreement === event)))) return;
+    const reports = accounts.slice(0, 2).map(({ turn, event }) => {
+        const notice = timelineNotice(turn, event);
+        const origin = turn.creator?.gameplay?.[0]?.agreement;
+        if (!notice || origin === undefined || turn.actor.id === listener.id ||
+            !turn.listenerIds?.includes(listener.id)) return;
+        const words = / I was told the (withdrawal|reinstatement) came first\.(?: I heard this from (.+)\.)?$/u.exec(notice.answer);
+        const sender = messageAddress(turn.actor, cast);
+        if (!words || !sender) return;
+        const attribution = sender.name + " told me the " + words[1] + " came first." +
+            (words[2] ? " They heard it from " + words[2] + "." : "");
+        return {...sender, id: turn.actor.id, first: words[1], origin, attribution};
+    });
+    const [a, b] = reports;
+    if (!a || !b || a.origin !== b.origin || a.first === b.first || a.id === b.id ||
+        a.name.toLowerCase() === b.name.toLowerCase()) return;
+    return [a, b];
 }
 
 export function HandoffReplies({ revision, listeners, onChoose, draft, present = [], cast = present }: {
@@ -437,10 +465,11 @@ export function HandoffReplies({ revision, listeners, onChoose, draft, present =
     const comparison = latest.creator?.gameplay?.at(-1);
     const verified = latest.reply && comparison?.kind === "lead" &&
         comparison.detail === latest.response && comparison.source === latest.creator?.source;
-    const question = (label: string) => (
-        <div className="authored-handoff-replies">
-            <button type="button" onClick={() => onChoose(label)}>{label}</button>
-        </div>
+    const suggestion = (label: string, text = label) => (
+        <button type="button" onClick={() => onChoose(text)}>{label}</button>
+    );
+    const question = (label: string, text = label) => (
+        <div className="authored-handoff-replies">{suggestion(label, text)}</div>
     );
     // Only ask about the change this speaker just acknowledged in private.
     // Let the player decide whether to pass it on.
@@ -454,13 +483,51 @@ export function HandoffReplies({ revision, listeners, onChoose, draft, present =
         const detail = comparison.detail;
         // The recipient can ask for attribution using their own delivered
         // message. The messenger's private sources stay outside this reply.
-        if (!listeners.length) {
+        const sourceQuestion = "Who told you which came first?";
+        const askedSource = /^who told you which came first\??$/iu.test(playerWords(latest, "").trim());
+        const leads = latest.creator?.gameplay;
+        if (!listeners.length && (accounts.length === 2 || accounts.length === 3) &&
+            leads?.length === accounts.length && leads.every(lead =>
+                lead.kind === "lead" && lead.source === comparison.source &&
+                (!lead.event_witness_ids || lead.event_witness_ids.includes(latest.actor.id)))) {
+            const rivals = rivalTimelines(accounts, latest.actor, cast);
+            if (rivals) {
+                const summary = rivals.map(source => source.attribution).join(" ");
+                const prompt = "Whose timeline do you trust?";
+                if (comparison.title === "Accounts differ" && accounts.length === 2 &&
+                    (detail === summary + " " + prompt || detail === summary + " Those orders disagree. " + prompt)) {
+                    return (
+                        <div className="authored-handoff-replies" role="group" aria-label="Draft a reply about the timelines">
+                            {rivals.map(({ id, address }) => (
+                                <button key={id} type="button" onClick={() => onChoose("I trust " + address + "’s timeline.")}>
+                                    Trust {address}
+                                </button>
+                            ))}
+                            {!askedSource && suggestion(sourceQuestion)}
+                        </div>
+                    );
+                }
+                if (comparison.title === "Account reported") {
+                    const chosen = rivals.find(person => {
+                        const trust = "You trust " + person.name + "’s timeline.";
+                        if (accounts[2] && !accounts[2].turn.response?.startsWith(trust)) return false;
+                        return detail.startsWith(trust + " " + person.attribution) || detail === summary + " " + trust;
+                    });
+                    const other = chosen && rivals.find(person => person.id !== chosen.id);
+                    if (other) return question("Ask " + other.address, "What order did " + other.address + " give you?");
+                }
+            }
+        }
+        // A missing or private rival is not a two-way decision. A single
+        // citation can still answer a direct source question in dialogue.
+        if (detail.endsWith("Whose timeline do you trust?") ||
+            detail.includes("different versions from the same messenger.")) return null;
+        if (!listeners.length && !askedSource) {
             for (const { turn, event } of accounts) {
                 const notice = timelineNotice(turn, event);
                 if (notice && turn.actor.id !== latest.actor.id &&
-                    detail.startsWith(notice.speaker + " told me the ") &&
-                    !/^who told you which came first\??$/iu.test(playerWords(latest, "").trim())) {
-                    return question("Who told you which came first?");
+                    detail.startsWith(notice.speaker + " told me the ")) {
+                    return question(sourceQuestion);
                 }
             }
         }
@@ -478,7 +545,8 @@ export function HandoffReplies({ revision, listeners, onChoose, draft, present =
                         </div>
                     );
                 }
-                if (detail.includes("said the correction was reinstated.") &&
+                if (!accounts.some(({ turn, event }) => timelineNotice(turn, event)) &&
+                    detail.includes("said the correction was reinstated.") &&
                     detail.includes("said the correction was withdrawn.")) {
                     return question("Which came first?");
                 }

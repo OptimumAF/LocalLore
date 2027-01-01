@@ -46,6 +46,10 @@ Ask Cleo “Pass Bo’s withdrawal on to Eli.” Eli heard about the reinstateme
 
 If you change your mind, tell Eli privately “The reinstatement came first.” Ask Cleo again before you send her the update. She’ll still have Eli’s earlier version. Ask him “Tell Cleo the right order.” If someone remembers it differently, compare the accounts and decide for yourself.
 
+**When the messengers disagree.** Ask “Compare their timelines.” You can ask “What order did Cleo give you?” even if Cleo is elsewhere. When Eli asks whose timeline you trust, “Cleo” is enough. You can also choose **Trust Cleo** and edit the draft. Your answer stays with Eli.
+
+To wait, say “I’m not ready to choose a timeline yet.” To take back an earlier choice, say “I don’t trust either timeline.” You can still ask about either account. Ask “Is Bo here?” before deciding what to share.
+
 **When two corrections disagree.** Start the same conversation, but before Bo tells Cleo, tell Eli privately “No, I meant me, not Eli.” Once Cleo has passed on Bo’s correction, ask Eli “Who told you what?” or “Which version came from Bo?” You can also choose **Who said what?** when it appears. It puts the question in the message box so you can change it before sending. Choose **Compare accounts** to read the original exchanges.
 
 **Pick up an earlier subject.** Try talking about a scarf, then ask “Back to the drawing, who told whom?” If you’re convinced, say “I believe Cleo.” You can also say “I don’t believe either of them.” Ask “Who did I believe?” later to see what Eli remembers. Your choice doesn’t change where the drawing is.

@@ -59,12 +59,12 @@ const bundle = await build({
                 const earlier = receipts.map(({ input, response, gameplay, actor = fern, listeners = ["fern", "sol"] }, i) => {
                     const event = 14 + 3 * i;
                     return {actor, listenerIds: listeners, input, response, reply: !!response, eventIds: [event - 1, event, event + 1],
-                        after: event + 1, creator: {source: event, gameplay: [{source: event, ...gameplay}]}};
+                        after: event + 1, creator: {source: event, gameplay: [gameplay].flat().map(item => ({source:event, ...item}))}};
                 });
                 const before = 12 + 3 * earlier.length;
                 const response = comparison?.response ?? "You told me that.";
                 const latest = {
-                    id: "turn", before, after: before + 3, actor: sol, listenerIds: ["sol"],
+                    id: "turn", before, after: before + 3, actor: sol, listenerIds: ["sol", ...(comparison?.listeners ?? [])],
                     eventIds: [before + 1, before + 2, before + 3],
                     input: comparison?.input ?? "How do you know?", response, reply: true,
                     creator: { source: before + 2, notes: [], stats: [], gameplay: accounts.map((agreement, i) => ({
@@ -780,6 +780,100 @@ try {
         await askSource.click();
         assert.equal(await field.inputValue(), "Who told you which came first?");
         await field.fill("");
+        const rivalGroup = page.getByRole("group", {name: "Draft a reply about the timelines"});
+        const trustFern = page.getByRole("button", {name: "Trust Fern", exact: true});
+        const trustPip = page.getByRole("button", {name: "Trust Pip", exact: true});
+        const otherPip = page.getByRole("button", {name: "Ask Pip", exact: true});
+        const otherFern = page.getByRole("button", {name: "Ask Fern", exact: true});
+        const timelineDelivery = (person, words, path) => {
+            const response = words.response + (path ? " I heard this from " + path + "." : "");
+            return {...words, actor:person, listeners:[person.id,"sol"], response,
+                gameplay:{...words.gameplay, detail:response}};
+        };
+        const direct = timelineDelivery(pip, {...withdrawn, response: withdrawn.response + " I was told the reinstatement came first."});
+        const via = timelineDelivery(fern, message, "Pip Gray");
+        const fernOrder = "Fern Vale told me the withdrawal came first. They heard it from Pip Gray.";
+        const pipOrder = "Pip Gray told me the reinstatement came first.";
+        const conflictSummary = fernOrder + " " + pipOrder;
+        const disagreement = conflictSummary + " Whose timeline do you trust?";
+        const accepted = "You trust Fern Vale’s timeline. " + fernOrder + " By that account, the correction was reinstated.";
+        const approved = {input:"I trust Fern’s timeline.", actor:sol, listeners:["sol"], response:accepted,
+            gameplay:[{kind:"lead",title:"Related account",agreement:16,detail:"Earlier exchange"},
+                {kind:"lead", title:"Account reported", agreement:13, detail:accepted}]};
+        const rivals = async (response, entries = [via, direct], opts = {}) => {
+            const chosen = response.includes("You trust ");
+            const args = {input:"Which version stands now?", response, cast:[fern, sol, pip], ...opts};
+            await page.evaluate(([args,title,accounts,entries]) => window.showAccount(accounts, title, entries, args),
+                [args, chosen ? "Account reported" : "Accounts differ", opts.sources ?? (entries.length === 3 ? [16,19,13] : [16,13]), entries]);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+        await rivals(disagreement);
+        await rivalGroup.waitFor();
+        assert.deepEqual(await rivalGroup.getByRole("button").allTextContents(),
+            ["Trust Fern", "Trust Pip", "Who told you which came first?"]);
+        assert.ok(await rivalGroup.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        assert.ok(await rivalGroup.getByRole("button").evaluateAll(buttons => buttons.every(b => b.scrollWidth <= b.clientWidth + 1)));
+        await trustFern.press("Enter");
+        assert.equal(await field.inputValue(), "I trust Fern’s timeline.");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("Let me talk to the person who saw it.");
+        await rivals(disagreement);
+        assert.equal(await rivalGroup.count(), 0);
+        assert.equal(await field.inputValue(), "Let me talk to the person who saw it.");
+        await field.fill("");
+        await rivals(accepted);
+        await otherPip.click();
+        assert.equal(await field.inputValue(), "What order did Pip give you?");
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("");
+        await rivals(conflictSummary + " Those orders disagree. Whose timeline do you trust?", [via, direct],
+            {input: "Who told you which came first?"});
+        assert.equal(await askSource.count(), 0);
+        await trustPip.click();
+        assert.equal(await field.inputValue(), "I trust Pip’s timeline.");
+        await field.fill("");
+        await rivals("You trust Pip Gray’s timeline. " + pipOrder + " I heard the correction was withdrawn.");
+        await otherFern.press("Space");
+        assert.equal(await field.inputValue(), "What order did Fern give you?");
+        await field.fill("");
+        await rivals(conflictSummary + " You trust Fern Vale’s timeline.", [via, direct, approved]);
+        await otherPip.click();
+        assert.equal(await field.inputValue(), "What order did Pip give you?");
+        await field.fill("");
+        await rivals(conflictSummary + " You trust Fern Vale’s timeline.", [via, direct, {...approved, actor:pip}]);
+        assert.equal(await otherPip.count(), 0);
+        await rivals(disagreement, [via, direct], {cast: [fern,sol,pip,absent]});
+        await page.getByRole("button", {name:"Trust Pip Gray", exact:true}).click();
+        assert.equal(await field.inputValue(), "I trust Pip Gray’s timeline.");
+        await field.fill("");
+        await rivals(disagreement);
+        await askSource.click();
+        assert.equal(await field.inputValue(), "Who told you which came first?");
+        await field.fill("");
+        for (const [other, patch] of [
+            [{...direct, listeners:["pip"]}, {}],
+            [{...direct, gameplay:{...direct.gameplay, event_witness_ids:["pip"]}}, {}],
+            [{...direct, gameplay:{...direct.gameplay, agreement:4}}, {}],
+            [{...direct, response:"Another account."}, {}],
+            [{...direct, actor:fern, listeners:["fern","sol"]}, {}],
+            [direct, {cast:[fern,sol,pip,{id:"other",name:"Fern Vale"}]}],
+            [direct, {sources:[13,17]}],
+            [direct, {sources:[13,16,17]}],
+            [direct, {listeners:["pip"]}],
+            [notice("withdrawn"), {}],
+        ]) {
+            await rivals(disagreement, [via, other], patch);
+            assert.equal(await rivalGroup.count(), 0);
+            assert.equal(await firstChange.count(), 0);
+            await rivals(accepted, [via, other], patch);
+            assert.equal(await otherPip.count(), 0);
+        }
+        await rivals("A different problem. Whose timeline do you trust?");
+        assert.equal(await rivalGroup.count(), 0);
+        await rivals("I heard two versions from the same messenger. Who did they hear it from?", [via, direct]);
+        assert.equal(await rivalGroup.count(), 0);
+        assert.equal(await page.evaluate(() => window.sent), undefined);
         const withdrawal = "I’ll set that correction aside. Before that, you said Fern handed the swatch to Pip.";
         const ask = page.getByRole("button", {name: "Who heard that withdrawal?"});
         for (const overrides of [{revision: 6}, {listeners: ["fern"]}, {agreement: 8}, {agreement: undefined},

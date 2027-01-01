@@ -755,7 +755,10 @@ mod tests {
                 interpretation: None,
             },
         );
-        assert!(applies(engine, &request), "expected a private lead for {text}");
+        assert!(
+            applies(engine, &request),
+            "expected a private lead for {text}"
+        );
         let proposal = Engine::proposal(&request)?;
         let preview = engine.preview(&request, &proposal)?;
         let record = PlayRecord {

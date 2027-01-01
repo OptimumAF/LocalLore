@@ -1080,6 +1080,10 @@ mod tests {
             "Pass Eli’s withdrawal on to Cleo.",
             "Tell Cleo my correction stands again.",
             "Pass Eli’s reinstatement on to Cleo.",
+            "Tell Cleo which came first.",
+            "Can you tell Cleo which came first?",
+            "Pass the timeline on to Cleo Moss.",
+            "Explain the order of events to Cleo.",
         ] {
             let target = Engine::correction_relay_target(draft).unwrap();
             let parties = correction_parties("bo", &present, draft, &target, |group| {
@@ -1140,6 +1144,12 @@ mod tests {
             "The withdrawal came first.",
             "The reinstatement came first.",
             "Back to the drawing, which came first?",
+            "Who told you which came first?",
+            "Did Cleo share the timeline?",
+            "Tell Cleo which came first?",
+            "“Tell Cleo which came first.”",
+            "Don’t tell Cleo which came first.",
+            "If I asked you to tell Cleo which came first, would you?",
             "Did Cleo hear that reinstatement?",
             "Back to the drawing, was that correction reinstated?",
             "Don't tell Cleo my correction stands again.",

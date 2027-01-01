@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode, type RefObject } from "react
 import { creatorParticipantLabels, historyWords, playerWords } from "./creator-play";
 import type { CreatorTitle } from "./creator-library";
 import type {
+    CreatorActor,
     CreatorExchange,
     CreatorHistory,
     CreatorTurnVoice,
@@ -52,7 +53,7 @@ export function AuthoredScene({
 }
 
 function sourceExchange(history: CreatorHistory | null | undefined, event: number, scope?: Scope) {
-    const matches = (turn: CreatorExchange) => turn.eventIds.includes(event) &&
+    const matches = (turn: CreatorExchange) => turn.eventIds?.includes(event) &&
         (!scope || (turn.originalScope && sameScope(turn.originalScope, scope)));
     return history?.exchanges.find(matches) ?? history?.citedExchanges?.find(matches);
 }
@@ -365,7 +366,64 @@ function heardChange(turn: CreatorExchange, event: number) {
     if (lead) return directChange(lead.detail);
 }
 
-export function HandoffReplies({ revision, listeners, onChoose, draft }: {
+
+// A forwarded change cites the shared report. Two changes heard firsthand
+// cite the intervening edit instead. Follow just that verified correction.
+function originalNotice(history: CreatorHistory, accounts: ReturnType<typeof accountExchanges>) {
+    const forwarded = accounts.find(({ turn, event }) => correctionReply(turn, event));
+    if (forwarded) return forwarded.turn;
+    const [first, second] = accounts;
+    const previous = correctionLead(first.turn, first.event)?.agreement;
+    if (previous === undefined || correctionLead(second.turn, second.event)?.agreement !== first.event) return;
+    const edit = sourceExchange(history, previous);
+    if (!edit || edit.after > first.turn.before || !edit.listenerIds?.includes(history.actor.id) ||
+        !correctionLead(edit, previous)) return;
+    return edit;
+}
+
+type ConversationPartner = Pick<CreatorActor, "id" | "name">;
+
+function timelineNotice(turn: CreatorExchange, event: number) {
+    const relay = correctionReply(turn, event);
+    if (relay && / I was told the (?:withdrawal|reinstatement) came first\.(?: I heard this from .+\.)?$/u.test(relay.answer)) {
+        return relay;
+    }
+}
+
+// Only the shared original identifies possible recipients. A private message
+// in someone’s source chain is never a reason to name them in the composer.
+function knownListeners(history: CreatorHistory, relay: CreatorExchange, present: ConversationPartner[], cast: ConversationPartner[]) {
+    const origin = relay.creator?.gameplay?.[0]?.agreement;
+    if (origin === undefined) return [];
+    const report = sourceExchange(history, origin);
+    if (!report || report.after > relay.before || report.eventIds[0] !== origin ||
+        !report.listenerIds?.includes(history.actor.id)) return [];
+    // The agreement names player speech. Witnesses on the accepted
+    // response can narrow the audience even when speech was public.
+    const shared = (id: string) => report.listenerIds?.includes(id) &&
+        (report.creator?.gameplay ?? []).every(effect =>
+            (effect.source !== origin && effect.source !== report.eventIds[1]) ||
+            !effect.event_witness_ids || effect.event_witness_ids.includes(id));
+    if (!shared(history.actor.id)) return [];
+    const key = (name: string) => name.toLowerCase().replace(/’/gu, "'");
+    const targets = [];
+    for (const person of present) {
+        if (person.id === history.actor.id || !shared(person.id)) continue;
+        const name = person.name.trim();
+        if (!/^[\p{L}’'-]+(?: [\p{L}’'-]+){0,3}$/u.test(name)) continue;
+        const first = name.split(" ")[0];
+        const others = cast.filter(other => other.id !== person.id);
+        if (others.some(other => key(other.name) === key(name))) continue;
+        const ambiguous = others.some(other => key(other.name.split(/\s+/u)[0]) === key(first));
+        if (ambiguous && !name.includes(" ")) continue;
+        targets.push({name, address: ambiguous ? name : first});
+    }
+    return targets;
+}
+
+export function HandoffReplies({ revision, listeners, onChoose, draft, present = [], cast = present }: {
+    present?: ConversationPartner[];
+    cast?: ConversationPartner[];
     revision: number;
     listeners: string[];
     onChoose: (text: string) => void;
@@ -394,9 +452,21 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
     if (history && verified && (comparison.title === "Accounts differ" || comparison.title === "Account reported")) {
         const accounts = accountExchanges(history, latest);
         const detail = comparison.detail;
+        // The recipient can ask for attribution using their own delivered
+        // message. The messenger's private sources stay outside this reply.
+        if (!listeners.length) {
+            for (const { turn, event } of accounts) {
+                const notice = timelineNotice(turn, event);
+                if (notice && turn.actor.id !== latest.actor.id &&
+                    detail.startsWith(notice.speaker + " told me the ") &&
+                    !/^who told you which came first\??$/iu.test(playerWords(latest, "").trim())) {
+                    return question("Who told you which came first?");
+                }
+            }
+        }
         // A later delivery can carry older news. Offer both orders only if
         // the listener asks and the two notices are visible to this audience.
-        const changes = accounts.map(({ turn, event }) => heardChange(turn, event));
+        const changes = accounts.map(({ turn, event }) => heardChange(turn, event)).filter(Boolean);
         if (!listeners.length && changes.length === 2 &&
             changes.includes("withdrawal") && changes.includes("reinstatement")) {
             if (comparison.title === "Accounts differ") {
@@ -412,8 +482,26 @@ export function HandoffReplies({ revision, listeners, onChoose, draft }: {
                     detail.includes("said the correction was withdrawn.")) {
                     return question("Which came first?");
                 }
-            } else if (/^(?:So|You’re saying) the (?:withdrawal|reinstatement) came first\./u.test(detail)) {
-                return question("Which version stands now?");
+            } else if (/(?:^|\. )(?:So|You’re saying|You said|You told me) the (?:withdrawal|reinstatement) came first\./u.test(detail) ||
+                /^(?:You told me about the (?:withdrawal|reinstatement) first, then the |I heard both from you\. The (?:withdrawal|reinstatement) came before the )/u.test(detail)) {
+                const notice = originalNotice(history, accounts);
+                const targets = notice ? knownListeners(history, notice, present, cast) : [];
+                const confirmed = /^(?:So|You’re saying) the /u.test(detail);
+                if (!targets.length) return confirmed ? question("Which version stands now?") : null;
+                return (
+                    <div className="authored-handoff-replies">
+                        {confirmed && <button type="button" onClick={() => onChoose("Which version stands now?")}>
+                            Which version stands now?
+                        </button>}
+                        <select aria-label="Draft a message about the order" value="" onChange={event => {
+                            const to = targets.find(person => person.name === event.currentTarget.value);
+                            if (to) onChoose("Tell " + to.address + " which came first.");
+                        }}>
+                            <option value="" disabled>Tell someone…</option>
+                            {targets.map(person => <option key={person.name} value={person.name}>{person.name}</option>)}
+                        </select>
+                    </div>
+                );
             }
         }
         if (comparison.title === "Accounts differ" && accounts.length > 1 &&

@@ -13,6 +13,8 @@ mod order;
 mod relay;
 #[path = "creator_correction_relay_language.rs"]
 mod relay_language;
+#[path = "creator_correction_timeline.rs"]
+mod timeline;
 pub(super) use relay_language::topic_return;
 
 impl Engine {
@@ -71,12 +73,14 @@ struct Revision {
 pub(super) struct Changes {
     // Each observer reconstructs a distinct account from the same receipts.
     observer: String,
+    shared_view: bool,
     // Only exact validation of a persisted receipt may use the earlier projection.
     legacy_projection: bool,
     // Only validation of already-spoken lines may request the old phrasing.
     previous_denial: bool,
     previous_listener: bool,
     history: Vec<Revision>,
+    timelines: Vec<timeline::Delivery>,
     // Local delivery IDs, not the sender's private sequence of events.
     orders: BTreeMap<[u64; 2], (u64, Amendment)>,
     // A recipient can have a private amendment and a different shared
@@ -369,6 +373,12 @@ impl Changes {
     ) -> Option<AccountComparison> {
         let Some(group) = self.replay_scope(replay) else {
             let reply = trail.ask(h, text, adjacent, listener, names)?;
+            if matches!(reply.title, REPORT | CONTRAST) && !self.timelines.is_empty() {
+                if let Some(answer) = self.timeline_answer(h, listener, Some(&reply.sources), false)
+                {
+                    return Some(answer);
+                }
+            }
             if reply.title == CONTRAST && !self.orders.is_empty() {
                 if let Some(summary) = self.ordered_summary(h, listener, Some(&reply.sources)) {
                     return Some(summary);
@@ -388,7 +398,12 @@ impl Changes {
         }
         reply
     }
-    pub(super) fn for_engine(engine: &Engine, listener: &str, submitted: Option<&str>) -> Self {
+    pub(super) fn for_engine(
+        engine: &Engine,
+        listener: &str,
+        submitted: Option<&str>,
+        shared_view: bool,
+    ) -> Self {
         let cast = engine
             .state
             .actors
@@ -399,6 +414,7 @@ impl Changes {
         Self {
             cast,
             observer: listener.to_owned(),
+            shared_view,
             legacy_projection: engine.legacy_account_projection,
             previous_denial: submitted.is_some_and(|s| DENIAL.contains(&s)),
             previous_listener: submitted
@@ -2720,6 +2736,10 @@ mod tests {
     }
 
     fn late_notice(withdrawal_late: bool) -> Scene {
+        late_notice_cast(withdrawal_late).2
+    }
+
+    fn late_notice_cast(withdrawal_late: bool) -> (Scene, Scene, Scene) {
         let (mut bo, mut cleo) = bo_and_cleo_after_the_first_delivery();
         let mut eli = Scene::group_story(1);
         bo.audience(10, false);
@@ -2747,8 +2767,298 @@ mod tests {
             .unwrap_or_else(|| panic!("{latest:?}"));
         assert_eq!(eli.trace(1, "Which came first?").sources, [22]);
         let delayed = cleo.send_to(0, 1, forwarded);
-        eli.message(0, 1, 25, forwarded, &delayed.lines[1]).unwrap();
-        eli
+        for scene in [&mut cleo, &mut eli] {
+            scene
+                .message(0, 1, 25, forwarded, &delayed.lines[1])
+                .unwrap();
+        }
+        (bo, cleo, eli)
+    }
+
+    const SEND_ORDER: &str = "Tell Cleo which came first.";
+    const DATE_SOURCE: &str = "Who told you which came first?";
+    const CURRENT: &str = "Which version stands now?";
+
+    fn date_pair(eli: &mut Scene, turn: u64, words: &str) {
+        eli.changes
+            .heard(turn, &BTreeSet::from([actor_id(1), "player".into()]));
+        let reply = eli
+            .changes
+            .discuss(
+                &mut eli.trail,
+                &mut eli.accounts,
+                words,
+                true,
+                CAST[1],
+                CAST,
+                false,
+                Some((turn, &[22, 25])),
+            )
+            .unwrap();
+        assert_eq!(reply.sources, [22, 25]);
+    }
+
+    #[test]
+    fn only_explicit_timeline_deliveries_update_the_other_listener() {
+        for variant in 0..2 {
+            let (mut bo, mut cleo, mut eli) = late_notice_cast(true);
+            assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
+            assert!(cleo.trace(0, DATE_SOURCE).sources.is_empty());
+            assert_eq!(cleo.trace(0, CURRENT).sources, [16]);
+            date_pair(&mut eli, 28, "The withdrawal came first.");
+            assert!(eli
+                .changes
+                .check_recent(&eli.accounts, SEND_ORDER, false)
+                .unwrap()
+                .sources
+                .is_empty());
+            assert!(eli.send_to(1, 3, SEND_ORDER).sources.is_empty());
+            let sent = eli.send_to(1, 0, SEND_ORDER);
+            assert_eq!(sent.sources, [1], "{sent:?}");
+            assert!(sent
+                .lines
+                .iter()
+                .all(|line| line.ends_with("I was told the withdrawal came first.")));
+            assert!(cleo
+                .message(
+                    1,
+                    0,
+                    31,
+                    SEND_ORDER,
+                    &sent.lines[variant]
+                        .replace("withdrawal came first", "reinstatement came first")
+                )
+                .is_none());
+            assert!(cleo
+                .message(
+                    1,
+                    0,
+                    31,
+                    "Pass that correction on to Cleo.",
+                    &sent.lines[variant]
+                )
+                .is_none());
+            for scene in [&mut eli, &mut cleo] {
+                scene
+                    .message(1, 0, 31, SEND_ORDER, &sent.lines[variant])
+                    .unwrap();
+            }
+            assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
+            assert_eq!(eli.trace(1, CURRENT).sources, [22, 25, 28]);
+            assert_eq!(
+                eli.trace(1, "Who heard that reinstatement?").sources,
+                [22, 31]
+            );
+            for query in [CURRENT, DATE_SOURCE, FIRST, "Which came first?"] {
+                let heard = cleo.trace(0, query);
+                assert_eq!(heard.sources, [31], "{heard:?}");
+                assert!(heard.lines.iter().all(|line| line
+                    .contains("Eli Fen told me the withdrawal came first.")
+                    && line.contains("reinstated")));
+            }
+            assert!(cleo
+                .send_to(0, 1, "Tell Eli which came first.")
+                .sources
+                .is_empty());
+            let pass = "Pass the timeline on to Ada.";
+            let sent = cleo.send_to(0, 3, pass);
+            assert_eq!(sent.sources, [1], "{sent:?}");
+            let mut ada = Scene::group_story(3);
+            ada.message(0, 3, 32, pass, &sent.lines[variant]).unwrap();
+            let heard = ada.trace(3, DATE_SOURCE);
+            assert_eq!(heard.sources, [32]);
+            assert!(heard
+                .lines
+                .iter()
+                .all(|line| line.contains("Cleo Moss") && line.contains("Eli Fen")));
+            date_pair(&mut eli, 34, "The reinstatement came first.");
+            assert_eq!(cleo.trace(0, CURRENT).sources, [31]);
+            let changed = eli.send_to(1, 0, SEND_ORDER);
+            assert_eq!(changed.sources, [1], "{changed:?}");
+            for scene in [&mut eli, &mut cleo] {
+                scene
+                    .message(1, 0, 37, SEND_ORDER, &changed.lines[variant])
+                    .unwrap();
+            }
+            assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
+            for query in [CURRENT, DATE_SOURCE, FIRST] {
+                let heard = cleo.trace(0, query);
+                assert_eq!(heard.sources, [37], "{heard:?}");
+                assert!(heard
+                    .lines
+                    .iter()
+                    .all(|line| line.contains("reinstatement came first")
+                        && line.contains("withdrawn")));
+            }
+            assert_eq!(ada.trace(3, CURRENT).sources, [32]);
+            let pass = "Pass the timeline on to Bo.";
+            let disputed = eli.send_to(1, 2, pass);
+            assert_eq!(disputed.sources, [1], "{disputed:?}");
+            bo.message(1, 2, 40, pass, &disputed.lines[variant])
+                .unwrap();
+            assert_eq!(bo.trace(2, DATE_SOURCE).sources, [40]);
+            for query in [CURRENT, FIRST] {
+                let answer = bo.trace(2, query);
+                assert_eq!(answer.title, CONTRAST, "{answer:?}");
+                assert_eq!(answer.sources, [10, 19, 40]);
+                assert!(answer
+                    .lines
+                    .iter()
+                    .all(|line| line.contains("you told me directly") && line.contains("Eli Fen")));
+            }
+        }
+    }
+
+    #[test]
+    fn same_group_sender_cites_only_the_public_order_over_a_stale_notice() {
+        let (_, _, mut eli) = late_notice_cast(true);
+        date_pair(&mut eli, 28, "The withdrawal came first.");
+        let mut shared = Scene::group_story(1);
+        shared.changes.shared_view = true;
+        // The group knows the original and the older relay, not Eli’s
+        // private exchange with Bo or the player's clarification.
+        let (mut bo, mut prior) = bo_and_cleo_after_the_first_delivery();
+        bo.audience(10, false);
+        bo.say("Undo that correction.", Some((10, &[4])));
+        let withdrawal = bo.send_to(2, 0, TELL_CLEO);
+        prior
+            .message(2, 0, 16, TELL_CLEO, &withdrawal.lines[0])
+            .unwrap();
+        let stale = prior.send_to(0, 1, TELL_ELI);
+        shared.message(0, 1, 25, TELL_ELI, &stale.lines[0]).unwrap();
+        let shared_order = eli.send_to(1, 0, SEND_ORDER);
+        shared
+            .message(1, 0, 31, SEND_ORDER, &shared_order.lines[0])
+            .unwrap();
+        for question in [FIRST, REINSTATED] {
+            let answer = shared.trace(1, question);
+            assert_eq!(answer.sources, [31]);
+            assert!(answer
+                .lines
+                .iter()
+                .all(|s| s.contains("I told Cleo Moss") && s.contains("reinstated")));
+        }
+        assert_eq!(eli.trace(1, CURRENT).sources, [22, 25, 28]);
+    }
+
+    #[test]
+    fn a_firsthand_order_explains_two_late_notices_and_can_be_credited_onward() {
+        for withdrawal_late in [true, false] {
+            let (bo, _, mut eli) = late_notice_cast(withdrawal_late);
+            let to_eli = "Tell Eli which came first.";
+            let message = bo.send_to(2, 1, to_eli);
+            assert_eq!(message.sources, [1], "{message:?}");
+            assert!(message
+                .lines
+                .iter()
+                .all(|s| !s.contains("I heard this from")));
+            eli.message(2, 1, 28, to_eli, &message.lines[0]).unwrap();
+            for question in [FIRST, CURRENT, DATE_SOURCE] {
+                let answer = eli.trace(1, question);
+                assert_eq!(answer.title, REPORT, "{answer:?}");
+                assert_eq!(answer.sources, [28]);
+                assert!(answer.lines.iter().all(|s| s.contains("Bo Wren told me")));
+            }
+            let stale = if withdrawal_late {
+                "Pass Cleo’s withdrawal on to Ada."
+            } else {
+                "Pass Cleo’s reinstatement on to Ada."
+            };
+            assert!(eli.send_to(1, 3, stale).sources.is_empty());
+            let forward = eli.send_to(1, 0, SEND_ORDER);
+            assert_eq!(forward.sources, [1], "{forward:?}");
+            assert!(forward
+                .lines
+                .iter()
+                .all(|s| s.ends_with("I heard this from Bo Wren.")));
+            assert!(eli
+                .send_to(1, 2, "Tell Bo which came first.")
+                .sources
+                .is_empty());
+            // A different source for the second notice breaks the pair.
+            eli.changes.history.last_mut().unwrap().route[0] = CAST[3].into();
+            assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
+        }
+    }
+
+    #[test]
+    fn agreeing_routes_and_an_agreeing_private_edit_are_not_conflicts() {
+        let (_, mut cleo, mut eli) = late_notice_cast(true);
+        date_pair(&mut eli, 28, "The withdrawal came first.");
+        let first = eli.send_to(1, 0, SEND_ORDER);
+        cleo.message(1, 0, 31, SEND_ORDER, &first.lines[0]).unwrap();
+        let mut ada = Scene::group_story(3);
+        let to_ada = "Tell Ada which came first.";
+        let other = eli.send_to(1, 3, to_ada);
+        ada.message(1, 3, 34, to_ada, &other.lines[0]).unwrap();
+        let via = ada.send_to(3, 0, SEND_ORDER);
+        cleo.message(3, 0, 37, SEND_ORDER, &via.lines[0]).unwrap();
+        let onward = cleo.send_to(0, 2, "Tell Bo which came first.");
+        assert_eq!(onward.sources, [1], "{onward:?}");
+        assert!(onward
+            .lines
+            .iter()
+            .all(|s| s.ends_with("I heard this from Eli Fen.")));
+
+        let mut private = Scene::group_story(0);
+        private
+            .changes
+            .heard(4, &BTreeSet::from(["player".into(), actor_id(0)]));
+        private
+            .changes
+            .discuss(
+                &mut private.trail,
+                &mut private.accounts,
+                EDIT,
+                true,
+                CAST[0],
+                CAST,
+                false,
+                Some((4, &[1])),
+            )
+            .unwrap();
+        private
+            .message(1, 0, 31, SEND_ORDER, &first.lines[0])
+            .unwrap();
+        let answer = private.trace(0, CURRENT);
+        assert_eq!(answer.title, REPORT, "{answer:?}");
+        assert_eq!(answer.sources, [4, 31]);
+        assert!(answer
+            .lines
+            .iter()
+            .all(|s| s.contains("reinstated") && s.contains("you told me directly")));
+    }
+
+    #[test]
+    fn a_conflicting_relay_does_not_erase_a_private_order() {
+        let mut eli = late_notice(true);
+        date_pair(&mut eli, 28, "The withdrawal came first.");
+        let original = eli.changes.original(&eli.changes.history[0].prior).clone();
+        let key = eli.accounts.focus.clone().unwrap();
+        let leg = eli.accounts.topics.get_mut(&key).unwrap();
+        eli.changes.record_timeline(
+            leg,
+            timeline::Delivery {
+                id: 31,
+                report: original.report.clone(),
+                original,
+                kind: Amendment::Withdrawal,
+                route: vec![CAST[3].to_string()],
+                recipient: CAST[1].to_string(),
+            },
+        );
+        let conflict = eli.trace(1, CURRENT);
+        assert_eq!(conflict.title, CONTRAST);
+        assert_eq!(conflict.sources, [22, 25, 28, 31]);
+        assert!(conflict
+            .lines
+            .iter()
+            .all(|s| s.contains("Ada West") && s.contains("reinstated")));
+        assert!(eli.send_to(1, 0, SEND_ORDER).sources.is_empty());
+        date_pair(&mut eli, 34, "The withdrawal came first.");
+        assert_eq!(eli.trace(1, CURRENT).sources, [22, 25, 34]);
+        assert_eq!(eli.trace(1, DATE_SOURCE).sources, [34]);
+        assert_eq!(eli.send_to(1, 0, SEND_ORDER).sources, [1]);
     }
 
     #[test]

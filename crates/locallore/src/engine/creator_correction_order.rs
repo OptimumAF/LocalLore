@@ -7,7 +7,8 @@ pub(super) fn question(text: &str) -> bool {
     matches!(
         relay_language::parse(text),
         Some(
-            Query::Order
+            Query::TimelineSource
+                | Query::Order
                 | Query::CurrentVersion
                 | Query::WithdrawalFirst
                 | Query::ReinstatementFirst
@@ -108,6 +109,45 @@ impl Changes {
             ids,
             separate: entries.len() == 2,
         })
+    }
+
+    // An outgoing timeline must identify the same two live notices the
+    // player dated. Never infer a date from neighboring event IDs.
+    pub(super) fn clarification(&self, h: &Accounts) -> Option<([u64; 2], u64, &Revision)> {
+        let pair = self
+            .notices(h)
+            .filter(|p| p.separate && p.shared_source())?;
+        let &(turn, earlier) = self.orders.get(&pair.ids)?;
+        let current = if pair.first.kind == earlier {
+            pair.last
+        } else {
+            pair.first
+        };
+        Some((pair.ids, turn, current))
+    }
+
+    // The listener heard the very same two changes but did not know
+    // their order. A dated relay can explain that pair without replacing
+    // either witness or overriding an independent private clarification.
+    pub(super) fn dated_notice(&self, h: &Accounts, d: &timeline::Delivery) -> Option<&Revision> {
+        let p = self.notices(h)?;
+        if !p.separate
+            || !p.shared_source()
+            || p.first.route.is_empty()
+            || p.last.route.is_empty()
+            || self.orders.contains_key(&p.ids)
+            || d.id <= p.ids[1]
+        {
+            return None;
+        }
+        [p.first, p.last]
+            .into_iter()
+            .find(|r| r.kind == d.kind && r.amended.report == d.report)
+    }
+
+    pub(super) fn direct_dates(&self, h: &Accounts) -> Option<[u64; 2]> {
+        let pair = self.notices(h)?;
+        (pair.first.route.is_empty() && pair.last.route.is_empty()).then_some(pair.ids)
     }
 
     pub(super) fn ordered_summary(

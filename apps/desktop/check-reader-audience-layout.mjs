@@ -33,9 +33,10 @@ const bundle = await build({
             const root = createRoot(document.querySelector("main"));
             const composer = createRef();
             function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9,
-                source = 8, detail = prompt, actor = sol, agreement, transcript }) {
+                source = 8, detail = prompt, actor = sol, agreement, transcript, present, cast }) {
                 const [draft, setDraft] = useState("");
-                const latest = { actor: sol, after: 9, reply: true, listenerIds: ["sol"], response: prompt,
+                const latest = { actor: sol, before: 6, after: 9, eventIds: [7, 8, 9], input: "Which handoff?",
+                    reply: true, listenerIds: ["sol"], response: prompt,
                     creator: {source: 8, gameplay: [{
                         kind: "lead", title, detail, source, agreement
                     }]} };
@@ -45,7 +46,7 @@ const bundle = await build({
                     <StoryComposer draft={draft} draftRef={composer} onDraftChange={setDraft}
                         onSend={() => {window.sent = draft;}}
                         status={<div className="reader-navigation authored-reader-navigation">
-                            <HandoffReplies revision={revision} listeners={listeners} draft={draft}
+                            <HandoffReplies revision={revision} listeners={listeners} draft={draft} present={present} cast={cast}
                                 onChoose={text => {setDraft(text); composer.current?.focus();}} />
                             <button type="button">Compare accounts</button>
                         </div>} />
@@ -81,8 +82,9 @@ const bundle = await build({
                             }]}},
                     ],
                     exchanges: [
-                        {actor: sol, listenerIds: ["sol"], eventIds: [7, 8, 9], after: 9,
-                            input: "Open scene: {}", interpretation: { original: "Pip said Fern turned the swatch right." }},
+                        {actor: sol, listenerIds: comparison?.originalListeners ?? ["sol"], eventIds: [7, 8, 9], after: 9,
+                            input: "Open scene: {}", interpretation: { original: "Pip said Fern turned the swatch right." },
+                            creator: {gameplay: comparison?.originalEffects ?? []}},
                         {actor: sol, eventIds: [10, 11, 12], after: 12, input: "I believe Pip.",
                             creator: { gameplay: [{kind: "lead", title: "Player judgment", source: 11}] }},
                         ...earlier,
@@ -90,7 +92,8 @@ const bundle = await build({
                     ],
                 };
                 if (comparison) {
-                    window.showChoices({prompt: response, transcript: {...history, actor: sol}, revision: latest.after});
+                    window.showChoices({prompt: response, transcript: {...history, actor: sol}, revision: latest.after,
+                        present: comparison.present, cast: comparison.cast, listeners: comparison.listeners});
                     return;
                 }
                 root.render(<EarlierExchangeContext.Provider value={{ history, open: boundary => window.opened = boundary }}>
@@ -290,10 +293,19 @@ try {
             "Pass Bo’s reinstatement on to Eli.",
             "Tell Eli I took back my withdrawal.",
             "Tell Eli my correction stands again.",
+            "Tell Eli which came first.",
+            "Pass the timeline on to Eli.",
+            "Please tell Eli the right order.",
+            "Let Eli know which happened last.",
+            "Don’t tell Eli which came first.",
+            "“Tell Eli which came first.”",
+            "Tell Eli which came first?",
+            "If you told Eli what happened first, what would happen?",
         ]) {
             // Even when none of the names is present, never default to the group.
             assert.equal(await page.evaluate((draft) => window.checkAudience(draft), line), true, line);
         }
+        assert.equal(await page.evaluate(() => window.checkAudience("Tell them my lunch order is ready.")), false);
         const summary = page.locator(".creator-conversation-audience summary");
         await summary.waitFor();
         for (const scale of [100, 150, 200]) {
@@ -547,6 +559,8 @@ try {
         await links.first().waitFor({ state: "detached" });
         assert.ok(await jump.isHidden());
         const prompt = "Which handoff of the swatch do you mean? The earlier one from Fern to Pip or the later one from Fern to me?";
+        const choiceErrors = [];
+        page.on("pageerror", error => choiceErrors.push(error.stack ?? error.message));
         const group = page.getByRole("group", {name: "Draft a reply about the handoff"});
         const showChoices = async (props) => {
             await page.evaluate(options => window.showChoices(options), props);
@@ -670,6 +684,102 @@ try {
             await directOrder(event, local, true);
             assert.equal(await current.count(), 0);
         }
+        const selector = page.getByRole("combobox", {name: "Draft a message about the order"});
+        const askSource = page.getByRole("button", {name: "Who told you which came first?"});
+        const pip = {id: "pip", name: "Pip Gray"}, absent = {id:"away", name:"Pip Green"};
+        const fern = {id: "fern", name: "Fern Vale"}, sol = {id: "sol", name: "Sol Fen"};
+        const withCast = {present: [sol, fern, pip, {id: "bo", name: "Bo Wren"}], originalListeners: ["sol", "pip", "fern", "away"]};
+        const share = async (options = {}, relay = reinstated) => {
+            const agreed = "So the withdrawal came first. That leaves the correction reinstated.";
+            await page.evaluate(([options, notices, agreed]) =>
+                window.showAccount([13, 16], "Account reported", notices,
+                    {input: "The withdrawal came first.", response: agreed, ...options}), [options, [withdrawn, relay], agreed]);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+        await share(withCast);
+        await selector.waitFor();
+        assert.deepEqual(await selector.locator("option").allTextContents(), ["Tell someone…", "Fern Vale", "Pip Gray"]);
+        assert.ok(await selector.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await selector.selectOption("Fern Vale");
+        assert.equal(await field.inputValue(), "Tell Fern which came first.");
+        assert.ok(await field.evaluate(el => document.activeElement === el));
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("I need more time.");
+        await share(withCast);
+        assert.equal(await selector.count(), 0);
+        assert.equal(await field.inputValue(), "I need more time.");
+        await field.fill("");
+        const recall = "You told me the withdrawal came first. That leaves the correction reinstated. By that account, Fern handed it to Sol.";
+        await share({...withCast, input: "Which version stands now?", response: recall, cast: [...withCast.present, absent]});
+        await selector.selectOption("Pip Gray");
+        assert.equal(await field.inputValue(), "Tell Pip Gray which came first.");
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("");
+        for (const overrides of [{present:[sol]}, {originalListeners:["sol"]},
+            {originalListeners:["fern","pip"]}, {present:[sol,fern], cast:[sol,fern,{id:"other",name:"Fern Vale"}]},
+            {listeners:["pip"]}]) {
+            await share({...withCast, ...overrides});
+            assert.equal(await selector.count(), 0);
+        }
+        for (const source of [7, 8]) {
+            await share({...withCast, originalEffects: [{source, event_witness_ids: ["sol", "fern"]}]});
+            assert.deepEqual(await selector.locator("option").allTextContents(), ["Tell someone…", "Fern Vale"]);
+            await share({...withCast, originalEffects: [{source, event_witness_ids: ["fern"]}]});
+            assert.equal(await selector.count(), 0);
+        }
+        await share(withCast, {...reinstated, gameplay:{...reinstated.gameplay,event_witness_ids:["fern"]}});
+        assert.equal(await selector.count(), 0);
+        // Two direct updates cite the edit the player took back. The
+        // shared audience comes from the report that edit corrected.
+        const directReinstatement = "You’ve reinstated your correction. So your account is that Fern handed the swatch to Pip.";
+        const localEdit = {...privateNotice, response: "So you meant Pip instead of me.",
+            gameplay: {...privateNotice.gameplay, detail:"So you meant Pip instead of me."}};
+        const noticeOne = {...privateNotice, gameplay: {...privateNotice.gameplay, agreement: 13}};
+        const noticeTwo = {...privateNotice, response: directReinstatement,
+            gameplay: {...privateNotice.gameplay, agreement: 16, detail: directReinstatement}};
+        for (const info of ["You told me about the withdrawal first, then the reinstatement.",
+            "I heard both from you. The withdrawal came before the reinstatement."]) {
+            const directHistory = async (prior) => {
+                await page.evaluate(([opts, response, receipts]) =>
+                    window.showAccount([16,19], "Account reported", receipts,
+                        {...opts, input: "Which version stands now?", response}), [withCast, info, [prior, noticeOne, noticeTwo]]);
+                await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            };
+            await directHistory(localEdit);
+            await selector.selectOption("Pip Gray");
+            assert.equal(await field.inputValue(), "Tell Pip which came first.");
+            assert.equal(await page.evaluate(() => window.sent), undefined);
+            await field.fill("");
+            await directHistory({...localEdit, gameplay:{...localEdit.gameplay, event_witness_ids:["fern"]}});
+            assert.equal(await selector.count(), 0);
+        }
+        const delivery = notice("reinstated");
+        const report = delivery.response + " I was told the withdrawal came first.";
+        const message = {...delivery, response:report, gameplay:{...delivery.gameplay,detail:report}};
+        const account = "Fern Vale told me the withdrawal came first. By that account, the correction was reinstated.";
+        const delivered = async (receipt, input = "Which version stands now?") => {
+            await page.evaluate(([receipt,input,response]) => window.showAccount(13, "Account reported", [receipt], {input,response}),
+                [receipt,input,account]);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        };
+        await delivered(message);
+        await askSource.press("Enter");
+        assert.equal(await field.inputValue(), "Who told you which came first?");
+        assert.equal(await page.evaluate(() => window.sent), undefined);
+        await field.fill("");
+        await delivered(message, "Who told you which came first?");
+        assert.equal(await askSource.count(), 0);
+        for (const suppressed of [delivery, {...message, listeners:["fern"]},
+            {...message, gameplay:{...message.gameplay,event_witness_ids:["fern"]}},
+            {...message, actor:sol}, {...message,response:"A private answer."}]) {
+            await delivered(suppressed);
+            assert.equal(await askSource.count(), 0);
+        }
+        await delivered({ ...message, response:report + " I heard this from Pip Gray.",
+            gameplay:{...message.gameplay,detail:report + " I heard this from Pip Gray."} });
+        await askSource.click();
+        assert.equal(await field.inputValue(), "Who told you which came first?");
+        await field.fill("");
         const withdrawal = "I’ll set that correction aside. Before that, you said Fern handed the swatch to Pip.";
         const ask = page.getByRole("button", {name: "Who heard that withdrawal?"});
         for (const overrides of [{revision: 6}, {listeners: ["fern"]}, {agreement: 8}, {agreement: undefined},
@@ -710,6 +820,7 @@ try {
         assert.equal(await field.inputValue(), "Who heard that reinstatement?");
         await field.fill("");
         await showChoices({prompt});
+        assert.deepEqual(choiceErrors, []);
         await group.waitFor();
         await group.getByRole("button", {name: "Later one"}).press("Enter");
         assert.equal(await field.inputValue(), "The later one.");

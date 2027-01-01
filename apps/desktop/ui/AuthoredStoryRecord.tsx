@@ -53,7 +53,7 @@ export function AuthoredScene({
 }
 
 function sourceExchange(history: CreatorHistory | null | undefined, event: number, scope?: Scope) {
-    const matches = (turn: CreatorExchange) => turn.eventIds.includes(event) &&
+    const matches = (turn: CreatorExchange) => turn.eventIds?.includes(event) &&
         (!scope || (turn.originalScope && sameScope(turn.originalScope, scope)));
     return history?.exchanges.find(matches) ?? history?.citedExchanges?.find(matches);
 }

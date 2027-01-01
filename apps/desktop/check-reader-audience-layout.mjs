@@ -35,7 +35,8 @@ const bundle = await build({
             function HandoffFixture({ prompt, title = "Account reported", listeners = [], revision = 9,
                 source = 8, detail = prompt, actor = sol, agreement, transcript, present, cast }) {
                 const [draft, setDraft] = useState("");
-                const latest = { actor: sol, after: 9, reply: true, listenerIds: ["sol"], response: prompt,
+                const latest = { actor: sol, before: 6, after: 9, eventIds: [7, 8, 9], input: "Which handoff?",
+                    reply: true, listenerIds: ["sol"], response: prompt,
                     creator: {source: 8, gameplay: [{
                         kind: "lead", title, detail, source, agreement
                     }]} };
@@ -559,7 +560,7 @@ try {
         assert.ok(await jump.isHidden());
         const prompt = "Which handoff of the swatch do you mean? The earlier one from Fern to Pip or the later one from Fern to me?";
         const choiceErrors = [];
-        page.on("pageerror", error => choiceErrors.push(error.message));
+        page.on("pageerror", error => choiceErrors.push(error.stack ?? error.message));
         const group = page.getByRole("group", {name: "Draft a reply about the handoff"});
         const showChoices = async (props) => {
             await page.evaluate(options => window.showChoices(options), props);

@@ -4030,6 +4030,101 @@ fn reject(error: impl std::fmt::Display) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn manual_hypothetical_sketch_recall_keeps_the_creator_reply() {
+        use crate::contracts::{Effect, Intent, Request, Scope};
+        use crate::story_authoring::{materialize, CreatorKindV1, InitialWorldOriginV1};
+        use serde_json::{from_value, json};
+
+        // Same manual garden fixture as creator_object_evidence.
+        let input = from_value(json!({
+            "version":1,"profile":"narrative_v1","premise":"A keeper shows you a glass garden.",
+            "player_name":"You","player_description":"",
+            "presentation":{"version":1,"tone":"plain","excluded_phrases":[]},
+            "cast":[{"name":"Rhea","description":"A patient keeper of the garden."},
+                    {"name":"Kai","description":"A visitor."}]
+        }))
+        .unwrap();
+        let world=from_value(json!({
+            "version":1,"player_location":0,"routes":[],"beliefs":[],
+            "possessions":[{"name":"Key","description":"A brass key.","owner":0,"return_to":null}],
+            "locations":[{"name":"Glass garden","description":"Come in before the glass doors close."}],
+            "characters":[
+                {"name":"Rhea","description":"A patient keeper of the garden.","location":0,"known_by":[0,1]},
+                {"name":"Kai","description":"A visitor.","location":0,"known_by":[0,1,2]}
+            ],
+            "facts":[{"text":"The glass garden opens after dusk.","known_by":[0,1,2],"discoverable_at":null}]
+        })).unwrap();
+        let rules = from_value(json!({"keyword_book":[],"stats":[],"endings":[]})).unwrap();
+        let origin = InitialWorldOriginV1::manual(
+            &input,
+            &world,
+            "Dusk in the garden",
+            Some(CreatorKindV1::Story),
+            Some(rules),
+        )
+        .unwrap();
+        let scope = Scope {
+            story: "original-test".into(),
+            branch: "main".into(),
+        };
+        let seed = materialize(&origin, scope).unwrap();
+        let id = |name: &str| {
+            seed.actors
+                .iter()
+                .find(|(_, a)| a.name == name)
+                .unwrap()
+                .0
+                .clone()
+        };
+        let rhea = id("Rhea");
+        let mut engine = Engine::new(seed).unwrap();
+        let host = Host::default();
+        // Exercise native routing only. No provider or model should run.
+        let provider: ProviderFactory = Arc::new(|| panic!("unexpected model construction"));
+        host.configure_native_play(test_play_profile(), provider, None, true)
+            .unwrap();
+        let local = host.state.lock().unwrap().local_play.clone().unwrap();
+        assert!(local.real_model);
+        let ask = |engine: &Engine, text: &str| Request {
+            version: 1,
+            scope: engine.scope().clone(),
+            turn: format!("exchange-{}", engine.revision()),
+            expected_revision: engine.revision(),
+            intent: Intent::Dialogue {
+                text: text.into(),
+                audience: std::collections::BTreeSet::from([rhea.clone()]),
+                interpretation: None,
+            },
+        };
+        let first = ask(&engine, "If I sketch a lantern, could you compare it?");
+        let proposal = Engine::proposal(&first).unwrap();
+        let preview = engine.preview(&first, &proposal).unwrap();
+        engine
+            .commit(&first, &proposal, preview.narration())
+            .unwrap();
+        assert_eq!(engine.revision(), 3);
+
+        let recall = ask(&engine, "What did I show you?");
+        let proposal = Engine::proposal(&recall).unwrap();
+        let preview = engine.preview(&recall, &proposal).unwrap();
+        let [player, effect, reply] = preview.events() else {
+            panic!("expected a creator exchange");
+        };
+        assert!(matches!(player.outcome(), Effect::Said(_)));
+        assert!(matches!(effect.outcome(), Effect::CreatorDialogue(changes)
+            if changes.gameplay.iter().any(|g| g.title == "Account unheard")));
+        assert!(matches!(reply.outcome(), Effect::Said(line) if line.speaker == rhea));
+        assert!(matches!(
+            GenerationLane::select(Some(&local), &engine, &recall),
+            GenerationLane::Standard
+        ));
+        engine
+            .commit(&recall, &proposal, preview.narration())
+            .unwrap();
+        assert_eq!(engine.revision(), 6);
+    }
+
     fn test_play_profile() -> crate::play::PlayProfile {
         crate::play::PlayProfile {
             id: "test-scripted".into(),

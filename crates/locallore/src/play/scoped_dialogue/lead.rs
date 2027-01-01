@@ -415,7 +415,16 @@ fn find_lead<'a>(
 
 #[cfg(feature = "host")]
 pub(crate) fn applies(engine: &Engine, request: &Request) -> bool {
-    context(engine, request).is_some()
+    let Some(lead) = context(engine, request) else {
+        return false;
+    };
+    // A creator story may already supply the witness's reply and evidence.
+    // Only route a lone private utterance through this optional voice.
+    Engine::proposal(request)
+        .and_then(|proposal| engine.preview(request, &proposal))
+        .is_ok_and(|receipt| {
+            private_say(engine, &receipt, lead.speaker, ReplyKind::Dialogue).is_ok()
+        })
 }
 
 // A question can request more evidence. It cannot establish a measurement,
@@ -746,6 +755,7 @@ mod tests {
                 interpretation: None,
             },
         );
+        assert!(applies(engine, &request), "expected a private lead for {text}");
         let proposal = Engine::proposal(&request)?;
         let preview = engine.preview(&request, &proposal)?;
         let record = PlayRecord {

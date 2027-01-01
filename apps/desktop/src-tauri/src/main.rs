@@ -814,7 +814,7 @@ fn main() {
                         return Ok(());
                     }
                     #[cfg(any(not(windows), feature = "dev-harness"))]
-                    return Err(error.into());
+                    return Err(error);
                 }
             };
             #[cfg(feature = "dev-harness")]

@@ -138,7 +138,9 @@ actually says. In an otherwise uneventful exchange the local model can choose
 between two written questions about the letters and numbers. Neither question
 quotes the code, gives it a meaning or reports who else heard it. Record this
 as a locally selected clarification. Keep exact recall, open-ended generation
-and a story fallback separate. Use only invented signals for testing.
+and a story fallback separate. Use an invented code, never a real password
+or PIN. What you type can appear in saves and exported adventures even when
+the character doesn't repeat it.
 
 After a direct clarification, close the player and resume from Library.
 Immediately repeat the same whispered code and question to the same person.

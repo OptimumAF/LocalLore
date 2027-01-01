@@ -1225,6 +1225,45 @@ fn before_offering(question: &str) -> Option<[String; 2]> {
     ])
 }
 
+// An optional, prospective preface can accompany a request for wording.
+// Don't strip a performed action, a quote or a question directed elsewhere.
+fn offer_question<'a>(speaker: &str, draft: &'a str) -> Option<&'a str> {
+    if let Some(single) = question_for_speaker(speaker, draft) {
+        return Some(single);
+    }
+    let (lead, question) = draft.trim().split_once('.')?;
+    let plan = if let Some((name, rest)) = lead.split_once(',') {
+        let short = speaker.split_whitespace().next()?;
+        if ![short, speaker].iter().any(|s| s.eq_ignore_ascii_case(name.trim())) {
+            return None;
+        }
+        rest.trim()
+    } else {
+        lead.trim()
+    };
+    let plan = plan.to_lowercase();
+    let words = plan.strip_prefix("i can ")?;
+    if !words.chars().all(|c| c.is_alphabetic() || c == ' ')
+        || words.split_whitespace().any(|w| matches!(w, "and" | "but" | "then" | "if"))
+    {
+        return None;
+    }
+    question_for_speaker(speaker, question.trim())
+}
+
+pub(super) fn rehearse_offer(
+    scene: &WayfindingScene,
+    draft: &str,
+    generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    let question = offer_question(&scene.speaker, draft)?.to_lowercase();
+    let options = before_offering(&question)?;
+    let answer = OpeningAnswer { fact: &scene.here, options };
+    let line = answer.speak(&scene.speaker, draft, generate).ok()?;
+    let wire = json!({"act":"respond","original":draft,"line":line});
+    Some(format!("Open scene: {wire}"))
+}
+
 // Direct orientation questions can arrive in the middle of a rehearsal.
 // Answer from the current room or a single count in its shared opening,
 // never by treating a previous motion as the answer or claiming inventory.
@@ -1233,12 +1272,6 @@ pub(super) fn orientation<'a>(
     draft: &str,
 ) -> Option<OpeningAnswer<'a>> {
     let question = question_for_speaker(&scene.speaker, draft)?.to_lowercase();
-    if let Some(options) = before_offering(&question) {
-        return Some(OpeningAnswer {
-            fact: &scene.here,
-            options,
-        });
-    }
     let place = question
         .trim_end_matches(" right now")
         .trim_end_matches(" now");
@@ -5199,6 +5232,19 @@ mod tests {
             "what should i ask them before i offer them the key. give it to jo",
         ] {
             assert!(super::before_offering(other).is_none());
+        }
+    }
+
+    #[test]
+    fn offer_question_after_a_preface_keeps_actions_and_other_speakers_separate() {
+        let q = "What should I ask the family before I offer them the back row?";
+        let request = |s: &str| {
+            super::offer_question("Cleo Moss", s)
+                .and_then(|line| super::before_offering(&line.to_lowercase()))
+        };
+        assert!(request(&format!("Cleo, I can leave the ticket here.\n{q}")).is_some());
+        for lead in ["I leave the ticket here.", "Bo, I can leave it here.", "I can help and I take it.", "Cleo said."] {
+            assert!(request(&format!("{lead} {q}")).is_none());
         }
     }
 

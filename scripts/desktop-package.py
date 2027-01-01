@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build/inspect an unsigned Windows developer folder. Never starts the app/worker.
+"""Build/inspect an unsigned Windows package. Never starts the app/worker.
 
 Provision locked dependencies first. The CPU worker pin is fixed; the optional
 Vulkan worker requires an independently reviewed local build and SHA-256.
@@ -42,7 +42,25 @@ SOURCE_PATHS = ["apps/desktop", "crates", "native/llama-worker", "Cargo.toml",
                 "scripts/desktop_configurable_workers.py"]
 
 
-def windows_readme(*, vulkan_worker: bool, optional_models: bool) -> str:
+DEV_KIND = "unsigned-windows-x64-developer-folder-v1"
+RELEASE_KIND = "unsigned-windows-x64-release-folder-v1"
+DEV_PROFILE = "dev; debug=0; incremental=0; no-default-features; final-link=/Brepro"
+RELEASE_PROFILE = ("release; opt-level=3; debug=0; debug-assertions=false; incremental=0; "
+                   "no-default-features; final-link=/Brepro")
+PLAYER_BIN = "locallore-desktop-spike"
+RUNTIME_LIB = "locallore_local_runtime"
+RELEASE_LIBS = {RUNTIME_LIB, "tauri", "tauri_runtime", "tauri_runtime_wry", "wry"}
+FEATURED = "content/stories/the-last-seat-under-saturn.locallore-title"
+SHELF = "content/stories/when-the-river-runs-backwards.locallore-title"
+RELEASE_TITLES = {
+    FEATURED: "93cdca07da98720e0ba9dcdcf3cf27c9e8a51e8f22dbed1a6d718c9abd093406",
+    SHELF: "44d6ec469294615db3f4e5238ba6dcd20bcc97aee9334435aad4f46d9f7fb5eb",
+}
+RELEASE_INPUTS = [FEATURED, SHELF, "scripts/desktop-package.py", "scripts/assemble-free-windows.py",
+                  "scripts/stage-default-model.py", "scripts/stage-steam.py", "docs/steam/QUICK_START.md"]
+
+
+def windows_readme(*, vulkan_worker: bool, optional_models: bool, release: bool = False) -> str:
     backend = "It runs on your CPU."
     if vulkan_worker:
         backend = "It can run on your CPU or use Vulkan hardware acceleration."
@@ -52,13 +70,33 @@ def windows_readme(*, vulkan_worker: bool, optional_models: bool) -> str:
             "Optional model weights are separate from the free Windows ZIP and Steam depot.\n"
             "If you approve a download in Settings, the game uses the publisher's HTTPS link.\n\n"
         )
-    return rf"""LocalLore for Windows x64 (unsigned review build)
+    edition = "" if release else " (unsigned review build)"
+    review = "" if release else " This review build still needs\na clean install test on a PC at the listed minimum."
+    if release:
+        transfer = """To move a campaign, open its title details and choose Export saved adventure.
+Read the spoiler warning and choose “I understand; reveal spoilers” to proceed.
+Select Review saved adventure, check the contents and save the file. In the
+destination Library, open Settings → Save archives to import it."""
+        privacy = """Local dialogue can make mistakes. Check the story record for what changed.
+Stories, drafts and exported adventures can contain private information in
+plain text. Keep them private, including backups on synced drives. Do not
+post saves, personal details or diagnostics on public issue trackers."""
+    else:
+        transfer = """To transfer a played campaign,
+use Settings → Save archives."""
+        privacy = """The model is experimental; supported English single actions and literal dialogue
+have bounded guards. Narrative quality and offline qualification remain pending.
+Stories, submitted drafts and selected exports are plaintext private data. OS
+backups/clipboard/synced folders and compromised devices are outside app privacy.
+Clean-profile launch, update/uninstall retention, network-denied journeys and
+installer/prerequisite behavior require separate qualification. No app or worker
+was started by the packaging script."""
+    return rf"""LocalLore for Windows x64{edition}
 
 Before you start
 Steam lists Windows 11 24H2 (64-bit), a dual-core x86-64 CPU with AVX2,
 4 GB RAM (4096 MB) and 2 GB of free space (2048 MB). Use a keyboard and mouse.
-The bundled CPU model needs no dedicated GPU. This review build still needs
-a clean install test on a PC at the listed minimum.
+The bundled CPU model needs no dedicated GPU.{review}
 
 For the standalone game, extract the entire ZIP to a writable folder and open
 LocalLore Desktop.exe. For a Steam copy, install online and choose Play.
@@ -81,9 +119,9 @@ version crashed and the update cannot open your library, open the earlier
 version and quit it normally before retrying the update.
 
 Steam uses %LOCALAPPDATA%\org.locallore.desktop.spike for your player data.
-Quit LocalLore before backing up that directory. To transfer a played campaign,
-use Settings → Save archives. Sharing an exported title starts its recipient at
-the authored opening.
+Quit LocalLore before backing up that directory.
+{transfer}
+Sharing an exported title starts its recipient at the authored opening.
 
 Local dialogue
 The free Windows ZIP and Steam depot include Qwen3-0.6B Q8_0 in runtime/models/.
@@ -105,13 +143,9 @@ If a local reply stops after your turn is saved, choose Retry local reply to
 continue the same turn. If the model cannot load, open Tools and choose
 Play with story rules only.
 
-The model is experimental; supported English single actions and literal dialogue
-have bounded guards. Narrative quality and offline qualification remain pending.
-Stories, submitted drafts and selected exports are plaintext private data. OS
-backups/clipboard/synced folders and compromised devices are outside app privacy.
-Clean-profile launch, update/uninstall retention, network-denied journeys and
-installer/prerequisite behavior require separate qualification. No app or worker
-was started by the packaging script. First-party terms and the Required Notice are in
+{privacy}
+
+First-party terms and the Required Notice are in
 LICENSE. See COMMERCIAL_AND_CREATOR_TERMS.md for the owner-approved additional
 permissions and LICENSE-APACHE-2.0.txt for prior covered versions. Component
 notices and exact build provenance are in NOTICES and build-manifest.json.
@@ -160,12 +194,13 @@ def encode(value: object) -> bytes:
     return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
 
 
-def source_inventory() -> tuple[str, dict[str, str]]:
-    dirty = run(["git", "status", "--porcelain", "--untracked-files=all", "--", *SOURCE_PATHS])
+def source_inventory(*, release: bool = False) -> tuple[str, dict[str, str]]:
+    paths = SOURCE_PATHS + (RELEASE_INPUTS if release else [])
+    dirty = run(["git", "status", "--porcelain", "--untracked-files=all", "--", *paths])
     if dirty:
         raise ValueError("Build inputs must be committed and clean")
     commit = run(["git", "rev-parse", "HEAD"])
-    listed = subprocess.check_output(["git", "ls-files", "-z", "--", *SOURCE_PATHS],
+    listed = subprocess.check_output(["git", "ls-files", "-z", "--", *paths],
                                      cwd=ROOT).decode("utf-8")
     files = {name: sha(ordinary(ROOT / name, 4 * 1024 * 1024))
              for name in listed.split("\0") if name}
@@ -463,6 +498,93 @@ def require_gui_executable(data: bytes) -> None:
         raise ValueError("LocalLore Desktop.exe must use the Windows GUI subsystem")
 
 
+def validate_release_targets(targets: dict) -> None:
+    # Tauri and Wry can enable WebView developer tools via either a feature or
+    # debug assertions. Check the linked libraries as well as the final binary.
+    if not isinstance(targets, dict) or set(targets) != RELEASE_LIBS | {PLAYER_BIN}:
+        raise ValueError("Missing or unexpected release targets")
+    for name, item in targets.items():
+        features = item.get("features") if isinstance(item, dict) else None
+        if (not isinstance(features, list) or
+                any(not isinstance(f, str) or not re.fullmatch(r"[a-zA-Z0-9_.+-]{1,100}", f) for f in features) or
+                features != sorted(set(features)) or {"devtools", "development-worker", "scene-probe"} & set(features) or
+                (name == PLAYER_BIN and features) or
+                (name == RUNTIME_LIB and "engine-adapter" not in features) or
+                (name == "tauri" and not {"custom-protocol", "wry"} <= set(features)) or
+                set(item) != {"opt_level", "debug_assertions", "debuginfo", "test", "features"} or
+                item["opt_level"] != "3" or item["debug_assertions"] is not False or
+                type(item["debuginfo"]) is not int or item["debuginfo"] != 0 or item["test"] is not False):
+            raise ValueError(f"Unexpected release profile or features for {name}")
+
+
+def release_targets(messages: str, executable: Path) -> dict:
+    targets = {}
+    finished = False
+    for line in messages.splitlines():
+        message = json.loads(line)
+        if message.get("reason") == "build-finished":
+            finished = message.get("success") is True
+        if message.get("reason") != "compiler-artifact":
+            continue
+        target = message["target"]
+        name = target["name"]
+        if name == PLAYER_BIN:
+            if (target["kind"] != ["bin"] or not message.get("executable") or
+                    Path(message["executable"]) != executable):
+                raise ValueError("Unexpected release executable")
+        elif name not in RELEASE_LIBS or "lib" not in target["kind"]:
+            continue
+        if name in targets:
+            raise ValueError(f"Duplicate release artifact for {name}")
+        profile = message["profile"]
+        targets[name] = {key: profile.get(key) for key in ("opt_level", "debug_assertions", "debuginfo", "test")}
+        # Cargo represents disabled debug information as 0, null or "none".
+        if "debuginfo" in profile and profile["debuginfo"] in (None, "none"):
+            targets[name]["debuginfo"] = 0
+        targets[name]["features"] = sorted(message["features"])
+    if not finished:
+        raise ValueError("Missing successful Cargo build receipt")
+    validate_release_targets(targets)
+    return targets
+
+
+def validate_package_profile(manifest: dict, exe: bytes, portable: bool, *, require_release: bool = False) -> None:
+    if manifest.get("kind") == DEV_KIND and not require_release:
+        if "release_evidence" in manifest or manifest.get("cargo_profile") == RELEASE_PROFILE:
+            raise ValueError("Mixed developer and release profiles")
+        return
+    if manifest.get("kind") != RELEASE_KIND:
+        raise ValueError("Expected release package" if require_release else "Unexpected package kind")
+    receipt = manifest.get("release_evidence")
+    inputs = manifest.get("source_inputs_sha256")
+    if (not isinstance(inputs, dict) or
+            any(not isinstance(inputs.get(k), str) or not re.fullmatch("[0-9a-f]{64}", inputs[k])
+                for k in RELEASE_INPUTS) or
+            any(inputs[k] != digest for k, digest in RELEASE_TITLES.items()) or
+            manifest.get("packager_sha256") != inputs["scripts/desktop-package.py"] or
+            manifest.get("featured_title_sha256") != inputs[FEATURED] or
+            manifest.get("shelf_title_sha256") != [inputs[SHELF]]):
+        raise ValueError("Release source or title mismatch")
+    if (not portable or manifest.get("cargo_profile") != RELEASE_PROFILE or
+            manifest.get("frontend_task") != "build" or manifest.get("target") != "x86_64-pc-windows-msvc" or
+            manifest.get("dev_harness") is not False or manifest.get("model_weights_included") is not False or
+            manifest.get("worker_sha256") != WORKER_SHA or manifest.get("runtime_commit") != RUNTIME_COMMIT or
+            manifest.get("node") != NODE_VERSION or manifest.get("npm") != NPM_VERSION or
+            not isinstance(manifest.get("rust"), str) or not manifest["rust"].startswith("rustc 1.93.1 ") or
+            not isinstance(manifest.get("source_commit"), str) or
+            not re.fullmatch("[0-9a-f]{40}", manifest["source_commit"]) or
+            manifest.get("installer_qualified") is not False or manifest.get("license_audit_complete") is not False or
+            not isinstance(receipt, dict) or set(receipt) != {"targets", "executable_sha256"} or
+            receipt["executable_sha256"] != sha(exe) or
+            vulkan.MANIFEST_KEY in manifest or any(k in manifest for k in configurable.MANIFEST_KEYS.values())):
+        raise ValueError("Invalid CPU release package evidence")
+    require_gui_executable(exe)
+    pe = int.from_bytes(exe[60:64], "little")
+    if exe[pe + 4:pe + 6] != b"\x64\x86" or exe[pe + 24:pe + 26] != b"\x0b\x02":
+        raise ValueError("Expected x64 PE32+ release executable")
+    validate_release_targets(receipt["targets"])
+
+
 def validate_files(files: dict[str, bytes], *, require_license_audit: bool = False,
                    vulkan_worker_sha256: str | None = None, configurable_workers=None) -> None:
     fixed = {"LocalLore Desktop.exe", "runtime/locallore-llama-worker.exe",
@@ -512,8 +634,7 @@ def validate_files(files: dict[str, bytes], *, require_license_audit: bool = Fal
     if profile.get("runtime_commit") != RUNTIME_COMMIT or profile.get("downloads") is not False:
         raise ValueError("Unexpected runtime profile")
     manifest = configurable.read_manifest(files["build-manifest.json"])
-    if manifest.get("kind") != "unsigned-windows-x64-developer-folder-v1":
-        raise ValueError("Unexpected package kind")
+    validate_package_profile(manifest, files["LocalLore Desktop.exe"], "LocalLore.portable" in files)
     if manifest.get("model_weights_included") is not False or manifest.get("dev_harness") is not False:
         raise ValueError("Unexpected package policy")
     vulkan.validate_layout(files, manifest, vulkan_worker_sha256)
@@ -528,7 +649,7 @@ def validate_files(files: dict[str, bytes], *, require_license_audit: bool = Fal
         name = configurable.WORKERS[backend]
         configurable.validate_worker(name, files[name], approved)
         configurable.validate_inventory(name, files[name], approved, manifest["files"])
-    validate_scope_audit(files, manifest, required=require_license_audit)
+    validate_scope_audit(files, manifest, required=require_license_audit or manifest["kind"] == RELEASE_KIND)
 
 
 def validate_zip_layout(raw: bytes, archive: zipfile.ZipFile, entries: list[zipfile.ZipInfo]) -> None:
@@ -612,18 +733,50 @@ def read_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configu
               "members": len(files), "worker_sha256": WORKER_SHA,
               "source_commit": manifest["source_commit"],
               "license_scope_status": validate_scope_audit(files, manifest), **configurable_fields}
+    if manifest["kind"] == RELEASE_KIND:
+        report.update(kind=RELEASE_KIND, cargo_profile=RELEASE_PROFILE, release_evidence=manifest["release_evidence"])
     if vulkan_worker_sha256 is not None:
         report[vulkan.MANIFEST_KEY] = vulkan_worker_sha256
     return report, files
 
 
-def inspect_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configurable_workers=None) -> dict:
-    return read_archive(path, vulkan_worker_sha256=vulkan_worker_sha256, configurable_workers=configurable_workers)[0]
+def inspect_archive(path: Path, *, vulkan_worker_sha256: str | None = None, configurable_workers=None,
+                    require_release: bool = False) -> dict:
+    report, _ = read_archive(path, vulkan_worker_sha256=vulkan_worker_sha256, configurable_workers=configurable_workers)
+    if require_release and report.get("kind") != RELEASE_KIND:
+        raise ValueError("Expected release package")
+    return report
+
+
+def check_release_environment(root: Path, cargo_home: Path, env: dict) -> None:
+    # Cargo searches from the invocation directory upwards, then CARGO_HOME.
+    # Refuse unrecorded profiles, wrappers, source replacements and injected env.
+    for directory in [cargo_home, *(p / ".cargo" for p in (root, *root.parents))]:
+        for name in ("config", "config.toml"):
+            try:
+                (directory / name).lstat()
+            except FileNotFoundError:
+                continue
+            raise ValueError(f"Review Cargo configuration before release: {directory / name}")
+    # cc-rs resolves both hyphenated and underscored target suffixes as well
+    # as HOST_/TARGET_ forms. Preserve SDK paths, cache settings and job limits.
+    for key, value in env.items():
+        name = key.upper().replace("-", "_")
+        if not value:
+            continue
+        if (name.startswith(("CARGO_PROFILE_RELEASE_", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_",
+                            "LIBSQLITE3_", "SQLITE3_", "SQLITE_", "X86_64_PC_WINDOWS_MSVC_SQLITE")) or
+                re.fullmatch(r"(?:(?:HOST|TARGET)_)?(?:CC|CXX|AR|CFLAGS|CXXFLAGS|ARFLAGS|RANLIB|RANLIBFLAGS)"
+                             r"(?:_X86_64_PC_WINDOWS_MSVC)?", name) or
+                name in {"NODE_OPTIONS", "RUSTC", "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER",
+                         "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER", "CL", "_CL_", "LINK", "_LINK_",
+                         "CRATE_CC_NO_DEFAULTS", "CC_FORCE_DISABLE", "CC_KNOWN_WRAPPER_CUSTOM"}):
+            raise ValueError(f"Remove release override: {key}")
 
 
 def build(args: argparse.Namespace) -> None:
     if sys.platform != "win32":
-        raise ValueError("Only Windows x64 developer builds are supported")
+        raise ValueError("Only Windows x64 builds are supported")
     target, output = args.target_dir.absolute(), args.output.absolute()
     if target.resolve().is_relative_to(ROOT) or output.resolve().is_relative_to(ROOT):
         raise ValueError("Target and output must be outside the source checkout")
@@ -634,6 +787,12 @@ def build(args: argparse.Namespace) -> None:
                 "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTFLAGS", "CARGO_BUILD_TARGET"]:
         if os.environ.get(key):
             raise ValueError(f"Remove build override: {key}")
+    release = getattr(args, "release", False)
+    if release and not args.play_build:
+        raise ValueError("--release requires --play-build")
+    cargo_home = (ROOT / (os.environ.get("CARGO_HOME") or Path.home() / ".cargo")).resolve()
+    if release:
+        check_release_environment(ROOT, cargo_home, os.environ)
     worker = validate_worker(args.worker.absolute())  # Before build or output creation.
     vulkan_path, vulkan_sha = args.vulkan_worker, args.vulkan_worker_sha256
     if (vulkan_path is None) != (vulkan_sha is None):
@@ -647,12 +806,13 @@ def build(args: argparse.Namespace) -> None:
     configurable_approvals = configurable.approvals(args)
     configurable_paths = configurable.paths_for_build(args, configurable_approvals)
     configurable_files = configurable.read_artifacts(configurable_paths, configurable_approvals, ordinary)
-    commit, inputs = source_inventory()
+    if release and (companion or configurable_files):
+        raise ValueError("Release packages require only the pinned CPU worker")
+    commit, inputs = source_inventory(release=True) if release else source_inventory()
     env = os.environ.copy()
     env.pop("LOCALLORE_VULKAN_WORKER_SHA256", None)
     for backend in configurable.BACKENDS:
         env.pop(f"LOCALLORE_CONFIGURABLE_{backend.upper()}_SHA256", None)
-    cargo_home = (ROOT / (env.get("CARGO_HOME") or Path.home() / ".cargo")).resolve()
     env.update({"PATH": str(args.node.absolute().parent) + os.pathsep + env["PATH"],
                 "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_PROFILE_TEST_DEBUG": "0",
                 "CARGO_INCREMENTAL": "0", "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1",
@@ -682,6 +842,9 @@ def build(args: argparse.Namespace) -> None:
         return [sha(ordinary(Path(p), 512 * 1024)) for p in shelf_paths]
 
     shelf_inputs = shelf_hashes()
+    if release and (any(inputs.get(k) != digest for k, digest in RELEASE_TITLES.items()) or
+                    featured_hash != inputs[FEATURED] or shelf_inputs != [inputs[SHELF]]):
+        raise ValueError("Release requires the committed Saturn opening and River shelf title")
     run([str(args.node), str(args.npm_cli), "--prefix", "apps/desktop", "run", frontend_task], env=env)
     if shelf_inputs != shelf_hashes():
         raise ValueError("Bundled title changed during build")
@@ -696,15 +859,33 @@ def build(args: argparse.Namespace) -> None:
         rust_env["LOCALLORE_VULKAN_WORKER_SHA256"] = vulkan_sha
     for backend, approved in configurable_approvals.items():
         rust_env[f"LOCALLORE_CONFIGURABLE_{backend.upper()}_SHA256"] = approved
-    run(["cargo", "+1.93.1", "rustc", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml",
-          "--bin", "locallore-desktop-spike", "--locked", "--offline", "--no-default-features",
-          "--target-dir", str(target), "--", "-C", "link-arg=/Brepro"], env=rust_env)
+    cargo = ["cargo", "+1.93.1", "rustc", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml",
+             "--bin", PLAYER_BIN, "--locked", "--offline", "--no-default-features", "--target-dir", str(target)]
+    link = ["--", "-C", "link-arg=/Brepro"]
+    executable = target / ("release" if release else "debug") / (PLAYER_BIN + ".exe")
+    if release:
+        rust_env.update(CARGO_PROFILE_RELEASE_OPT_LEVEL="3", CARGO_PROFILE_RELEASE_DEBUG="0",
+                        CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS="false", CARGO_PROFILE_RELEASE_INCREMENTAL="false")
+        # Keep object attribution outside the redistributable. A distinct map path
+        # forces a fresh final link even when reusing compiled dependencies.
+        link_map = target / "link-maps" / f"{commit}-{uuid.uuid4().hex}.map"
+        link_map.parent.mkdir(parents=True, exist_ok=True)
+        link.extend(["-C", f"link-arg=/MAP:{link_map}"])
+        # Keep compiler diagnostics on stderr. Store only path-free, checked
+        # artifact fields, never the build machine's paths or source snippets.
+        messages = subprocess.check_output(cargo + ["--release", "--message-format=json-render-diagnostics"] + link,
+                                           cwd=ROOT, env=rust_env, text=True, encoding="utf-8")
+        targets = release_targets(messages, executable)
+        if not link_map.is_file() or not link_map.stat().st_size:
+            raise ValueError("Missing private release linker map")
+    else:
+        run(cargo + link, env=rust_env)
     # Detect source changes during the build; this is source provenance, not publisher authentication.
-    after_commit, after_inputs = source_inventory()
+    after_commit, after_inputs = source_inventory(release=True) if release else source_inventory()
     if (commit, inputs) != (after_commit, after_inputs):
         raise ValueError("Build inputs changed during build")
-    readme = windows_readme(vulkan_worker=bool(companion), optional_models=bool(configurable_files))
-    files = {"LocalLore Desktop.exe": ordinary(target / "debug/locallore-desktop-spike.exe", 128 * 1024 * 1024),
+    readme = windows_readme(vulkan_worker=bool(companion), optional_models=bool(configurable_files), release=release)
+    files = {"LocalLore Desktop.exe": ordinary(executable, 128 * 1024 * 1024),
              "runtime/locallore-llama-worker.exe": worker,
              "runtime/profile-v1.json": ordinary(ROOT / "native/llama-worker/profile-v1.json", 32768),
              "LICENSE": ordinary(ROOT / "LICENSE", 32768), "README.txt": readme.encode(),
@@ -718,14 +899,14 @@ def build(args: argparse.Namespace) -> None:
         if name in files and files[name] != data:
             raise ValueError("Generated notice differs from reviewed catalog")
         files[name] = data
-    manifest = {"kind": "unsigned-windows-x64-developer-folder-v1", "source_commit": commit,
+    manifest = {"kind": RELEASE_KIND if release else DEV_KIND, "source_commit": commit,
                 "packager_sha256": sha(ordinary(Path(__file__).resolve(), 1024 * 1024)),
                 "source_inputs_sha256": inputs, "node": node, "npm": npm,
                 "frontend_task": frontend_task, "featured_title_sha256": featured_hash,
                 "shelf_title_sha256": shelf_inputs,
                 "node_options": env.get("NODE_OPTIONS", ""),
                 "rust": rust,
-                "cargo_profile": "dev; debug=0; incremental=0; no-default-features; final-link=/Brepro",
+                "cargo_profile": RELEASE_PROFILE if release else DEV_PROFILE,
                 "source_path_mapping": "all-rustc; source-root=/locallore-source; registry-src=/locallore-registry",
                 "target": "x86_64-pc-windows-msvc", "dev_harness": False,
                 "model_weights_included": False, "worker_sha256": WORKER_SHA,
@@ -735,6 +916,9 @@ def build(args: argparse.Namespace) -> None:
                 "license_limit": "Exact scoped catalog materials and five MPL source archives included; independent review and distribution approval remain pending.",
                 "files": {name: {"sha256": sha(data), "bytes": len(data)}
                           for name, data in files.items()}}
+    if release:
+        check_release_environment(ROOT, cargo_home, os.environ)
+        manifest["release_evidence"] = {"targets": targets, "executable_sha256": sha(files["LocalLore Desktop.exe"])}
     if companion:
         manifest[vulkan.MANIFEST_KEY] = vulkan_sha
         manifest["license_limit"] += " The Vulkan companion is outside the existing CPU-focused scope audit."
@@ -778,6 +962,7 @@ def main() -> None:
     create = commands.add_parser("build")
     create.add_argument("--archive-only", action="store_true", help="Write and verify the ZIP without creating an additional extracted copy")
     create.add_argument("--play-build", action="store_true", help="Build the portable game and type-check its UI for hands-on play")
+    create.add_argument("--release", action="store_true", help="Build the optimized CPU player with --play-build")
     for field in ["node", "npm-cli", "target-dir", "worker", "output"]:
         create.add_argument("--" + field, type=Path, required=True)
     create.add_argument("--vulkan-worker", type=Path, help="Optional reviewed local Windows Vulkan worker")
@@ -785,13 +970,15 @@ def main() -> None:
     configurable.add_arguments(create, build=True)
     verify = commands.add_parser("verify")
     verify.add_argument("archive", type=Path)
+    verify.add_argument("--require-release", action="store_true", help="Reject development packages")
     verify.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the Vulkan worker")
     configurable.add_arguments(verify)
     args = parser.parse_args()
     if args.command == "build":
         build(args)
     else:
-        print(json.dumps(inspect_archive(args.archive, vulkan_worker_sha256=args.vulkan_worker_sha256,
+        print(json.dumps(inspect_archive(args.archive, require_release=args.require_release,
+                                        vulkan_worker_sha256=args.vulkan_worker_sha256,
                                         configurable_workers=configurable.approvals(args)), indent=2))
 
 

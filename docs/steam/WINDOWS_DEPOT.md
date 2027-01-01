@@ -2,11 +2,45 @@
 
 Build the standalone player from the reviewed source, approved worker, reviewed Studio titles and pinned Qwen GGUF. Start with the [Windows build recipe](../desktop/D09_BUILD_AND_PACKAGE.md). The depot stage consumes the frozen player ZIP, including the default model and its notices. The verifier uses the binary build manifest for program files, the CPU profile for weights and the embedded shelf digests for titles. Source control contains no model weights, partner SDK, credentials or player files.
 
+## Build a production candidate
+
+Use a clean checkout at the intended commit. Follow the Windows recipe above to provision the locked dependencies. Supply the pinned Node and npm CLI paths, Python 3.14.9, the approved CPU worker and Qwen GGUF, and fresh output paths outside the checkout. Use a base output name without a file extension. Keep the build and credentials separate. The worker, model and both bundled story files must match the reviewed hashes.
+
 ```powershell
-$zip = 'D:\Builds\LocalLore-Windows.zip'
+$ErrorActionPreference = 'Stop'
+function Invoke-PackageStep {
+    & $python -B @args
+    if ($LASTEXITCODE) { throw "Package step failed with exit $LASTEXITCODE" }
+}
+$baseZip = [IO.Path]::ChangeExtension($base, ".zip")
+$commit = git rev-parse HEAD
+if ($LASTEXITCODE -or !$commit) { throw 'Cannot identify source' }
+$env:LOCALLORE_FEATURED_TITLE = (Resolve-Path 'content/stories/the-last-seat-under-saturn.locallore-title').Path
+$river = (Resolve-Path 'content/stories/when-the-river-runs-backwards.locallore-title').Path
+$env:LOCALLORE_SHELF_TITLES = ConvertTo-Json -InputObject @($river) -Compress
+Invoke-PackageStep scripts/desktop-package.py build --release --play-build --archive-only `
+    --node $node --npm-cli $npmCli --worker $worker --target-dir $target --output $base
+Invoke-PackageStep scripts/desktop-package.py verify $baseZip --require-release
+Invoke-PackageStep scripts/assemble-free-windows.py --base $baseZip --model $model --output $zip
 $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
-python scripts/stage-steam.py $zip 'D:\Builds\LocalLore-depot' --sha256 $sha
+Invoke-PackageStep scripts/stage-steam.py $zip --verify-standalone --require-release `
+    --sha256 $sha --source-commit $commit
 ```
+
+Record the source commit, tree, ZIP hash and the build manifest. Retain the private MSVC linker map from the target directory’s `link-maps` folder beside the internal evidence. Do not include it in the depot. The release profile uses optimized Cargo artifacts with debug assertions disabled. Verification checks the application and WebView libraries for developer features and binds the recorded evidence to the executable digest. This check assumes a trusted build. It cannot authenticate the producer or confer distribution rights. The package is unsigned. Keep development packages separate for regression testing.
+
+## Stage the frozen ZIP
+
+Use the reviewed commit and SHA-256 from the build record. Verify those values independently before staging. Supply the confirmed app and depot IDs for a real SteamPipe mapping. Omit both IDs for an unassigned template.
+
+```powershell
+Invoke-PackageStep scripts/stage-steam.py $zip --verify-standalone --require-release `
+    --sha256 $sha --source-commit $commit
+Invoke-PackageStep scripts/stage-steam.py $zip $depot --require-release `
+    --sha256 $sha --app-id $appId --depot-id $depotId
+```
+
+Both checks reject developer packages when requested. Confirm that the verification receipt and the staged depot manifest each contain `release_profile_verified: true`. A missing field means the check is unconfirmed. For a historical development build, omit `--require-release` and keep its evidence separate. Preserve the entire frozen stage, including the depot manifest. Record its SHA-256 and compare the installed files with it after any authorized upload.
 
 On Windows a scanner may still have the finished directory open. If the final rename encounters a sharing violation (WinError 32), staging retries that move for up to 30 seconds of scheduled waiting. Leave the ZIP and any verified extraction frozen during this time. If the command fails, close the program holding the folder and run the same command with a fresh output path. Use the depot only after the command succeeds and you check its manifest.
 

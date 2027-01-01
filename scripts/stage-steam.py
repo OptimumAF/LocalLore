@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import hashlib
 import json
 import re
+import runpy
 import shutil
 import stat
 import sys
@@ -74,7 +75,33 @@ def archive_record(archive, entry):
         return {"bytes": entry.file_size, "sha256": hashlib.file_digest(reader, "sha256").hexdigest()}
 
 
-def validate_content(archive, *, content=None, verified_extraction=None, expected_source=None,
+def validate_release_archive(archive, build, names):
+    """Check the frozen base and the assembly inputs before any extraction."""
+    package = runpy.run_path(str(Path(__file__).with_name("desktop-package.py")))
+    if build.get("kind") != package["RELEASE_KIND"]:
+        raise ValueError("Expected release package")
+    base = set(build["files"]) | {"build-manifest.json"}
+    if PORTABLE not in base or sum(archive.getinfo(k).file_size for k in base) > 256 * 1024**2:
+        raise ValueError("Invalid release base")
+    # The base verifier checks the measured Cargo profiles, executable binding,
+    # worker pin and component notices. Recheck these after model assembly.
+    package["validate_files"]({k: archive.read(k) for k in base}, require_license_audit=True)
+    model = runpy.run_path(str(Path(__file__).with_name("stage-default-model.py")))
+    inputs = build["source_inputs_sha256"]
+    expected = {
+        MODEL: model["MODEL_HASH"],
+        "runtime/models/" + model["LICENSE"]: model["LICENSE_HASH"],
+        "runtime/models/" + model["NOTICE"]: digest(model["NOTICES"] / model["NOTICE"]),
+        "Quick start.md": inputs["docs/steam/QUICK_START.md"],
+        "Stories/The Last Seat Under Saturn.locallore-title": build["featured_title_sha256"],
+        "Stories/When the River Runs Backwards.locallore-title": build["shelf_title_sha256"][0],
+    }
+    if names != base | expected.keys() | {EDITION_MANIFEST}:
+        raise ValueError("Unexpected release files")
+    return expected
+
+
+def validate_content(archive, *, content=None, verified_extraction=None, expected_source=None, require_release=False,
                      vulkan_worker_sha256=None, configurable_workers=None):
     entries = safe_members(archive)
     build = read_json(archive, "build-manifest.json")
@@ -100,6 +127,7 @@ def validate_content(archive, *, content=None, verified_extraction=None, expecte
         raise ValueError("expected standalone program, portable marker and licensed default model")
     if not set(base) <= names or build["dev_harness"] or build["target"] != "x86_64-pc-windows-msvc":
         raise ValueError("expected complete Windows x64 player package")
+    release_pins = validate_release_archive(archive, build, names) if require_release else {}
     vulkan.validate_layout(base, build, vulkan_worker_sha256)
     vulkan.validate_layout(names, edition, vulkan_worker_sha256)
     configurable.validate_layout(base, build, configurable_workers)
@@ -161,6 +189,8 @@ def validate_content(archive, *, content=None, verified_extraction=None, expecte
                     raise ValueError(f"frozen ZIP manifest mismatch: {name}")
                 destination.hardlink_to(source)
             actual = {"bytes": destination.stat().st_size, "sha256": digest(destination)}
+        if name in release_pins and actual["sha256"] != release_pins[name]:
+            raise ValueError(f"Release input mismatch: {name}")
         if actual != inventory[name] or (name in base and actual != base[name]):
             raise ValueError(f"program manifest mismatch: {name}")
         if name == MODEL and (actual["bytes"] != model["model_bytes"] or actual["sha256"] != model["model_sha256"]):
@@ -224,7 +254,7 @@ def verify_standalone(args):
         raise ValueError("supply the full expected source commit")
     with approved_zip(args.package, args.sha256) as (sha, archive):
         commit, files = validate_content(
-            archive, expected_source=args.source_commit.lower(),
+            archive, expected_source=args.source_commit.lower(), require_release=getattr(args, 'require_release', False),
             vulkan_worker_sha256=args.vulkan_worker_sha256, configurable_workers=configurable.approvals(args))
     if args.verified_extraction is not None:
         verify_extraction(args.verified_extraction, files)
@@ -235,6 +265,8 @@ def verify_standalone(args):
                "source_commit": commit, "sha256": sha, "files": len(files),
                "uncompressed_bytes": sum(file["bytes"] for file in files.values()),
                "extraction_verified": args.verified_extraction is not None}
+    if getattr(args, "require_release", False):
+        receipt["release_profile_verified"] = True
     if played_installation is not None:
         receipt["played_installation_payload_verified"] = True
     print(json.dumps(receipt, sort_keys=True))
@@ -316,6 +348,7 @@ def stage(args):
         pending = Path(scratch) / "stage"
         pending.mkdir()
         commit, files = validate_content(archive, content=pending / "content", verified_extraction=extraction,
+                                         require_release=getattr(args, 'require_release', False),
                                          vulkan_worker_sha256=vulkan_sha, configurable_workers=configurable_workers)
         del files[PORTABLE], files[EDITION_MANIFEST]
         if args.webview_installer:
@@ -335,6 +368,8 @@ def stage(args):
                     "webview_evergreen_installer_in_depot": bool(args.webview_installer),
                     "installed_bytes": sum(f["bytes"] for f in files.values()), "files": files,
                     **configurable_fields}
+        if getattr(args, "require_release", False):
+            manifest["release_profile_verified"] = True
         if vulkan_sha is not None:
             manifest[vulkan.MANIFEST_KEY] = vulkan_sha
         (pending / "depot-manifest.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n",
@@ -349,6 +384,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, nargs="?", help="new depot directory (staging only)")
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--verify-standalone", action="store_true", help="check the exact ZIP without staging")
+    parser.add_argument("--require-release", action="store_true",
+                        help="require production Cargo profile evidence for the packaged executable")
     parser.add_argument("--source-commit", help="expected full source commit for standalone verification")
     parser.add_argument("--vulkan-worker-sha256", help="Independently reviewed lowercase SHA-256 of the packaged Vulkan worker")
     configurable.add_arguments(parser)

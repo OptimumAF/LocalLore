@@ -58,6 +58,16 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(result["members"], 6)
         self.assertEqual(result["source_commit"], "test")
 
+    def test_developer_archive_cannot_satisfy_release_verification(self):
+        files = self.files()
+        with self.assertRaisesRegex(ValueError, "Expected release"):
+            package.inspect_archive(self.archive(files), require_release=True)
+        manifest = json.loads(files["build-manifest.json"])
+        manifest["cargo_profile"] = package.RELEASE_PROFILE
+        files["build-manifest.json"] = package.encode(manifest)
+        with self.assertRaisesRegex(ValueError, "Mixed developer"):
+            package.validate_files(files)
+
     def test_missing_tampered_and_unapproved_worker_fail(self):
         for name in ["LICENSE", "LocalLore Desktop.exe", "runtime/locallore-llama-worker.exe"]:
             with self.subTest(name=name):
@@ -347,6 +357,133 @@ class PackageTests(unittest.TestCase):
             self.assertIn(marker, workflow)
         for marker in ["pull_request_target", "self-hosted", "secrets.", "upload-artifact", "write-all", "contents: write", "npm run harness", "--features scene-probe"]:
             self.assertNotIn(marker, workflow)
+
+
+class ReleasePackageTests(unittest.TestCase):
+    def setUp(self):
+        self.exe = gui_executable_header()
+        self.path = Path("target/release/locallore-desktop-spike.exe")
+        self.messages = []
+        for name in sorted(package.RELEASE_LIBS | {package.PLAYER_BIN}):
+            player = name == package.PLAYER_BIN
+            self.messages.append({
+                "reason": "compiler-artifact", "executable": str(self.path) if player else None,
+                "target": {"name": name, "kind": ["bin" if player else "lib"]},
+                "features": {"tauri": ["wry", "custom-protocol"],
+                             package.RUNTIME_LIB: ["engine-adapter"]}.get(name, []),
+                "profile": {"opt_level": "3", "debug_assertions": False, "debuginfo": 0, "test": False},
+            })
+        self.messages.append({"reason": "build-finished", "success": True})
+
+    def targets(self):
+        return package.release_targets("\n".join(map(json.dumps, self.messages)), self.path)
+
+    def manifest(self):
+        inputs = {k: "1" * 64 for k in package.RELEASE_INPUTS} | package.RELEASE_TITLES
+        return {
+            "kind": package.RELEASE_KIND, "cargo_profile": package.RELEASE_PROFILE,
+            "node": package.NODE_VERSION, "npm": package.NPM_VERSION, "rust": "rustc 1.93.1 (fixture)",
+            "source_commit": "a" * 40, "frontend_task": "build", "target": "x86_64-pc-windows-msvc",
+            "worker_sha256": package.WORKER_SHA, "runtime_commit": package.RUNTIME_COMMIT,
+            "dev_harness": False, "model_weights_included": False, "installer_qualified": False,
+            "license_audit_complete": False, "source_inputs_sha256": inputs,
+            "featured_title_sha256": inputs[package.FEATURED], "shelf_title_sha256": [inputs[package.SHELF]],
+            "packager_sha256": inputs["scripts/desktop-package.py"],
+            "release_evidence": {"targets": self.targets(), "executable_sha256": package.sha(self.exe)},
+        }
+
+    def test_release_checks_each_artifact_and_never_records_paths(self):
+        targets = self.targets()
+        self.assertEqual(set(targets), package.RELEASE_LIBS | {package.PLAYER_BIN})
+        self.assertNotIn("target/release", json.dumps(targets))
+        for name, item in targets.items():
+            for field, bad in (("debug_assertions", True), ("debuginfo", 1), ("opt_level", "0"),
+                               ("test", True), ("features", sorted(item["features"] + ["devtools"]))):
+                with self.subTest(target=name, field=field), self.assertRaises(ValueError):
+                    package.validate_release_targets(targets | {name: item | {field: bad}})
+        for name, features in [(package.PLAYER_BIN, ["dev-harness"]), ("tauri", ["wry"]),
+                               ("locallore_local_runtime", []),
+                               ("locallore_local_runtime", ["development-worker", "engine-adapter"]),
+                               ("locallore_local_runtime", ["engine-adapter", "scene-probe"])]:
+            with self.assertRaises(ValueError):
+                package.validate_release_targets(targets | {name: targets[name] | {"features": features}})
+
+    def test_missing_duplicate_wrong_path_or_failed_artifact_fails(self):
+        original = self.messages
+        for invalid in (original[1:], original[:1] + original, original[:-1],
+                        original[:-1] + [{"reason": "build-finished", "success": False}]):
+            self.messages = invalid
+            with self.assertRaises(ValueError):
+                self.targets()
+        self.messages = original
+        self.path = Path("target/debug/locallore-desktop-spike.exe")
+        with self.assertRaisesRegex(ValueError, "executable"):
+            self.targets()
+
+    def test_release_evidence_binds_the_binary_and_both_editions(self):
+        manifest = self.manifest()
+        package.validate_package_profile(manifest, self.exe, True, require_release=True)
+        for field, bad in (("kind", package.DEV_KIND), ("cargo_profile", package.DEV_PROFILE),
+                           ("release_evidence", {}), ("dev_harness", True), ("source_commit", "x"),
+                           ("worker_sha256", "0" * 64), (package.vulkan.MANIFEST_KEY, "0" * 64),
+                           ("shelf_title_sha256", []), ("featured_title_sha256", "0" * 64),
+                           ("source_inputs_sha256", {}), ("license_audit_complete", True)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                package.validate_package_profile(manifest | {field: bad}, self.exe, True, require_release=True)
+        for exe, portable in [(self.exe + b"changed", True), (self.exe, False)]:
+            with self.assertRaises(ValueError):
+                package.validate_package_profile(manifest, exe, portable)
+        manifest["source_inputs_sha256"][package.SHELF] = "0" * 64
+        manifest["shelf_title_sha256"] = ["0" * 64]
+        with self.assertRaisesRegex(ValueError, "title mismatch"):
+            package.validate_package_profile(manifest, self.exe, True)
+
+    def test_release_refuses_non_x64_even_with_resealed_executable(self):
+        manifest = self.manifest()
+        exe = bytearray(self.exe)
+        struct.pack_into("<H", exe, 68, 0x14c)
+        exe = bytes(exe)
+        manifest["release_evidence"]["executable_sha256"] = package.sha(exe)
+        with self.assertRaisesRegex(ValueError, "x64"):
+            package.validate_package_profile(manifest, exe, True)
+
+    def test_build_requires_play_mode_and_rejects_release_overrides_before_reading_inputs(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(package.sys, "platform", "win32"):
+            args = argparse.Namespace(target_dir=Path(temp) / "target", output=Path(temp) / "output",
+                                      release=True, play_build=False)
+            with patch.dict(os.environ, {}, clear=True), self.assertRaisesRegex(ValueError, "--play-build"):
+                package.build(args)
+            args.play_build = True
+            for var in ("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS",
+                        "RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "LINK", "LIBSQLITE3_FLAGS", "SQLITE_MAX_COLUMN",
+                        "HOST_CC", "TARGET_CFLAGS", "CFLAGS_x86_64_pc_windows_msvc", "CC_x86_64-pc-windows-msvc"):
+                with patch.dict(os.environ, {var: "1", "CARGO_HOME": temp}, clear=True), \
+                        patch.object(package, "ROOT", Path(temp) / "src"), self.assertRaisesRegex(ValueError, "(?i)" + var):
+                    package.build(args)
+
+    def test_release_checks_cargo_home_and_parent_configs_and_keeps_sdk_setup(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t)
+            home = base / "cargo"
+            root = base / "sources/game"
+            env = {"CARGO_BUILD_JOBS": "8", "CARGO_NET_OFFLINE": "true", "LIB": "sdk", "INCLUDE": "sdk"}
+            package.check_release_environment(root, home, env)
+            for i, directory in enumerate((home, root / ".cargo", root.parent / ".cargo")):
+                with self.subTest(directory=directory):
+                    directory.mkdir(parents=True, exist_ok=True)
+                    file = directory / ("config" if i % 2 else "config.toml")
+                    file.write_text("[build]\\nrustc-wrapper = 'unexpected'\\n")
+                    with self.assertRaisesRegex(ValueError, "Cargo configuration"):
+                        package.check_release_environment(root, home, env)
+                    file.unlink()
+
+    def test_release_readme_keeps_recovery_and_privacy_guidance(self):
+        text = package.windows_readme(vulkan_worker=False, optional_models=False, release=True)
+        self.assertNotIn("review build", text)
+        for required in ("Library-v2", "plain text", "WebView2", "Visual C++", "LICENSE"):
+            self.assertIn(required, text)
+        steps = ["Export saved adventure", "I understand; reveal spoilers", "Review saved adventure", "Settings → Save archives"]
+        self.assertEqual([text.index(step) for step in steps], sorted(text.index(step) for step in steps))
 
 
 def load_tests(loader, tests, _pattern):

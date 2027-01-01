@@ -453,7 +453,17 @@ mod forwarded_budget_tests {
             serde_json::to_value(allowed).unwrap()["repair_extra_bytes"],
             0
         );
-        profile.context_tokens = 4097;
+        for context_tokens in [4097, locallore::play::MAX_PLAY_CONTEXT_TOKENS] {
+            profile.context_tokens = context_tokens;
+            assert!(director_forwarded_budget_v25(
+                &profile,
+                DirectorPassV25::Initial,
+                "initial",
+                &schema
+            )
+            .is_ok());
+        }
+        profile.context_tokens = locallore::play::MAX_PLAY_CONTEXT_TOKENS + 1;
         assert!(director_forwarded_budget_v25(
             &profile,
             DirectorPassV25::Initial,

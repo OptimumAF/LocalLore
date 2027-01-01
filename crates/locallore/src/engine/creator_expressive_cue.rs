@@ -1642,3 +1642,28 @@ pub(super) fn accept(
     turn.reply = Some(line.into());
     Ok(turn)
 }
+
+#[cfg(test)]
+mod movement_reading_tests {
+    use super::attempt;
+
+    #[test]
+    fn gesture_adjustment_replaces_the_ending_but_pace_keeps_it() {
+        let motion = "lift your hand and spread your fingers";
+        assert_eq!(
+            attempt("i try it, but i tilt my head", motion).as_deref(),
+            Some("lift your hand and tilt your head")
+        );
+        assert_eq!(
+            attempt("i try it but more slowly", motion).as_deref(),
+            Some("lift your hand and spread your fingers more slowly")
+        );
+        for text in [
+            "i try it but open the gate",
+            "i try it but tilt her head",
+            "i try it but trade my ring",
+        ] {
+            assert_eq!(attempt(text, motion), None, "{text}");
+        }
+    }
+}

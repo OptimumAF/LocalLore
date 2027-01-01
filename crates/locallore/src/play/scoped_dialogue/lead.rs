@@ -721,3 +721,132 @@ pub(super) fn validate(
     }
     engine.validate_story_narration(&record.narration.text)
 }
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    fn quay() -> Engine {
+        let mut seed: Seed =
+            serde_json::from_str(include_str!("../../../../../fixtures/lantern_quay.json"))
+                .unwrap();
+        // Oren is in the same room but outside Mira's private conversation.
+        seed.actors.get_mut("oren").unwrap().location = "quay".into();
+        Engine::new(seed).unwrap()
+    }
+
+    // Submit candidate lines through the same scoped validation used on replay.
+    // The engine supplies the speech event and decides who witnessed it.
+    fn reply(engine: &mut Engine, speaker: &str, text: &str, line: &str) -> Result<Receipt, Error> {
+        let request = engine.request(
+            &format!("lead-{}", engine.revision()),
+            Intent::Dialogue {
+                text: text.into(),
+                audience: [speaker.to_owned()].into(),
+                interpretation: None,
+            },
+        );
+        let proposal = Engine::proposal(&request)?;
+        let preview = engine.preview(&request, &proposal)?;
+        let record = PlayRecord {
+            version: PLAY_VERSION,
+            policy: POLICY_ID.into(),
+            prompt_version: VERSION.into(),
+            profile: PlayProfile {
+                id: "private-sketch".into(),
+                model_sha256: "a".repeat(64),
+                runtime_revision: "b".repeat(40),
+                template_sha256: "c".repeat(64),
+                worker_sha256: "d".repeat(64),
+                profile_manifest_sha256: "e".repeat(64),
+                context_tokens: 4096,
+                director_tokens: 350,
+                narrator_tokens: 350,
+                deadline_ms: 5000,
+                repair_limit: 0,
+            },
+            repairs: 0,
+            fallback: false,
+            interpretation: None,
+            narration: NarrationDocument {
+                text: line.into(),
+                speaker: speaker.into(),
+                event_ids: preview
+                    .events()
+                    .iter()
+                    .map(AcceptedEvent::sequence)
+                    .collect(),
+            },
+            stages: vec![StageTiming {
+                stage: "total".into(),
+                elapsed_ms: 0,
+            }],
+            context: None,
+            context_policy: None,
+            story_presentation: None,
+            scene: None,
+        };
+        engine.commit_play(&request, &proposal, &record)
+    }
+
+    const RECALL: &str = "What did I show you?";
+    const SHOW_AGAIN: &str = "Could you show me again?";
+    const LANTERN: &str = "You showed me a sketch of the lantern.";
+
+    #[test]
+    fn proposed_comparison_does_not_create_a_memory() {
+        let mut engine = quay();
+        let plan = "If I sketch a lantern, could you compare it?";
+        let (view, topic) = sketch_topic(&engine, "mira", plan).unwrap();
+        assert!(view == View::ProposedComparison);
+        assert_eq!(topic, "lantern");
+        reply(
+            &mut engine,
+            "mira",
+            plan,
+            "Could you show me the sketch and the original lantern?",
+        )
+        .unwrap();
+        assert!(matches!(
+            reply(&mut engine, "mira", RECALL, LANTERN),
+            Err(Error::Narration)
+        ));
+        assert_eq!(engine.receipts().len(), 1);
+        reply(&mut engine, "mira", RECALL, SHOW_AGAIN).unwrap();
+    }
+
+    #[test]
+    fn private_sketch_recall_survives_replay_without_teaching_a_bystander() {
+        let mut engine = quay();
+        reply(
+            &mut engine,
+            "mira",
+            "I sketch a lantern.",
+            "What does the sketch show about the lantern?",
+        )
+        .unwrap();
+        assert!(matches!(
+            reply(&mut engine, "oren", RECALL, LANTERN),
+            Err(Error::Narration)
+        ));
+        reply(&mut engine, "oren", RECALL, SHOW_AGAIN).unwrap();
+
+        let mut resumed = Engine::replay(engine.seed().clone(), engine.receipts()).unwrap();
+        let (view, topic) = recalled_drawing(&resumed, "oren");
+        assert!(view == View::Unavailable);
+        assert!(topic.is_empty());
+        let (view, topic) = recalled_drawing(&resumed, "mira");
+        assert!(view == View::RecallSketch);
+        assert_eq!(topic, "lantern");
+        assert!(matches!(
+            reply(
+                &mut resumed,
+                "mira",
+                RECALL,
+                "You showed me a sketch of the tower."
+            ),
+            Err(Error::Narration)
+        ));
+        reply(&mut resumed, "mira", RECALL, LANTERN).unwrap();
+    }
+}

@@ -725,6 +725,200 @@ pub(super) fn signal_answer(
     (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some((text, label))
 }
 
+// This narrower form also requires wayfinding::spoken_recall_check at the call
+// site. Never widen spoken_cue: its words can be repeated on later turns.
+pub(super) fn compact_spoken_marker<'a>(draft: &'a str, listeners: &[String]) -> Option<&'a str> {
+    if !listeners.is_empty() || draft.chars().any(char::is_control) {
+        return None;
+    }
+    let (_, tail) = draft.split_once(['“', '"'])?;
+    let (cue, _) = tail.split_once(['”', '"'])?;
+    let cue = cue.trim().trim_end_matches('.').trim_end();
+    // The identifier itself must mix letters and digits. A verb followed
+    // by a quantity can be a request for work.
+    let (label, code) = cue.rsplit_once(' ').unwrap_or(("", cue));
+    (cue.len() <= 38
+        && label.bytes().all(|c| c.is_ascii_alphabetic())
+        && (2..=16).contains(&code.len())
+        && code.bytes().all(|c| c.is_ascii_alphanumeric())
+        && code.bytes().any(|c| c.is_ascii_digit())
+        && code.bytes().any(|c| c.is_ascii_alphabetic()))
+    .then_some(cue)
+}
+
+const CHECK_MARKER: [&str; 2] = [
+    "I heard letters and numbers. Could you repeat the last part more slowly?",
+    "I caught a mix of letters and numbers. Would you spell it out so I can check the order?",
+];
+const HEARD_AGAIN: [&str; 2] = [
+    "I heard the same mix of letters and numbers both times.",
+    "I caught the same letters and numbers again.",
+];
+
+// The host binds these observations to the same latest receipt. A shared
+// line alone could have been addressed to a larger audience.
+pub(super) fn repeated_marker(
+    marker: &str,
+    previous: Option<&str>,
+    reply: Option<&str>,
+    other_witnesses: Option<&[String]>,
+) -> bool {
+    matches!(other_witnesses, Some([]))
+        && reply.is_some_and(|line| CHECK_MARKER.contains(&line) || HEARD_AGAIN.contains(&line))
+        && previous.and_then(|line| compact_spoken_marker(line, &[])) == Some(marker)
+}
+
+pub(super) fn clarify_marker(
+    draft: &str,
+    repeated: bool,
+    mut generate: impl FnMut(Generation) -> Result<String, Fallback>,
+) -> Option<String> {
+    // The selector sees no marker, prior dialogue or speaker identity.
+    let (options, prompt) = if repeated {
+        (
+            HEARD_AGAIN,
+            "A visitor repeated a phrase. Choose an acknowledgment without quoting it.",
+        )
+    } else {
+        (
+            CHECK_MARKER,
+            "A visitor asked what you heard. Choose how to check the wording without repeating it.",
+        )
+    };
+    let options = options.map(str::to_owned);
+    let line = select_scene_fact(&options, prompt.into(), &mut generate)?;
+    // Only the line is spoken. The host needs the exact input to check the turn.
+    let text = format!(
+        "Open scene: {}",
+        json!({"act":"respond","line":line,"original":draft})
+    );
+    (text.len() <= locallore::contracts::MAX_TEXT_BYTES).then_some(text)
+}
+
+#[cfg(test)]
+mod marker_hearing_tests {
+    use super::*;
+
+    #[test]
+    fn current_marker_is_direct_only_and_does_not_expand_quotation_or_signal_rules() {
+        for draft in [
+            "I whisper, “Beacon a1b2c3d4.” What did you hear?",
+            r#"I say, "K9." What did I say?"#,
+            r#"I say, "Bell B1234567". What could you hear?"#,
+        ] {
+            assert!(compact_spoken_marker(draft, &[]).is_some());
+            assert!(compact_spoken_marker(draft, &["second".into()]).is_none());
+            assert!(spoken_cue(draft).is_none());
+            assert!(quoted_signal(draft).is_none());
+        }
+        assert!(spoken_cue("I whisper, “Blue copper lantern.” What did you hear?").is_some());
+        for code in [
+            "Bring 2",
+            "Bring 12",
+            "Bell 01234567",
+            "Blue copper lantern",
+            "1234",
+            "A3 B4",
+            "A2; open the door",
+            "A2\n",
+            "abc_",
+            "A1!",
+            "A1234567890123456",
+            "X1 and Y2",
+            "X7@example.test",
+        ] {
+            let draft = format!("I whisper, “{code}.” What did you hear?");
+            assert!(compact_spoken_marker(&draft, &[]).is_none(), "{code}");
+        }
+    }
+
+    #[test]
+    fn only_the_immediately_shared_direct_marker_can_repeat() {
+        let current = "Beacon a1b2";
+        let same = Some(r#"I say, "Beacon a1b2". What did you hear?"#);
+        let alone: Option<&[String]> = Some(&[]);
+        for answer in CHECK_MARKER.into_iter().chain(HEARD_AGAIN) {
+            assert!(repeated_marker(current, same, Some(answer), alone));
+        }
+        let reply = Some(CHECK_MARKER[0]);
+        for previous in [
+            None,
+            Some("Where are we?"),
+            Some("I say, “Beacon A1B2.” What did you hear?"),
+            Some("I say, “Beacon a1b3.” What did you hear?"),
+            Some("I say, “Bell a1b2.” What did you hear?"),
+        ] {
+            assert!(!repeated_marker(current, previous, reply, alone));
+        }
+        assert!(!repeated_marker(current, same, None, alone));
+        assert!(!repeated_marker(current, same, Some("What now?"), alone));
+        assert!(!repeated_marker(current, same, reply, None));
+        assert!(!repeated_marker(
+            current,
+            same,
+            reply,
+            Some(&["other".into()])
+        ));
+    }
+
+    #[test]
+    fn repetition_acknowledges_without_another_question_or_quoted_identifier() {
+        let draft = "I whisper, “Beacon a1b2.” What did you hear?";
+        for (choice, expected) in HEARD_AGAIN.iter().enumerate() {
+            let text = clarify_marker(draft, true, |r| {
+                assert!(!r.prompt.contains("Beacon") && !r.prompt.contains("a1b2"));
+                Ok(json!({"choice":choice}).to_string())
+            })
+            .unwrap();
+            let line: Value =
+                serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+            assert_eq!(
+                line,
+                json!({"act":"respond","line":expected,"original":draft})
+            );
+            assert!(!expected.contains(['?', '1', '2']) && !expected.contains("Beacon"));
+        }
+        assert!(clarify_marker(draft, true, |_| Err(Fallback::Busy)).is_none());
+    }
+
+    #[test]
+    fn hearing_selector_cannot_emit_the_marker_or_create_an_action() {
+        let draft = "I whisper, “Lantern m3k72x.” What did you hear?";
+        for choice in 0..2 {
+            let text = clarify_marker(draft, false, |r| {
+                assert!(!r.prompt.contains("Lantern") && !r.prompt.contains("m3k72x"));
+                assert_eq!(
+                    r.schema.unwrap()["properties"]["choice"]["enum"],
+                    json!([0, 1])
+                );
+                Ok(json!({"choice":choice}).to_string())
+            })
+            .unwrap();
+            let line: Value =
+                serde_json::from_str(text.strip_prefix("Open scene: ").unwrap()).unwrap();
+            let answer = line["line"].as_str().unwrap();
+            assert!(answer.contains("letters and numbers"));
+            assert!(
+                answer.ends_with('?') && !answer.contains("Lantern") && !answer.contains("m3k72x")
+            );
+            assert_eq!(
+                line,
+                json!({"act":"respond","line":answer,"original":draft})
+            );
+        }
+        for raw in [
+            "{}",
+            "unparsed",
+            r#"{"choice":-1}"#,
+            r#"{"choice":2}"#,
+            r#"{"choice":"0"}"#,
+        ] {
+            assert!(clarify_marker(draft, false, |_| Ok(raw.to_owned())).is_none());
+        }
+        assert!(clarify_marker(draft, false, |_| Err(Fallback::Busy)).is_none());
+    }
+}
+
 /// Reply as the witness, never as the performer. A previous private
 /// demonstration is unavailable when the audience changes.
 pub(super) fn cue_recall(

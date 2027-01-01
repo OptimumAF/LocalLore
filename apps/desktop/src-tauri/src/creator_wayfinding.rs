@@ -788,6 +788,77 @@ pub(super) fn collective_option(
     ).as_deref() == Some("idea")
 }
 
+/// A short signal followed by a recall check can contain a sentence break
+/// inside the quotation. Treat it as dialogue even if the director proposed
+/// recruitment. This decides no listener knowledge and never supplies a reply.
+pub(super) fn spoken_recall_check(scene: &WayfindingScene, draft: &str) -> bool {
+    let Some((lead, quoted)) = draft.split_once(['“', '"']) else {
+        return false;
+    };
+    let closing = if draft[lead.len()..].starts_with('“') {
+        '”'
+    } else {
+        '"'
+    };
+    let Some((cue, question)) = quoted.split_once(closing) else {
+        return false;
+    };
+    let lead = lead
+        .trim()
+        .trim_end_matches(',')
+        .trim_end()
+        .to_ascii_lowercase();
+    // The sentence stop can sit on either side of the closing quote.
+    let question = question.trim();
+    let question = question
+        .strip_prefix('.')
+        .unwrap_or(question)
+        .trim_start()
+        .to_ascii_lowercase();
+    if !matches!(
+        lead.as_str(),
+        "i whisper" | "i say" | "i murmur" | "i call out"
+    ) || !matches!(
+        question.as_str(),
+        "what did you hear?" | "what could you hear?" | "what did you catch?" | "what did i say?"
+    ) {
+        return false;
+    }
+    // Keep quoted questions, additional clauses and requests on the usual path.
+    // A cue can include digits without making it safe to echo in generated speech.
+    let cue = cue.trim().trim_end_matches('.').trim_end();
+    if cue.len() > 38
+        || cue.split_whitespace().count() > 5
+        // A standalone quantity may be the object of an actual request.
+        || cue.split_whitespace().any(|part| part.bytes().all(|c| c.is_ascii_digit()))
+        || !cue.chars().all(|c| c.is_alphanumeric() || c == ' ' || c == '-')
+        || invitation_clause(scene, cue)
+    {
+        return false;
+    }
+    let words = tokens(cue);
+    // Bare invitations and post assignments lack an explicit addressee.
+    !words.is_empty()
+        && !matches!(
+            words[0].as_str(),
+            "come"
+                | "follow"
+                | "accompany"
+                | "help"
+                | "join"
+                | "cover"
+                | "assist"
+                | "guard"
+                | "keep"
+        )
+        && !words.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "you" | "your" | "me" | "us" | "we" | "together" | "please"
+            )
+        })
+}
+
 pub(super) fn grounded_route(
     scene: &WayfindingScene,
     draft: &str,
@@ -874,7 +945,7 @@ pub(super) fn grounded_route(
     {
         return Intent::Travel;
     }
-    if described.contains("coworker to")
+    let inferred_invitation = described.contains("coworker to")
         && [
             "beside",
             "along",
@@ -886,9 +957,16 @@ pub(super) fn grounded_route(
             "with the visitor",
         ]
         .iter()
-        .any(|p| described.contains(p))
-    {
-        return Intent::Recruit;
+        .any(|p| described.contains(p));
+    // Check the structured choice and the later free-reading override together.
+    // Discard only recruitment. An unrelated structured choice still stands.
+    if picked == Intent::Recruit || inferred_invitation {
+        if !spoken_recall_check(scene, draft) {
+            return Intent::Recruit;
+        }
+        if picked == Intent::Recruit {
+            return Intent::Talk;
+        }
     }
     picked
 }
@@ -1049,5 +1127,126 @@ pub(super) fn read(
             candidate,
             model_profile: profile.into(),
         })
+    }
+}
+
+#[cfg(test)]
+mod invitation_tests {
+    use super::{grounded_route, slots, Intent};
+    use locallore::host::Host;
+    use serde_json::{json, Value};
+
+    fn call(host: &Host, command: Value) -> Value {
+        let wire = serde_json::to_vec(&json!({"version":1,"command":command})).unwrap();
+        let reply = host.call(&wire);
+        assert_eq!(reply["status"], "ok", "{reply}");
+        reply["data"].clone()
+    }
+
+    fn garden_fixture() -> (Value, Value) {
+        let input = json!({"version":1,"profile":"narrative_v1","premise":"A keeper shows you a glass garden.",
+            "player_name":"You","player_description":"","presentation":{"version":1,"tone":"plain","excluded_phrases":[]},
+            "cast":[{"name":"Rhea","description":"A patient keeper of the garden."}]});
+        let proposal = json!({"version":1,"player_location":0,"routes":[],"beliefs":[],"possessions":[],
+            "locations":[{"name":"Glass garden","description":"Come in before the glass doors close."}],
+            "characters":[{"name":"Rhea","description":"A patient keeper of the garden.","location":0,"known_by":[0,1]}],
+            "facts":[{"text":"The glass garden opens after dusk.","known_by":[0,1],"discoverable_at":null}]});
+        (input, proposal)
+    }
+
+    #[test]
+    fn heard_question_keeps_dialogue_and_real_invitations_separate() {
+        let db = std::env::temp_dir().join(format!(
+            "locallore-heard-{}.sqlite",
+            crate::exports::identifier().unwrap()
+        ));
+        let host = locallore_workspace::open(&db, false).unwrap();
+        let (input, proposal) = garden_fixture();
+        let review = call(
+            &host,
+            json!({
+                "op":"authoring_manual_review","input":input,"proposal":proposal,"title":"Dusk in the garden",
+                "creator_kind":"story","creator_rules":{"keyword_book":[],"stats":[],"endings":[]}
+            }),
+        );
+        let opened = call(
+            &host,
+            json!({
+                "op":"authoring_create","job":review["job"],"review_sha256":review["review_sha256"],
+                "creation_id":"85710d6481ae451caa4e7772992c3e51"
+            }),
+        );
+        let speaker = review["cast"][0]["id"].as_str().unwrap();
+        let session = opened["session"].as_str().unwrap();
+        let scope = serde_json::from_value(opened["scope"].clone()).unwrap();
+        let route = |draft: &str, meaning: &str, picked: Intent| {
+            let scene = host
+                .creator_wayfinding_scene(session, &scope, 0, speaker, draft, &[])
+                .ok()
+                .expect("fresh scene");
+            let intent = grounded_route(&scene, draft, meaning, picked);
+            (intent, slots(intent, &scene, draft).is_some())
+        };
+        // Force the structured proposal with no helpful hints in the free reading.
+        let check = |draft: &str, picked: Intent, expected: Intent| {
+            let (intent, has_slots) = route(draft, "", picked);
+            assert_eq!(intent, expected, "{draft}");
+            assert_eq!(has_slots, expected == Intent::Recruit, "{draft}");
+        };
+        check(
+            "Could you come with me to speak to the keeper?",
+            Intent::Talk,
+            Intent::Recruit,
+        );
+        for draft in [
+            "Join me.",
+            "Please follow.",
+            "“Can you come with me?”",
+            "I whisper, “Join me.” What did you hear?",
+            "I whisper, “Bring 12.” What did you hear?",
+            r#"I whisper, "Please follow." What did you hear?"#,
+            "I say, “Come along.” What did you hear?",
+            "I murmur, “Follow.” What did you hear?",
+            "I whisper, “Guard the door.” What did you hear?",
+            "I say, “Keep watch.” What did you hear?",
+            "I whisper, “Stay close.” Could you join me?",
+            r#"I whisper, "Could you join me?""#,
+            "Could you cover the seedlings while I fetch water?",
+            "I whisper, “Could you help me?” What did you hear?",
+            "I whisper, “Stay close.” Could you help me? What did you hear?",
+        ] {
+            check(draft, Intent::Recruit, Intent::Recruit);
+        }
+        for draft in [
+            "What did you hear?",
+            r#"I whisper, "Blue copper lantern". What did you hear?"#,
+            "I whisper, “Beacon a0a20172.” What did you hear?",
+            r#"I whisper, "Blue copper lantern." What did you hear?"#,
+            "I whisper, “Blue copper lantern.” What did you hear?",
+            r#"I whisper, "Beacon a0a20172." What did you hear?"#,
+        ] {
+            check(draft, Intent::Recruit, Intent::Talk);
+        }
+        let meaning = "The visitor wants coworker to join them";
+        for draft in [
+            "I whisper, “Beacon a0a20172.” What did you hear?",
+            r#"I whisper, "Blue copper lantern". What did you hear?"#,
+        ] {
+            assert_eq!(route(draft, meaning, Intent::Talk), (Intent::Talk, false));
+            assert_eq!(
+                route(draft, meaning, Intent::Testimony),
+                (Intent::Testimony, true)
+            );
+        }
+        assert_eq!(
+            route(
+                "I say, “Keep watch.” What did you hear?",
+                meaning,
+                Intent::Talk
+            ),
+            (Intent::Recruit, true)
+        );
+        drop(host);
+        std::fs::remove_file(db).unwrap();
     }
 }

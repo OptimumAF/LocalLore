@@ -2755,10 +2755,28 @@ pub(crate) async fn creator_turn_interpret_for_player(
                     (e.title == "Offer declined" && personal_voice::conditional_pause(&e.detail, &draft)))))
                 && speech_only
             {
-                let cue = personal_voice::signal_answer(&scene, &draft, |r| attempt.generate(r))
-                    .or_else(|| original.as_ref().filter(|p| p.last_effect.is_none())
-                        .and_then(|_| personal_voice::cue_recall(&scene, &draft, |r| attempt.generate(r)))
-                        .map(|text| (text, "Recall the cue")));
+                let marker = personal_voice::compact_spoken_marker(&draft, &listeners)
+                    .filter(|_| conversational && !recruit
+                        && original.as_ref().is_some_and(|p| !p.unbound_offer)
+                        && wayfinding::spoken_recall_check(&scene, &draft));
+                let cue = if let Some(marker) = marker {
+                    let repeated = personal_voice::repeated_marker(
+                        marker,
+                        scene.shared_cue_context.first().map(String::as_str)
+                            .filter(|line| wayfinding::spoken_recall_check(&scene, line)),
+                        scene.shared_previous_reply.as_deref(),
+                        scene.last_heard_with.as_deref(),
+                    );
+                    let Some(text) = personal_voice::clarify_marker(&draft, repeated, |r| attempt.generate(r)) else {
+                        return fallback(Fallback::Grounded);
+                    };
+                    Some((text, if repeated { "Recognize the repeat" } else { "Check the wording" }))
+                } else {
+                    personal_voice::signal_answer(&scene, &draft, |r| attempt.generate(r))
+                        .or_else(|| original.as_ref().filter(|p| p.last_effect.is_none())
+                            .and_then(|_| personal_voice::cue_recall(&scene, &draft, |r| attempt.generate(r)))
+                            .map(|text| (text, "Recall the cue")))
+                };
                 if let Some((text, label)) = cue {
                     let interpretation = locallore::contracts::DialogueInterpretation {
                         original: draft.clone(), label: label.into(), model_profile: Some(profile.clone())

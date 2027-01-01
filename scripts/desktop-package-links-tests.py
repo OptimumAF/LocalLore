@@ -91,8 +91,13 @@ class PackageLinks(unittest.TestCase):
             self.assertIn(code, (1, 2))
 
     def test_malformed_url_holds_without_contact(self):
+        valid = b"[site](<https://example.invalid/doc%20name?q=%2F#%41>)"
+        files = package("steam", {GUIDE: valid})
+        self.assertEqual(self.cli("steam", self.fixture(files, True))[0], 0)
         for url in ("https://[broken", "https://example.invalid:bad", "https://example.invalid:65536",
-                    "https://example.invalid:", "https://bad host/", "https://%00/"):
+                    "https://example.invalid:", "https://bad host/", "https://%00/",
+                    "https://example.invalid/%ZZ", "https://example.invalid/?q=%0",
+                    "https://example.invalid/#%", "https://example.invalid/path here"):
             with self.subTest(url=url):
                 files = package("steam", {GUIDE: f"[site](<{url}>)".encode()})
                 code, result = self.cli("steam", self.fixture(files, True))

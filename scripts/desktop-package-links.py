@@ -86,7 +86,8 @@ def destination(source, raw):
     url = urlsplit(raw)
     if url.scheme or url.netloc:
         require(url.scheme == "https" and raw.lower().startswith("https://") and url.hostname
-                and not re.search(r"[%\s]", url.netloc) and not url.netloc.endswith(":")
+                and "%" not in url.netloc and not url.netloc.endswith(":")
+                and not re.search(r"\s|%(?![0-9a-fA-F]{2})", raw)
                 and (url.port is None or url.port > 0),
                 "unsupported URL")
         return None

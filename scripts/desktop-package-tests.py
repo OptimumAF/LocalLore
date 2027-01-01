@@ -565,7 +565,11 @@ class ReleasePackageTests(unittest.TestCase):
 
 def load_tests(loader, tests, _pattern):
     # Keep the existing CI entrypoint for package, license and staging policy.
-    for name in ("desktop-license-tests.py", "desktop-vulkan-package-tests.py"):
+    for name in (
+        "desktop-license-tests.py",
+        "desktop-vulkan-package-tests.py",
+        "desktop-package-links-tests.py",
+    ):
         spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name))
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
